@@ -51,8 +51,8 @@ use concerto::{
 use concerto_debug_gizmos::DebugGizmos;
 use concerto_physics_gizmos::{PhysicsGizmos, PhysicsGizmosPlugin};
 use concerto_ragdoll::{
-    BRACED, BalanceNode, BalanceSettings, BodyHit, CharacterRagdoll, Death, Die, DyingNode, FLINCH,
-    FallNode, HoldNode, LimpNode, RagdollBody, ShotNode, StaggerNode,
+    BRACED, BalanceNode, BalanceSettings, BodyHit, BodyPart, CharacterRagdoll, Death, Die,
+    DyingNode, FLINCH, FallNode, HoldNode, LimpNode, RagdollBody, ShotNode, StaggerNode,
     messages::{BodyDead, BodyDown, Shot, Stagger, Steadied, Toppled},
     testing::reference_humanoid,
 };
@@ -574,24 +574,22 @@ fn control_humanoid(
     let Some((body, &ragdoll)) = bodies.get_entity(humanoid.skeleton) else {
         return;
     };
-    let Some(chest) = body.resolved().landmarks().chest else {
+    let Some(chest) = body.part(BodyPart::Chest) else {
         return;
     };
-    if pressed(KeyCode::KeyI) {
-        let mut pose = Vec::new();
-        physics.ragdoll_pose(ragdoll, &mut pose);
-        if let Some(chest_pose) = pose.get(chest) {
-            humanoid.walking = false;
-            cmd.trigger(
-                BodyHit::new(
-                    humanoid.skeleton,
-                    chest,
-                    chest_pose.translation + Vec3::Z * 0.12,
-                    SHOT * Vec3::NEG_Z,
-                )
-                .shot(),
-            );
-        }
+    if pressed(KeyCode::KeyI)
+        && let Some(chest_pose) = body.part_pose(chest)
+    {
+        humanoid.walking = false;
+        cmd.trigger(
+            BodyHit::new(
+                humanoid.skeleton,
+                chest,
+                chest_pose.translation + Vec3::Z * 0.12,
+                SHOT * Vec3::NEG_Z,
+            )
+            .shot(),
+        );
     }
     let shove = pressed(KeyCode::KeyU);
     let stagger = pressed(KeyCode::KeyY);

@@ -65,7 +65,7 @@ pub use node::{
 pub use overlap::PartOverlap;
 pub use plugin::RagdollPlugin;
 pub use report::active_states;
-pub use resolve::{Landmarks, Limbs, RagdollError, ResolvedRagdoll};
+pub use resolve::{BodyPart, Landmarks, Limbs, RagdollError, ResolvedRagdoll};
 pub use sandbox::{Trial, TrialReport};
 pub use sensing::{BodySense, Impact, MassPoint};
 pub use shot::{ShotSettings, Wound, Wounds};

@@ -678,6 +678,21 @@ let hit = physics.cast_ray(muzzle, aim, QueryFilter::default().with_layers(Layer
 cmd.trigger(BodyHit::new(hit.entity?, hit.part?, hit.point, aim.normalize() * 30.0));
 ```
 
+A hit with no ray behind it, an explosion or a scripted blow, names its part
+through the character's `RagdollBody`: `part(BodyPart::Chest)` gives the index
+of a named part, `None` when the ragdoll has none, and `part_pose(part)` its
+world pose after the last physics step.
+
+```rust
+let chest = body.part(BodyPart::Chest)?;
+let at = body.part_pose(chest)?.translation;
+cmd.trigger(BodyHit::new(character, chest, at, blast));
+```
+
+`BodyPart` names the pelvis, the chest, the head and, on each side, the upper
+and lower arm, the hand, the thigh, the shin and the foot. Any other part is
+found by its bone, with `body.resolved().part_of("tail_01")`.
+
 It is triggered for every listener, so the engine and the game both hear it. A
 9 mm bullet carries about 3 N·s, which barely moves a 75 kg body; games scale
 it up for the look, and the signal carries whatever the game sends.

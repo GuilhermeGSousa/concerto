@@ -44,8 +44,8 @@ use concerto::{
 };
 use concerto_physics_gizmos::{PhysicsGizmos, PhysicsGizmosPlugin};
 use concerto_ragdoll::{
-    BalanceNode, BalanceSettings, BodyHit, BodySense, CharacterRagdoll, Death, Die, DyingNode,
-    FallNode, LimpNode, RagdollBody, Settled, ShotNode, StaggerNode, active_states,
+    BalanceNode, BalanceSettings, BodyHit, BodyPart, BodySense, CharacterRagdoll, Death, Die,
+    DyingNode, FallNode, LimpNode, RagdollBody, Settled, ShotNode, StaggerNode, active_states,
     messages::{BodyDead, BodyDown, Shot, Stagger, Steadied, Toppled},
     testing::reference_humanoid,
 };
@@ -111,16 +111,6 @@ struct Stage {
 
 #[derive(Component)]
 struct Report;
-
-#[derive(Clone, Copy)]
-enum Struck {
-    Chest,
-    Head,
-    Pelvis,
-    LeftThigh,
-    RightThigh,
-    LeftArm,
-}
 
 struct Standing {
     clip: AssetHandle<AnimationClip>,
@@ -447,21 +437,10 @@ fn act(
     let Some(mut player) = players.get_entity_mut(character) else {
         return;
     };
-    let landmarks = body.resolved().landmarks();
     let along = stage.towards.direction();
-    let mut pose = Vec::new();
-    physics.ragdoll_pose(ragdoll, &mut pose);
-    let part_of = |struck: Struck| match struck {
-        Struck::Chest => landmarks.chest,
-        Struck::Head => landmarks.head,
-        Struck::Pelvis => landmarks.pelvis,
-        Struck::LeftThigh => landmarks.left.thigh,
-        Struck::RightThigh => landmarks.right.thigh,
-        Struck::LeftArm => landmarks.left.upper_arm,
-    };
-    let hit = |struck: Struck, impulse: Vec3| {
-        let part = part_of(struck)?;
-        let place = pose.get(part)?.translation;
+    let hit = |struck: BodyPart, impulse: Vec3| {
+        let part = body.part(struck)?;
+        let place = body.part_pose(part)?.translation;
         Some(BodyHit::new(
             character,
             part,
@@ -469,7 +448,7 @@ fn act(
             impulse,
         ))
     };
-    let shoot = |struck: Struck, cmd: &mut CommandQueue| {
+    let shoot = |struck: BodyPart, cmd: &mut CommandQueue| {
         if let Some(hit) = hit(struck, along * BULLET) {
             cmd.trigger(hit.shot());
         }
@@ -482,7 +461,7 @@ fn act(
     let stagger = pressed(&input, KeyCode::Digit3);
     let hard = pressed(&input, KeyCode::Digit8);
     if (push || stagger || hard)
-        && let Some(chest) = landmarks.chest
+        && let Some(chest) = body.part(BodyPart::Chest)
     {
         let strength = if hard { HARD_PUSH } else { PUSH };
         let chest = physics.ragdoll_bodies(ragdoll)[chest];
@@ -495,17 +474,17 @@ fn act(
         }
     }
     if pressed(&input, KeyCode::Digit4) {
-        shoot(Struck::Chest, &mut cmd);
+        shoot(BodyPart::Chest, &mut cmd);
     }
     if pressed(&input, KeyCode::Digit5) {
-        shoot(Struck::LeftThigh, &mut cmd);
+        shoot(BodyPart::LeftThigh, &mut cmd);
     }
     if pressed(&input, KeyCode::Digit6) {
-        shoot(Struck::LeftThigh, &mut cmd);
-        shoot(Struck::RightThigh, &mut cmd);
+        shoot(BodyPart::LeftThigh, &mut cmd);
+        shoot(BodyPart::RightThigh, &mut cmd);
     }
     if pressed(&input, KeyCode::Digit7) {
-        shoot(Struck::LeftArm, &mut cmd);
+        shoot(BodyPart::LeftUpperArm, &mut cmd);
     }
     if pressed(&input, KeyCode::Digit9) {
         cmd.trigger(Die {
@@ -514,7 +493,7 @@ fn act(
         });
     }
     if pressed(&input, KeyCode::Digit0) {
-        shoot(Struck::Head, &mut cmd);
+        shoot(BodyPart::Head, &mut cmd);
         cmd.trigger(Die {
             character,
             seconds: 0.0,
@@ -524,7 +503,7 @@ fn act(
         player.set_bool_param(name!("falling"), true);
     }
     if pressed(&input, KeyCode::KeyH)
-        && let Some(hit) = hit(Struck::Pelvis, (Vec3::Y + along * 0.3) * WAKING_HIT)
+        && let Some(hit) = hit(BodyPart::Pelvis, (Vec3::Y + along * 0.3) * WAKING_HIT)
     {
         cmd.trigger(hit);
     }

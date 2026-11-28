@@ -37,7 +37,7 @@ use crate::{
     asset::{PartStrength, Ragdoll, StrengthProfile},
     dying::{Settled, mark_dead},
     messages::{BodyDead, PendingImpulses, Wounded, keep_wounds},
-    resolve::ResolvedRagdoll,
+    resolve::{BodyPart, ResolvedRagdoll},
     sensing::BodySense,
     shot::Wounds,
 };
@@ -186,6 +186,16 @@ impl RagdollBody {
     /// The asset fitted to the skeleton.
     pub fn resolved(&self) -> &ResolvedRagdoll {
         &self.resolved
+    }
+
+    /// The index of the part called `part`, when the ragdoll has it: what a [`BodyHit`](crate::BodyHit) names its part by.
+    pub fn part(&self, part: BodyPart) -> Option<usize> {
+        self.resolved.landmarks().part(part)
+    }
+
+    /// The world pose of `part` after the last physics step.
+    pub fn part_pose(&self, part: usize) -> Option<BodyPose> {
+        self.current.get(part).copied()
     }
 
     /// The bone entity the part follows.
