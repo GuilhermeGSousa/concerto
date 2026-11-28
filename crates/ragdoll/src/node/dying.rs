@@ -15,7 +15,7 @@ use crate::{
     attributes::{MotorCommand, PhysicsAmount},
     character::Held,
     generate::BRACED,
-    messages::{BodyDead, Death},
+    messages::{Died, Dying},
     view::{BodyInput, BodyView},
 };
 
@@ -23,12 +23,12 @@ const DYING_STIFFNESS: f32 = 400.0;
 const DYING_TORQUE: f32 = 120.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Dying {
+struct Draining {
     seconds: f32,
     elapsed: f32,
 }
 
-impl Dying {
+impl Draining {
     fn new(seconds: f32) -> Self {
         Self {
             seconds,
@@ -66,14 +66,14 @@ impl Dying {
     }
 }
 
-/// Drains a body's strength from the moment it receives a [`Death`] message, over its seconds, from the hands and feet inwards.
+/// Drains a body's strength from the moment it receives a [`Dying`] message, over its seconds, from the hands and feet inwards.
 ///
 /// Every part is powered, a part its profile leaves kinematic starting at a
 /// fixed strength, and each loses its muscles by how far its segment is from
 /// the trunk. In its drive it gives every bone with a part a [`PhysicsAmount`]
 /// of 1 and a [`MotorCommand`] aimed at the animation with what strength is
-/// left, and raises [`BodyDead`] once nothing is left; its evaluate passes the
-/// pose through. Zero seconds drains it at once. A later `Death` starts the
+/// left, and raises [`Died`] once nothing is left; its evaluate passes the
+/// pose through. Zero seconds drains it at once. A later `Dying` starts the
 /// drain again.
 #[derive(Clone, Debug, PartialEq, Reflect, Serialize, Deserialize)]
 #[reflect(AnimationNode, Default)]
@@ -96,7 +96,7 @@ impl DyingNode {
         }
     }
 
-    fn motor(&self, dying: &Dying, body: BodyView<'_>, part: usize) -> MotorCommand {
+    fn motor(&self, dying: &Draining, body: BodyView<'_>, part: usize) -> MotorCommand {
         let strength = body
             .profile(&self.profile)
             .zip(body.resolved().bone_name(part))
@@ -118,7 +118,7 @@ impl DyingNode {
 /// A [`DyingNode`]'s state: the drain it has begun, if any, and whether it has finished.
 #[derive(Default)]
 pub struct DyingState {
-    dying: Option<Dying>,
+    dying: Option<Draining>,
     drained: bool,
 }
 
@@ -140,9 +140,9 @@ impl AnimationNode for DyingNode {
         _: &(),
         context: &mut AnimationGraphContext<'_>,
     ) {
-        for death in context.message::<Death>() {
+        for death in context.message::<Dying>() {
             *state = DyingState {
-                dying: Some(Dying::new(death.seconds)),
+                dying: Some(Draining::new(death.seconds)),
                 drained: false,
             };
         }
@@ -186,7 +186,7 @@ impl AnimationNode for DyingNode {
         };
         if !state.drained && dying.advance(context.delta_time()) {
             state.drained = true;
-            context.raise(BodyDead);
+            context.raise(Died);
         }
         let bone_count = skeleton.bone_count();
         let attributes = output.attributes_mut();

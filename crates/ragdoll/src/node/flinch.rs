@@ -14,18 +14,18 @@ use crate::{
     asset::PartStrength,
     attributes::{MotorCommand, PhysicsAmount},
     generate::FLINCH,
-    messages::{Hit, Recovered},
+    messages::{Blow, Recovered},
     view::{BodyInput, BodyView},
 };
 
 /// Makes a character flinch when it is hit while its ragdoll follows its animation: the parts of `profile` are powered and take the impulse, the muscles at the hit give and recover, and the body settles back on the animation, when it raises [`Recovered`].
 ///
-/// It starts on each [`Hit`] it reads. In its drive it passes its input's
+/// It starts on each [`Blow`] it reads. In its drive it passes its input's
 /// attributes through and, on each bone whose part `profile` powers, blends in
 /// a [`PhysicsAmount`] of 1 and a [`MotorCommand`] aimed at the animation, both
 /// by a weight that stays at 1 for `hold` seconds after the last hit and then
 /// falls to 0 over `settle`; its evaluate passes the pose through. Play it from
-/// a slot entry that starts on `Hit` and ends on `Recovered`.
+/// a slot entry that starts on `Blow` and ends on `Recovered`.
 #[derive(Clone, Debug, PartialEq, Reflect, Serialize, Deserialize)]
 #[reflect(AnimationNode, Default)]
 pub struct FlinchNode {
@@ -118,7 +118,7 @@ impl FlinchNode {
         }
     }
 
-    fn take(&self, state: &mut FlinchState, body: BodyView<'_>, hit: &Hit) {
+    fn take(&self, state: &mut FlinchState, body: BodyView<'_>, hit: &Blow) {
         let count = body.resolved().part_count();
         if hit.part >= count {
             return;
@@ -173,7 +173,7 @@ impl AnimationNode for FlinchNode {
         context: &mut AnimationGraphContext<'_>,
     ) {
         if let Some(body) = BodyView::read(context.entity(), bodies) {
-            for hit in context.message::<Hit>() {
+            for hit in context.message::<Blow>() {
                 self.take(state, body, hit);
             }
         }

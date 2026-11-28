@@ -33,7 +33,7 @@ use concerto_physics::physics_state::PhysicsState;
 use concerto_physics::plugin::PhysicsPlugin;
 use concerto_physics::ragdoll::{BodyPose, RagdollId};
 use concerto_physics::rigid_body::{AllowedDofs, RigidBody};
-use concerto_ragdoll::messages::{Hit, Recovered};
+use concerto_ragdoll::messages::{Blow, Recovered};
 use concerto_ragdoll::testing::{
     SpawnedHumanoid, humanoid_skeleton, reference_humanoid, spawn_humanoid,
 };
@@ -151,7 +151,7 @@ impl Stage {
         let walk = server.add(over_clip(
             SlotNode::new().with_entry(
                 SlotEntry::new(name!("flinch"), FlinchNode::default())
-                    .with_on(MessageType::of::<Hit>())
+                    .with_on(MessageType::of::<Blow>())
                     .with_out(MessageType::of::<Recovered>()),
             ),
             &clip,

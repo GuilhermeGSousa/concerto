@@ -13,7 +13,7 @@ use concerto_reflect::{Reflect, ReflectDefault};
 use crate::{
     character::RagdollBody,
     hit::BodyHit,
-    messages::{BodyDead, Death},
+    messages::{Died, Dying},
     sensing::BodySense,
 };
 
@@ -22,7 +22,7 @@ use crate::{
 /// Its strength drains over `seconds`, from the hands and feet inwards, and
 /// it is [`Dead`] when none is left. Zero seconds is an instant kill. The
 /// engine has no health; the game decides when. It reaches the character's
-/// animation graph as a [`Death`] message, which a
+/// animation graph as a [`Dying`] message, which a
 /// [`DyingNode`](crate::node::DyingNode) acts on. A `Die` sent to a
 /// [`Settled`] body is dropped, even if a hit wakes it later.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -46,13 +46,13 @@ impl Signal for BodySettled {}
 
 /// A character whose strength drained to nothing; inserted when it dies, and read by the settling of its body. It is never removed: death is final.
 ///
-/// A character gets it when a [`BodyDead`] signal reaches it.
+/// A character gets it when a [`Died`] signal reaches it.
 #[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Dead;
 
-/// The listener every character ragdoll carries: marks the character [`Dead`] when a [`BodyDead`] signal reaches it.
-pub fn mark_dead() -> Listener<BodyDead> {
-    (|on: On<BodyDead>, mut cmd: CommandQueue| {
+/// The listener every character ragdoll carries: marks the character [`Dead`] when a [`Died`] signal reaches it.
+pub fn mark_dead() -> Listener<Died> {
+    (|on: On<Died>, mut cmd: CommandQueue| {
         cmd.insert(Dead, on.entity());
     })
     .into_listener()
@@ -76,11 +76,11 @@ impl Default for Settled {
     }
 }
 
-/// Sends a [`Death`] message to the animation graph of a character the game says is dying; a [`Settled`] body is skipped and the death is lost.
+/// Sends a [`Dying`] message to the animation graph of a character the game says is dying; a [`Settled`] body is skipped and the death is lost.
 pub fn forward_death(on: On<Die>, mut players: Query<&mut AnimationPlayer, Without<Settled>>) {
     let die = *on.signal();
     if let Some(mut player) = players.get_entity_mut(die.character) {
-        player.send(Death {
+        player.send(Dying {
             seconds: die.seconds,
         });
     }

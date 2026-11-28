@@ -56,7 +56,7 @@ pub use dying::{BodySettled, Dead, Die, Settled};
 pub use fall::FallSettings;
 pub use generate::{BRACED, FLINCH, GenerateError, HumanoidChains, HumanoidSettings, LIMP};
 pub use hit::{BodyHit, HitKind};
-pub use messages::{BodyDead, BodyDown, Death, Hit, PendingImpulses, Wounded};
+pub use messages::{Blow, BodyDown, Died, Dying, PendingImpulses, Wounded};
 pub use node::{
     BalanceNode, BalanceSettings, BalanceState, DyingNode, DyingState, FallNode, FallState,
     FlinchNode, FlinchState, Hindrance, HoldNode, HoldState, LimpNode, ShotNode, ShotState,

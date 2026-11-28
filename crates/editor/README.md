@@ -1878,7 +1878,7 @@ that is hit), `impulse` in N·s (`[0, 0, -30]`) and `point` in world space (the
 part's current position), and sends the `BodyHit` signal a bullet would send,
 through `EditWorldSignals`; no physics is called directly. `shot: true` marks
 the hit as a gunshot, which reaches the graph as a `Shot` message instead of a
-`Hit`. The character's animation graph decides what the hit does, so the tool
+`Blow`. The character's animation graph decides what the hit does, so the tool
 watches the body and answers when the graph draws no bone from physics again:
 the bone, how far the hit part got from its animated place at most, in metres,
 and the seconds until the body was back on its animation. The waits are

@@ -20,7 +20,7 @@ use crate::{
 /// A blow on `part` of a character's ragdoll at the world `point`, with `impulse` in N·s, sent to its animation graph.
 #[derive(Clone, Debug, Default, PartialEq, Reflect)]
 #[reflect(Default)]
-pub struct Hit {
+pub struct Blow {
     /// The index of the struck part in the character's ragdoll.
     pub part: usize,
     /// The world-space point the blow landed on.
@@ -29,7 +29,7 @@ pub struct Hit {
     pub impulse: Vec3,
 }
 
-impl AnimationMessage for Hit {}
+impl AnimationMessage for Blow {}
 
 /// A gunshot on `part` of a character's ragdoll at the world `point`, with `impulse` in N·s, sent to its animation graph.
 #[derive(Clone, Debug, Default, PartialEq, Reflect)]
@@ -60,12 +60,12 @@ impl AnimationMessage for Stagger {}
 /// Tells a graph its character is dying, its strength draining over `seconds`.
 #[derive(Clone, Debug, Default, PartialEq, Reflect)]
 #[reflect(Default)]
-pub struct Death {
+pub struct Dying {
     /// The seconds over which the strength drains; zero drains it at once.
     pub seconds: f32,
 }
 
-impl AnimationMessage for Death {}
+impl AnimationMessage for Dying {}
 
 /// Raised by a [`BalanceNode`](crate::node::BalanceNode), a [`StaggerNode`](crate::node::StaggerNode) or a [`ShotNode`](crate::node::ShotNode) once the body has stood still on its feet, and triggered on the character.
 #[derive(Clone, Debug, Default, PartialEq, Reflect)]
@@ -129,13 +129,13 @@ impl AnimationMessage for BodyDown {}
 /// Raised by a [`DyingNode`](crate::node::DyingNode) once it has drained the body's last strength, and triggered on the character.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
 #[reflect(Default)]
-pub struct BodyDead;
+pub struct Died;
 
-impl Signal for BodyDead {}
+impl Signal for Died {}
 
-impl EntitySignal for BodyDead {}
+impl EntitySignal for Died {}
 
-impl AnimationMessage for BodyDead {}
+impl AnimationMessage for Died {}
 
 const PATIENCE: u32 = 10;
 
@@ -153,7 +153,7 @@ pub struct PendingImpulses {
     waiting: Vec<PendingImpulse>,
 }
 
-/// Forwards a [`BodyHit`] to the character's animation graph, a blow as a [`Hit`] and a gunshot as a [`Shot`], and takes its impulse, pending until the part is dynamic.
+/// Forwards a [`BodyHit`] to the character's animation graph as the message its [`HitKind`] names, a [`Blow`] or a [`Shot`], and takes its impulse, pending until the part is dynamic.
 pub fn route_hits(
     on: On<BodyHit>,
     mut characters: Query<
@@ -182,7 +182,7 @@ pub fn route_hits(
         return;
     };
     match hit.kind {
-        HitKind::Blow => player.send(Hit {
+        HitKind::Blow => player.send(Blow {
             part: hit.part,
             point: hit.point,
             impulse: hit.impulse,

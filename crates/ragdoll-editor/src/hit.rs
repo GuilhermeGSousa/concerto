@@ -249,7 +249,7 @@ pub(crate) fn answer_hits(
             cmd.despawn(entity);
         } else if !wait.reacted && elapsed >= REACTION {
             pending.reply.ok(format!(
-                "Hit {} of {id}, but the graph did not react: no bone was drawn from physics within {} s. Add a flinch or shot entry to a slot node of its graph that listens for the Hit message, which graph_inspect and body_report show.",
+                "Hit {} of {id}, but the graph did not react: no bone was drawn from physics within {} s. Add a flinch or shot entry to a slot node of its graph that listens for the Blow message, which graph_inspect and body_report show.",
                 wait.bone,
                 REACTION
             ));

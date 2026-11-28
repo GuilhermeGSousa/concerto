@@ -51,9 +51,9 @@ use concerto::{
 use concerto_debug_gizmos::DebugGizmos;
 use concerto_physics_gizmos::{PhysicsGizmos, PhysicsGizmosPlugin};
 use concerto_ragdoll::{
-    BRACED, BalanceNode, BalanceSettings, BodyHit, BodyPart, CharacterRagdoll, Death, Die,
+    BRACED, BalanceNode, BalanceSettings, BodyHit, BodyPart, CharacterRagdoll, Die, Dying,
     DyingNode, FLINCH, FallNode, HoldNode, LimpNode, RagdollBody, ShotNode, StaggerNode,
-    messages::{BodyDead, BodyDown, Shot, Stagger, Steadied, Toppled},
+    messages::{BodyDown, Died, Shot, Stagger, Steadied, Toppled},
     testing::reference_humanoid,
 };
 use glam::{Quat, Vec3};
@@ -320,7 +320,7 @@ impl Standing {
         let steady = |to: &mut TransitionBuilder| {
             to.to(
                 name!("dying"),
-                AnimationFSMTrigger::on_message::<Death>(),
+                AnimationFSMTrigger::on_message::<Dying>(),
                 0.0,
             )
             .to(
@@ -352,7 +352,7 @@ impl Standing {
                     |to| {
                         to.to(
                             name!("dying"),
-                            AnimationFSMTrigger::on_message::<Death>(),
+                            AnimationFSMTrigger::on_message::<Dying>(),
                             0.0,
                         )
                         .to(
@@ -368,7 +368,7 @@ impl Standing {
                     |to| {
                         to.to(
                             name!("dying"),
-                            AnimationFSMTrigger::on_message::<Death>(),
+                            AnimationFSMTrigger::on_message::<Dying>(),
                             0.0,
                         )
                         .to(
@@ -384,7 +384,7 @@ impl Standing {
                     |to| {
                         to.to(
                             name!("dead"),
-                            AnimationFSMTrigger::on_message::<BodyDead>(),
+                            AnimationFSMTrigger::on_message::<Died>(),
                             0.0,
                         );
                     },
@@ -420,7 +420,7 @@ impl Posture {
         )
         .to(
             name!("dying"),
-            AnimationFSMTrigger::on_message::<Death>(),
+            AnimationFSMTrigger::on_message::<Dying>(),
             0.0,
         );
     }
