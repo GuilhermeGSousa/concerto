@@ -11,8 +11,8 @@ pub struct QueryFilter<'a> {
     pub ignore: &'a [BodyId],
     /// The query sees a body that is in any of these layers.
     ///
-    /// By default every layer but [`Layers::RAGDOLL`], so a foot ray or a
-    /// camera boom meets a character's capsule and never its limbs.
+    /// By default every layer but [`Layers::RAGDOLL`], so a foot ray meets a
+    /// character's capsule and never its limbs.
     pub layers: Layers,
 }
 

@@ -4,7 +4,9 @@ use concerto_ecs::{
     reflect::{ReflectComponent, ReflectSceneComponent},
 };
 use concerto_foundation::{time::Time, transform::Transform};
-use concerto_physics::{body::BodyId, physics_state::PhysicsState, query::QueryFilter};
+use concerto_physics::{
+    body::BodyId, layers::Layers, physics_state::PhysicsState, query::QueryFilter,
+};
 use concerto_reflect::{Reflect, ReflectDefault};
 use concerto_window::input::{Input, actions::ActionMap};
 use glam::{EulerRot, Quat, Vec3};
@@ -138,6 +140,11 @@ pub struct CameraBoom {
     pub min_distance: f32,
     /// The seconds in which the boom eases half the remaining way back out; zero snaps it out.
     pub return_halflife: f32,
+    /// The collision layers whose bodies pull the boom in.
+    ///
+    /// By default every layer but [`Layers::CHARACTER`] and [`Layers::RAGDOLL`], so walls and
+    /// props pull the camera in and a character passing behind the player does not.
+    pub layers: Layers,
 }
 
 impl Default for CameraBoom {
@@ -148,6 +155,7 @@ impl Default for CameraBoom {
             probe_radius: 0.2,
             min_distance: 0.3,
             return_halflife: 0.15,
+            layers: Layers::ALL.without(Layers::CHARACTER.with(Layers::RAGDOLL)),
         }
     }
 }
@@ -180,6 +188,12 @@ impl CameraBoom {
     /// Sets the seconds in which the boom eases half the remaining way back out.
     pub fn with_return_halflife(mut self, return_halflife: f32) -> Self {
         self.return_halflife = return_halflife;
+        self
+    }
+
+    /// Sets the collision layers whose bodies pull the boom in.
+    pub fn with_layers(mut self, layers: Layers) -> Self {
+        self.layers = layers;
         self
     }
 
@@ -217,7 +231,7 @@ pub fn update_camera_booms(
         let ignored = follow
             .and_then(|follow| bodies.get_entity(follow.target))
             .copied();
-        let filter = QueryFilter::ignoring(ignored.as_slice());
+        let filter = QueryFilter::ignoring(ignored.as_slice()).with_layers(boom.layers);
 
         let shoulder_point = if boom.shoulder.length_squared() < 1e-8 {
             pivot.translation

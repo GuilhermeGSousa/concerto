@@ -2395,7 +2395,7 @@ motion, still passes the events, and warns once.
 - `CameraPivot` and `EntityFollow { target, offset }` make a third-person
   camera rig: put a `VirtualCamera` as a child of a pivot that follows the
   player.
-- `CameraBoom { offset, shoulder, probe_radius, min_distance, return_halflife }`
+- `CameraBoom { offset, shoulder, probe_radius, min_distance, return_halflife, layers }`
   on that camera child keeps it out of walls. It has a `with_<field>` builder
   for each field. The boom hangs from a shoulder point: `shoulder` is an offset
   from the pivot in its level frame, its yaw alone, so pitching the pivot does
@@ -2408,7 +2408,10 @@ motion, still passes the events, and warns once.
   than `min_distance`. Once the way is clear it eases back out, closing half
   the gap every `return_halflife` seconds. Only the camera's distance eases;
   the shoulder point follows at once. A zero `shoulder`, the default, hangs
-  the boom from the pivot. The pivot must be a root entity.
+  the boom from the pivot. Only bodies in `layers` pull the boom in; the
+  default is every layer but `Layers::CHARACTER` and `Layers::RAGDOLL`, so
+  walls and props do and another character standing behind the player does
+  not. The pivot must be a root entity.
 - `ThirdPersonCamera` on the pivot eases its boomed camera between three
   framings, `follow`, `crouch` and `aim`, each a `CameraFraming { height,
   shoulder, distance, fovy, sensitivity_scale, pitch_limit, halflife }`.
