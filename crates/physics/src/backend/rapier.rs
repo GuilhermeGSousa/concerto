@@ -35,10 +35,11 @@ use crate::backend::{
     RawRayHit, RawSensorContact, RawShapeHit, SensorContactKind,
 };
 use crate::body::BodyActivity;
-use crate::collider::{Collider, ColliderOffset};
+use crate::collider::ColliderOffset;
 use crate::layers::{CollisionLayers, Layers};
 use crate::ragdoll::{BodyPose, JointDrive, RagdollBuildError, RagdollSettings};
 use crate::rigid_body::{AllowedDofs, MotionType, RigidBody};
+use crate::shape::PhysicsShape;
 
 /// Jolt's default gravity, so both backends simulate the same world.
 const GRAVITY: [f32; 3] = [0.0, -9.81, 0.0];
@@ -353,7 +354,7 @@ impl PhysicsBackend for RapierBackend {
 
     fn create_body(
         &mut self,
-        collider: &Collider,
+        shape: &PhysicsShape,
         transform: &Transform,
         rigid_body: Option<&RigidBody>,
         offset: Option<&ColliderOffset>,
@@ -379,10 +380,9 @@ impl PhysicsBackend for RapierBackend {
 
         // Density is unused for static bodies; any sane value works here.
         let density = rigid_body.map_or(1000.0, |rigid_body| rigid_body.density);
-        let mut collider_builder =
-            ColliderBuilder::new(scaled_shape(&collider.shape().0, transform.scale))
-                .density(density)
-                .collision_groups(layers.to_interaction_groups());
+        let mut collider_builder = ColliderBuilder::new(scaled_shape(&shape.0, transform.scale))
+            .density(density)
+            .collision_groups(layers.to_interaction_groups());
         if let Some(offset) = offset {
             // The offset is the collider's pose relative to the body, so it
             // shifts the geometry without showing up in `body_transform`.

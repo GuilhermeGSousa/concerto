@@ -1,11 +1,15 @@
-use std::{collections::HashMap, sync::Arc};
+use std::collections::{hash_map::Entry, HashMap};
 
 use concerto_ecs::{
     events::event_reader::EventReader,
     reflect::{ReflectComponent, ReflectSceneComponent},
     CommandQueue, Component, Entity, Query, Res, ResMut, Resource, With, Without,
 };
-use concerto_foundation::assets::{asset_store::AssetStore, handle::AssetLifetimeEvent, AssetId};
+use concerto_foundation::assets::{
+    asset_store::AssetStore,
+    handle::{AssetHandle, AssetLifetimeEvent},
+    AssetId,
+};
 use concerto_mesh::{Mesh, MeshComponent};
 use concerto_reflect::{Reflect, ReflectDefault};
 use glam::Vec3;
@@ -104,28 +108,31 @@ impl PhysicsShape {
     }
 }
 
-/// A collision shape shared by every [`Collider`] that uses it.
-pub type SharedPhysicsShape = Arc<PhysicsShape>;
-
 /// The mesh collision shapes built so far, one per mesh asset, dropped with the asset.
+///
+/// It owns each shape. A mesh [`Collider`] holds the mesh's handle and its
+/// body is created from the shape held here, so every collider of one mesh
+/// uses one shape.
 #[derive(Resource, Default)]
 pub struct PhysicsMeshShapes {
-    cache: HashMap<AssetId, SharedPhysicsShape>,
+    cache: HashMap<AssetId, PhysicsShape>,
 }
 
 impl PhysicsMeshShapes {
+    /// The shape built from `mesh`, or `None` when none was built or the mesh was dropped.
+    pub fn get(&self, mesh: &AssetHandle<Mesh>) -> Option<&PhysicsShape> {
+        self.cache.get(&mesh.id())
+    }
+
     pub(crate) fn get_or_create_mesh_shape(
         &mut self,
         asset_id: AssetId,
         mesh: &Mesh,
-    ) -> Result<SharedPhysicsShape, MeshShapeCreationError> {
-        if let Some(shape) = self.cache.get(&asset_id) {
-            return Ok(shape.clone());
-        }
-
-        let shape = SharedPhysicsShape::new(PhysicsShape::from_mesh(mesh)?);
-        self.cache.insert(asset_id, shape.clone());
-        Ok(shape)
+    ) -> Result<&PhysicsShape, MeshShapeCreationError> {
+        Ok(match self.cache.entry(asset_id) {
+            Entry::Occupied(built) => built.into_mut(),
+            Entry::Vacant(empty) => empty.insert(PhysicsShape::from_mesh(mesh)?),
+        })
     }
 
     pub(crate) fn drop_shape(&mut self, asset_id: &AssetId) {
@@ -167,7 +174,7 @@ pub(crate) fn generate_mesh_shapes(
             }
         };
 
-        cmd.insert(Collider::from_shape(shape), entity);
+        cmd.insert(Collider::of_mesh(mesh_comp.handle.clone(), shape), entity);
     }
 }
 

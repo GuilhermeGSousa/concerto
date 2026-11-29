@@ -196,7 +196,7 @@ impl ComponentGizmo for SensorGizmo {
             return;
         };
         let shape = if let Some(collider) = collider {
-            LocalShape::of(collider.shape())
+            LocalShape::of(collider)
         } else if let Some(box_collider) = box_collider {
             LocalShape::Cuboid {
                 center: Vec3::ZERO,

@@ -116,15 +116,11 @@ fn a_characters_ragdoll_follows_its_bones_names_the_bone_a_ray_hits_and_leaves_w
     let ragdoll = *world
         .get_component_for_entity::<RagdollId>(humanoid.skeleton)
         .expect("the character's ragdoll is built once its assets have loaded");
-    let body = world
-        .get_component_for_entity::<RagdollBody>(humanoid.skeleton)
-        .unwrap()
-        .clone();
 
     let mut pose = Vec::new();
     for step in 0..60 {
         animate(&mut app, &humanoid, step);
-        let drawn = bone_poses(&app, body.bones());
+        let drawn = bone_poses(&app, body_of(&app, &humanoid).bones());
         frame(&mut app);
         app.get_resource::<PhysicsState>()
             .unwrap()
@@ -134,7 +130,7 @@ fn a_characters_ragdoll_follows_its_bones_names_the_bone_a_ray_hits_and_leaves_w
             assert!(
                 off < 2e-3 && simulated.rotation.dot(bone.rotation).abs() > 0.9999,
                 "step {step}: part {part} ({:?}) is {off} m from the pose its bone was drawn in",
-                body.bone_name(part)
+                body_of(&app, &humanoid).bone_name(part)
             );
         }
     }
@@ -164,8 +160,14 @@ fn a_characters_ragdoll_follows_its_bones_names_the_bone_a_ray_hits_and_leaves_w
         .expect("a ray at the forearm should hit a part");
     assert_eq!(shot.entity, Some(humanoid.skeleton));
     let part = shot.part.expect("the hit names the part");
-    assert_eq!(body.bone(part), Some(humanoid.bone("lowerarm_l")));
-    assert_eq!(body.bone_name(part).as_deref(), Some("lowerarm_l"));
+    assert_eq!(
+        body_of(&app, &humanoid).bone(part),
+        Some(humanoid.bone("lowerarm_l"))
+    );
+    assert_eq!(
+        body_of(&app, &humanoid).bone_name(part).as_deref(),
+        Some("lowerarm_l")
+    );
 
     let foot = position(&app, humanoid.bone("foot_l"));
     let ground = state
@@ -274,11 +276,10 @@ fn a_walking_character_gone_limp_keeps_its_speed_falls_to_rest_and_is_drawn_by_i
     let ragdoll = *world
         .get_component_for_entity::<RagdollId>(humanoid.skeleton)
         .unwrap();
-    let body = world
-        .get_component_for_entity::<RagdollBody>(humanoid.skeleton)
-        .unwrap()
-        .clone();
-    let pelvis = body.resolved().part_of("pelvis").unwrap();
+    let pelvis = body_of(&app, &humanoid)
+        .resolved()
+        .part_of("pelvis")
+        .unwrap();
     let mut pose = Vec::new();
     let state = app.get_resource::<PhysicsState>().unwrap();
     state.ragdoll_pose(ragdoll, &mut pose);
@@ -303,7 +304,7 @@ fn a_walking_character_gone_limp_keeps_its_speed_falls_to_rest_and_is_drawn_by_i
     }
     let state = app.get_resource::<PhysicsState>().unwrap();
     state.ragdoll_pose(ragdoll, &mut pose);
-    let drawn = bone_poses(&app, body.bones());
+    let drawn = bone_poses(&app, body_of(&app, &humanoid).bones());
     let stepped = app
         .main()
         .world()
@@ -331,7 +332,7 @@ fn a_walking_character_gone_limp_keeps_its_speed_falls_to_rest_and_is_drawn_by_i
         assert!(
             off < 1e-3 && simulated.rotation.dot(bone.rotation).abs() > 0.9999,
             "the bone of part {part} ({:?}) is drawn {off} m from its part",
-            body.bone_name(part)
+            body_of(&app, &humanoid).bone_name(part)
         );
     }
     let finger =
@@ -343,7 +344,7 @@ fn a_walking_character_gone_limp_keeps_its_speed_falls_to_rest_and_is_drawn_by_i
 
     pose_at_rest(&mut app, &humanoid, root + Vec3::new(0.3, 0.0, 0.0));
     frame(&mut app);
-    let drawn = bone_poses(&app, body.bones());
+    let drawn = bone_poses(&app, body_of(&app, &humanoid).bones());
     let stepped = app
         .main()
         .world()
@@ -359,7 +360,7 @@ fn a_walking_character_gone_limp_keeps_its_speed_falls_to_rest_and_is_drawn_by_i
         assert!(
             off < 1e-3,
             "in the frame its character moves, the bone of part {part} ({:?}) is drawn {off} m from its part",
-            body.bone_name(part)
+            body_of(&app, &humanoid).bone_name(part)
         );
     }
 
@@ -530,7 +531,14 @@ fn pose_walking(app: &mut App, humanoid: &SpawnedHumanoid, root: Vec3, time: f32
     }
 }
 
-fn joint_errors(app: &App, humanoid: &SpawnedHumanoid, body: &RagdollBody) -> Vec<f32> {
+fn body_of<'a>(app: &'a App, humanoid: &SpawnedHumanoid) -> &'a RagdollBody {
+    app.main()
+        .world()
+        .get_component_for_entity::<RagdollBody>(humanoid.skeleton)
+        .unwrap()
+}
+
+fn joint_errors(app: &App, humanoid: &SpawnedHumanoid) -> Vec<f32> {
     let ragdoll = *app
         .main()
         .world()
@@ -547,7 +555,8 @@ fn joint_errors(app: &App, humanoid: &SpawnedHumanoid, body: &RagdollBody) -> Ve
         .unwrap()
         .animated_pose()
         .to_vec();
-    body.resolved()
+    body_of(app, humanoid)
+        .resolved()
         .settings()
         .parts
         .iter()
@@ -628,12 +637,6 @@ fn a_powered_body_tracks_its_animation_gives_to_a_push_hangs_when_weak_and_says_
     pose_walking(&mut app, &humanoid, root, time);
     frame(&mut app);
     frame(&mut app);
-    let body = app
-        .main()
-        .world()
-        .get_component_for_entity::<RagdollBody>(humanoid.skeleton)
-        .unwrap()
-        .clone();
     let mut worst = 0.0f32;
     for index in 0..120 {
         time += step;
@@ -641,7 +644,7 @@ fn a_powered_body_tracks_its_animation_gives_to_a_push_hangs_when_weak_and_says_
         pose_walking(&mut app, &humanoid, root, time);
         frame(&mut app);
         if index >= 30 {
-            let errors = joint_errors(&app, &humanoid, &body);
+            let errors = joint_errors(&app, &humanoid);
             worst = errors.into_iter().fold(worst, f32::max);
         }
     }
@@ -650,7 +653,10 @@ fn a_powered_body_tracks_its_animation_gives_to_a_push_hangs_when_weak_and_says_
         "a powered upper body tracks a swinging clip within 0.15 rad a joint, the worst was {worst}"
     );
 
-    let chest = body.resolved().part_of("spine_03").unwrap();
+    let chest = body_of(&app, &humanoid)
+        .resolved()
+        .part_of("spine_03")
+        .unwrap();
     let ragdoll = *app
         .main()
         .world()
@@ -661,10 +667,10 @@ fn a_powered_body_tracks_its_animation_gives_to_a_push_hangs_when_weak_and_says_
         frame(&mut app);
     }
     let torso = |app: &App| {
-        let errors = joint_errors(app, &humanoid, &body);
+        let errors = joint_errors(app, &humanoid);
         ["spine_01", "spine_02", "spine_03"]
             .into_iter()
-            .map(|bone| errors[body.resolved().part_of(bone).unwrap()])
+            .map(|bone| errors[body_of(app, &humanoid).resolved().part_of(bone).unwrap()])
             .fold(0.0, f32::max)
     };
     let standing = torso(&app);
@@ -697,8 +703,16 @@ fn a_powered_body_tracks_its_animation_gives_to_a_push_hangs_when_weak_and_says_
     app.get_resource::<PhysicsState>()
         .unwrap()
         .ragdoll_pose(ragdoll, &mut pose);
-    let shoulder = pose[body.resolved().part_of("upperarm_l").unwrap()].translation;
-    let hand = pose[body.resolved().part_of("hand_l").unwrap()].translation;
+    let shoulder = pose[body_of(&app, &humanoid)
+        .resolved()
+        .part_of("upperarm_l")
+        .unwrap()]
+    .translation;
+    let hand = pose[body_of(&app, &humanoid)
+        .resolved()
+        .part_of("hand_l")
+        .unwrap()]
+    .translation;
     assert!(
         shoulder.y - hand.y > 0.3,
         "arms with half a newton metre of muscle hang, the hand was at {hand} under a shoulder at {shoulder}"

@@ -152,7 +152,7 @@ impl Held {
 }
 
 /// A character's built ragdoll, beside its `RagdollId`: which bone each part follows.
-#[derive(Component, Clone)]
+#[derive(Component)]
 pub struct RagdollBody {
     resolved: ResolvedRagdoll,
     bones: Vec<Entity>,

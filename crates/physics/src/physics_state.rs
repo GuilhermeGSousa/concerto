@@ -8,7 +8,7 @@ use glam::Vec3;
 
 use crate::backend::{PhysicsBackend, RawContactKind, SensorContactKind};
 use crate::body::{BodyActivity, BodyId};
-use crate::collider::{Collider, ColliderOffset};
+use crate::collider::ColliderOffset;
 use crate::contact::{Contact, ContactChange};
 use crate::ground::{GroundContact, GroundState};
 use crate::layers::CollisionLayers;
@@ -17,6 +17,7 @@ use crate::ragdoll::{BodyPose, BuiltRagdoll, JointDrive, RagdollId, RagdollSetti
 use crate::ray::RayHit;
 use crate::rigid_body::{MotionType, RigidBody};
 use crate::sensor::SensorContact;
+use crate::shape::PhysicsShape;
 use crate::ActiveBackend;
 
 const MIN_SPHERE_CAST_RADIUS: f32 = 1e-3;
@@ -61,7 +62,7 @@ struct BodyOwner {
 
 struct RagdollRecord {
     bodies: Vec<BodyId>,
-    built: BuiltRagdoll,
+    settings: RagdollSettings,
 }
 
 /// Owns the physics world of the active backend, plus the engine-side
@@ -105,7 +106,7 @@ impl PhysicsState {
         &mut self.backend
     }
 
-    /// The entity whose [`Collider`] owns `body`,
+    /// The entity whose [`Collider`](crate::collider::Collider) owns `body`,
     /// if any.
     pub fn get_entity(&self, body: BodyId) -> Option<Entity> {
         self.body_to_entity.get(&body).map(|owner| owner.entity)
@@ -151,7 +152,7 @@ impl PhysicsState {
             ragdoll,
             RagdollRecord {
                 bodies,
-                built: built.clone(),
+                settings: built.settings().clone(),
             },
         );
         Some(ragdoll)
@@ -176,9 +177,7 @@ impl PhysicsState {
 
     /// The settings the ragdoll was built from.
     pub fn ragdoll_settings(&self, ragdoll: RagdollId) -> Option<&RagdollSettings> {
-        self.ragdolls
-            .get(&ragdoll)
-            .map(|record| record.built.settings())
+        self.ragdolls.get(&ragdoll).map(|record| &record.settings)
     }
 
     /// How `body` is moving right now: static, kinematic, dynamic or asleep.
@@ -220,7 +219,7 @@ impl PhysicsState {
     /// `Collider::on_add`.
     pub(crate) fn create_body(
         &mut self,
-        collider: &Collider,
+        shape: &PhysicsShape,
         transform: &Transform,
         rigid_body: Option<&RigidBody>,
         offset: Option<&ColliderOffset>,
@@ -229,7 +228,7 @@ impl PhysicsState {
         layers: CollisionLayers,
     ) -> BodyId {
         BodyId(self.backend.create_body(
-            collider,
+            shape,
             transform,
             rigid_body,
             offset,
@@ -522,7 +521,7 @@ impl PhysicsState {
         }
     }
 
-    /// Gives the body its collision layers, as a [`CollisionLayers`] beside its [`Collider`] does when the body is created.
+    /// Gives the body its collision layers, as a [`CollisionLayers`] beside its [`Collider`](crate::collider::Collider) does when the body is created.
     ///
     /// [`CollisionLayers::NONE`] makes it collide with nothing and hides it
     /// from every query.

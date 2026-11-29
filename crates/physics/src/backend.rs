@@ -18,10 +18,11 @@ use glam::Vec3;
 
 use crate::aabb::Aabb;
 use crate::body::BodyActivity;
-use crate::collider::{Collider, ColliderOffset};
+use crate::collider::ColliderOffset;
 use crate::layers::{CollisionLayers, Layers};
 use crate::ragdoll::{BodyPose, JointDrive, RagdollBuildError, RagdollSettings};
 use crate::rigid_body::{MotionType, RigidBody};
+use crate::shape::PhysicsShape;
 
 #[cfg(all(
     not(target_arch = "wasm32"),
@@ -132,8 +133,8 @@ pub trait PhysicsBackend: Send + Sync + Sized {
     type BodyHandle: Copy + PartialEq + Eq + Hash + Debug + Send + Sync;
 
     /// The backend's native collision shape, wrapped by the shared
-    /// [`PhysicsShape`](crate::shape::PhysicsShape). Shared behind an `Arc`
-    /// by every [`Collider`] using it, hence the thread bounds.
+    /// [`PhysicsShape`]. A [`Collider`](crate::collider::Collider) component or
+    /// [`PhysicsMeshShapes`](crate::shape::PhysicsMeshShapes) holds it, hence the thread bounds.
     type ShapeHandle: Send + Sync;
 
     /// The backend's ragdoll recipe, built once from [`RagdollSettings`] and shared by every ragdoll created from it.
@@ -172,7 +173,7 @@ pub trait PhysicsBackend: Send + Sync + Sized {
     /// [`probe_ground`](Self::probe_ground).
     fn create_body(
         &mut self,
-        collider: &Collider,
+        shape: &PhysicsShape,
         transform: &Transform,
         rigid_body: Option<&RigidBody>,
         offset: Option<&ColliderOffset>,
