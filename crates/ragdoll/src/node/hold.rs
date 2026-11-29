@@ -1,5 +1,3 @@
-use std::sync::Arc;
-
 use concerto_animation::{
     attribute::PoseAttribute,
     blackboard::AnimationBlackboard,
@@ -10,7 +8,7 @@ use concerto_animation::{
     pose::{AnimationFrame, EvaluatedFrame, FramePool},
 };
 use concerto_ecs::{Res, system::input::SystemInputData};
-use concerto_foundation::assets::{AssetId, asset_store::AssetStore, handle::AssetHandle};
+use concerto_foundation::assets::{asset_store::AssetStore, handle::AssetHandle};
 use concerto_mesh::Skeleton;
 use concerto_name::{Name, name};
 use concerto_reflect::{Reflect, ReflectDefault};
@@ -21,7 +19,6 @@ use crate::{
     asset::PartStrength,
     attributes::{MotorCommand, PhysicsAmount},
     generate::BRACED,
-    resolve::ResolvedRagdoll,
     view::{BodyInput, BodyView},
 };
 
@@ -118,24 +115,28 @@ impl HoldNode {
 
     fn find_parts(
         &self,
-        mask: &mut MaskResolution,
+        state: &mut HoldState,
         masks: &AssetStore<BoneMask>,
         skeleton: &Skeleton,
         root: Option<usize>,
         body: BodyView<'_>,
-    ) -> Option<Vec<HeldPart>> {
+    ) {
+        state.held.clear();
         let weights = match &self.mask {
             Some(handle) => {
-                masks.get(handle)?.resolve_into(skeleton, root, mask);
-                Some(&mask.weights)
+                let Some(mask) = masks.get(handle) else {
+                    return;
+                };
+                mask.resolve_into(skeleton, root, &mut state.mask);
+                Some(&state.mask.weights)
             }
             None => None,
         };
         let Some(profile) = body.profile(&self.profile) else {
-            return Some(Vec::new());
+            return;
         };
         let resolved = body.resolved();
-        Some(
+        state.held.extend(
             resolved
                 .bones()
                 .iter()
@@ -150,33 +151,8 @@ impl HoldNode {
                         share,
                         strength,
                     })
-                })
-                .collect(),
-        )
-    }
-
-    fn held_parts<'a>(
-        &self,
-        state: &'a mut HoldState,
-        masks: &AssetStore<BoneMask>,
-        skeleton: &Skeleton,
-        root: Option<usize>,
-        body: BodyView<'_>,
-    ) -> &'a [HeldPart] {
-        let mask = self.mask.as_ref().map(|handle| handle.id());
-        let current = state.held.as_ref().is_some_and(|held| {
-            held.mask == mask && Arc::ptr_eq(&held.resolved, body.shared_resolved())
-        });
-        if !current {
-            state.held = self
-                .find_parts(&mut state.mask, masks, skeleton, root, body)
-                .map(|parts| HeldParts {
-                    resolved: Arc::clone(body.shared_resolved()),
-                    mask,
-                    parts,
-                });
-        }
-        state.held.as_ref().map_or(&[], |held| &held.parts)
+                }),
+        );
     }
 }
 
@@ -187,19 +163,13 @@ struct HeldPart {
     strength: PartStrength,
 }
 
-struct HeldParts {
-    resolved: Arc<ResolvedRagdoll>,
-    mask: Option<AssetId>,
-    parts: Vec<HeldPart>,
-}
-
-/// A [`HoldNode`]'s smoothed weight and strength, its resolved mask, and the parts it holds on the body it last saw.
+/// A [`HoldNode`]'s smoothed weight and strength, its resolved mask, and the parts it held on its last drive.
 #[derive(Default)]
 pub struct HoldState {
     weight: Option<f32>,
     strength: Option<f32>,
     mask: MaskResolution,
-    held: Option<HeldParts>,
+    held: Vec<HeldPart>,
 }
 
 impl AnimationNode for HoldNode {
@@ -268,7 +238,8 @@ impl AnimationNode for HoldNode {
         let strength = state
             .strength
             .unwrap_or_else(|| self.target_strength(context.blackboard()));
-        let parts = self.held_parts(state, masks, skeleton, root, body);
+        self.find_parts(state, masks, skeleton, root, body);
+        let parts = &state.held;
         let bone_count = skeleton.bone_count();
         let attributes = output.attributes_mut();
         let amounts = attributes.channel_mut::<PhysicsAmount>(bone_count);
@@ -304,7 +275,7 @@ impl EditorAnimationNode for HoldNode {
     fn describe(&self, state: &HoldState) -> Option<String> {
         Some(format!(
             "holding {} parts at {} ×{:.2}",
-            state.held.as_ref().map_or(0, |held| held.parts.len()),
+            state.held.len(),
             self.profile,
             state.strength.unwrap_or(1.0)
         ))

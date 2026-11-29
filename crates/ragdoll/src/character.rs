@@ -1,5 +1,3 @@
-use std::sync::Arc;
-
 use concerto_animation::player::AnimationPlayer;
 use concerto_ecs::{
     CommandQueue, Component, Entity, Query, Res, ResMut, Without,
@@ -34,7 +32,7 @@ use glam::{Affine3A, Mat4, Quat, Vec3};
 use log::warn;
 
 use crate::{
-    asset::{PartStrength, Ragdoll, StrengthProfile},
+    asset::{PartStrength, Ragdoll},
     dying::{Settled, mark_dead},
     messages::{BodyDead, PendingImpulses, Wounded, keep_wounds},
     resolve::ResolvedRagdoll,
@@ -156,8 +154,7 @@ impl Held {
 /// A character's built ragdoll, beside its `RagdollId`: which bone each part follows.
 #[derive(Component, Clone)]
 pub struct RagdollBody {
-    resolved: Arc<ResolvedRagdoll>,
-    profiles: Arc<[StrengthProfile]>,
+    resolved: ResolvedRagdoll,
     bones: Vec<Entity>,
     skeleton_bones: Vec<Entity>,
     held: Vec<Held>,
@@ -203,14 +200,6 @@ impl RagdollBody {
     /// Whether the part is kinematic right now.
     pub fn is_kinematic(&self, part: usize) -> bool {
         self.held.get(part).is_some_and(|held| held.kinematic)
-    }
-
-    pub(crate) fn shared_resolved(&self) -> &Arc<ResolvedRagdoll> {
-        &self.resolved
-    }
-
-    pub(crate) fn profiles(&self) -> &[StrengthProfile] {
-        &self.profiles
     }
 
     /// The world pose the animation asked of every part on the last frame, in part order, whatever was drawn.
@@ -343,8 +332,7 @@ pub fn create_character_ragdolls(
             (
                 id,
                 RagdollBody {
-                    resolved: Arc::new(resolved),
-                    profiles: ragdoll.profiles.as_slice().into(),
+                    resolved,
                     bones,
                     drawn_roots: vec![None; skeleton_bones.len()],
                     skeleton_bones,
