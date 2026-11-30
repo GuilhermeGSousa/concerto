@@ -11,28 +11,26 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
-    attributes::{MotorCommand, PhysicsAmount},
     generate::BRACED,
-    messages::{self, Wounded},
-    node::balance::{
-        BalanceController, BalanceEnd, BalanceRun, BalanceSettings, ClaimsOut, CommandsOut,
-    },
+    messages,
+    node::balance::{BalanceEnd, BalanceSettings, Balancing, BalancingStep, Hindrance},
     shot::{ShotController, ShotSettings, Wound},
     view::{BodyInput, BodyView},
 };
 
-/// Makes a body answer a gunshot from the moment it receives a [`Shot`](messages::Shot) message, by where it struck: the muscles at the wound snap tight and then give, a hand goes to the wound, the head turns to it and then to where the shot came from, and it balances as a [`BalanceNode`](crate::node::BalanceNode) does, a shot leg hindering it.
+/// Makes a body answer a gunshot from the moment it receives a [`Shot`](messages::Shot) message: the muscles at the wound go slack and come back while it balances as a [`BalanceNode`](crate::node::BalanceNode) does.
 ///
-/// Each further `Shot` adds a wound. Until the first it only passes its input
-/// through. From then on, in its drive, it writes a [`PhysicsAmount`] of 1 and
-/// a [`MotorCommand`] on every bone whose part it holds with `profile`,
-/// balance or the reaction; its evaluate passes the pose through. The
-/// character's hit routing applies the bullets' impulses, not the node.
+/// Until the first `Shot` it only passes its input through. From then on, in
+/// its drive, it writes a [`PhysicsAmount`](crate::PhysicsAmount) of 1 and a
+/// [`MotorCommand`](crate::MotorCommand) on every bone whose part it holds
+/// with `profile`, balance or the reaction; its evaluate passes the pose
+/// through. Each further `Shot` slackens the muscles at its own wound. The
+/// character's hit routing applies the bullets' impulses, not the node, and
+/// nothing the node does outlasts its state.
 ///
-/// It raises [`Wounded`] from its update for each part a shot weakens for
-/// good, [`Steadied`](messages::Steadied) from its drive once balance settles
-/// and [`Toppled`](messages::Toppled) when balance gives up; after either of
-/// those it holds the body with `profile` alone. The character needs a
+/// It raises [`Steadied`](messages::Steadied) from its drive once balance
+/// settles and [`Toppled`](messages::Toppled) when balance gives up; after
+/// either it holds the body with `profile` alone. The character needs a
 /// [`BodySense`](crate::sensing::BodySense); without one the node holds the
 /// body with `profile` and never balances or ends.
 #[derive(Clone, Debug, PartialEq, Reflect, Serialize, Deserialize)]
@@ -40,7 +38,7 @@ use crate::{
 pub struct ShotNode {
     /// The strength profile the body is powered with while it answers the shot.
     pub profile: Name,
-    /// How the reaction plays out.
+    /// How the muscles at a wound give and come back.
     pub settings: ShotSettings,
     /// How the body balances while it answers.
     pub balance: BalanceSettings,
@@ -75,28 +73,18 @@ impl ShotNode {
     }
 }
 
-/// A [`ShotNode`]'s state: the wounds so far, its balance's run and how it ended.
+/// A [`ShotNode`]'s state: the wounds still slack, its balance's run and how it ended.
 #[derive(Default)]
 pub struct ShotState {
     started: bool,
     wounds: Vec<Wound>,
-    balance: BalanceRun,
-    commands: CommandsOut,
-    claims: ClaimsOut,
-    ended: Option<BalanceEnd>,
-}
-
-impl ShotState {
-    /// The wounds so far, oldest first.
-    pub fn wounds(&self) -> &[Wound] {
-        &self.wounds
-    }
+    balancing: Balancing,
 }
 
 impl AnimationNode for ShotNode {
     type State = ShotState;
     type CreateInput = ();
-    type UpdateInput = BodyInput;
+    type UpdateInput = ();
     type EvaluateInput = ();
     type DriveInput = (BodyInput, Res<'static, PhysicsState>);
 
@@ -108,31 +96,12 @@ impl AnimationNode for ShotNode {
         &self,
         state: &mut ShotState,
         _: f32,
-        bodies: &SystemInputData<'_, '_, BodyInput>,
+        _: &(),
         context: &mut AnimationGraphContext<'_>,
     ) {
-        let Some(body) = BodyView::read(context.entity(), bodies) else {
-            return;
-        };
         for shot in context.message::<messages::Shot>() {
-            let Some(struck) = body.pose().get(shot.part) else {
-                continue;
-            };
             state.started = true;
-            if let Some(share) = self
-                .settings
-                .lasting_share(body.resolved().segment(shot.part))
-            {
-                context.raise(Wounded {
-                    part: shot.part,
-                    share,
-                });
-            }
-            state.wounds.push(Wound::struck(
-                shot.part,
-                struck.inverse().transform_point(shot.point),
-                shot.impulse,
-            ));
+            state.wounds.push(Wound::struck(shot.part));
         }
     }
 
@@ -165,58 +134,28 @@ impl AnimationNode for ShotNode {
         if let Some(input) = inputs.first() {
             output.attributes_mut().copy_from(input.frame.attributes());
         }
-        let (Some(body), Some(skeleton), true) = (
-            BodyView::read(context.entity(), bodies),
-            context.skeleton(),
-            state.started,
-        ) else {
+        let (Some(body), true) = (BodyView::read(context.entity(), bodies), state.started) else {
             return;
         };
-        if state.ended.is_none() {
-            let dt = context.delta_time();
-            let hindrance = ShotController {
-                settings: &self.settings,
-                wounds: &mut state.wounds,
-            }
-            .step(body, physics, dt, &mut state.claims)
-            .unwrap_or_default();
-            let ended = BalanceController {
+        let wounds = &mut state.wounds;
+        state.balancing.drive(
+            BalancingStep {
                 settings: &self.balance,
-                state: &mut state.balance,
-            }
-            .step(body, physics, dt, &hindrance, &mut state.commands);
-            if let Some(end) = ended {
-                state.ended = Some(end);
-                end.raise(context);
-            }
-        } else {
-            state.commands.clear();
-            state.claims.clear();
-        }
-        let profile = body.profile(&self.profile);
-        let bone_count = skeleton.bone_count();
-        let attributes = output.attributes_mut();
-        let commands = attributes.channel_mut::<MotorCommand>(bone_count);
-        for (part, bone) in body.resolved().bones().iter().enumerate() {
-            if let (Some(wanted), Some(command)) = (
-                state
-                    .commands
-                    .layered(state.claims.get(part), body, profile, part),
-                commands.get_mut(*bone),
-            ) {
-                *command = wanted;
-            }
-        }
-        let amounts = attributes.channel_mut::<PhysicsAmount>(bone_count);
-        for (part, bone) in body.resolved().bones().iter().enumerate() {
-            let held = state
-                .commands
-                .layered(state.claims.get(part), body, profile, part)
-                .is_some();
-            if let (true, Some(amount)) = (held, amounts.get_mut(*bone)) {
-                *amount = PhysicsAmount(1.0);
-            }
-        }
+                profile: &self.profile,
+                body,
+                physics,
+            },
+            context,
+            output,
+            |claims, dt| {
+                ShotController {
+                    settings: &self.settings,
+                    wounds,
+                }
+                .step(body.resolved(), dt, claims);
+                Hindrance::default()
+            },
+        );
     }
 
     fn reset(&self, state: &mut ShotState) {
@@ -230,16 +169,14 @@ impl EditorAnimationNode for ShotNode {
     }
 
     fn describe(&self, state: &ShotState) -> Option<String> {
-        let text = match state.ended {
+        let text = match state.balancing.ended() {
             _ if !state.started => format!("waiting for a shot at {}", self.profile),
-            Some(BalanceEnd::Steadied) => {
-                format!("kept its feet after {} shots", state.wounds.len())
-            }
-            Some(BalanceEnd::Toppled) => format!("fell after {} shots", state.wounds.len()),
+            Some(BalanceEnd::Steadied) => format!("kept its feet at {}", self.profile),
+            Some(BalanceEnd::Toppled) => format!("fell at {}", self.profile),
             None => format!(
-                "reacting to {} shots at {}",
-                state.wounds.len(),
-                self.profile
+                "answering a shot at {}, {} wounds still slack",
+                self.profile,
+                state.wounds.len()
             ),
         };
         Some(text)

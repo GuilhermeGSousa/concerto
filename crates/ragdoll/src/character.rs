@@ -34,10 +34,9 @@ use log::warn;
 use crate::{
     asset::{PartStrength, Ragdoll},
     dying::{Settled, mark_dead},
-    messages::{BodyDead, PendingImpulses, Wounded, keep_wounds},
+    messages::{BodyDead, PendingImpulses},
     resolve::ResolvedRagdoll,
     sensing::BodySense,
-    shot::Wounds,
 };
 
 /// Triggered on a character that can no longer hold its pose.
@@ -56,7 +55,7 @@ impl EntitySignal for PoseLost {}
 /// have loaded.
 #[derive(Component, Reflect, Clone, Debug, PartialEq)]
 #[reflect(Component, Default, SceneComponent)]
-#[require(PendingImpulses, Wounds, BodySense, Listener<Wounded> = keep_wounds(), Listener<BodyDead> = mark_dead())]
+#[require(PendingImpulses, BodySense, Listener<BodyDead> = mark_dead())]
 pub struct CharacterRagdoll {
     /// The ragdoll asset of the skeleton.
     pub ragdoll: AssetHandle<Ragdoll>,

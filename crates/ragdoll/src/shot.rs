@@ -1,49 +1,27 @@
-use concerto_ecs::Component;
-use concerto_physics::{physics_state::PhysicsState, ragdoll::BodyPose};
 use concerto_reflect::{Reflect, ReflectDefault};
-use glam::{Quat, Vec3};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    asset::{PartStrength, Segment, Side},
-    ik::{Chain, bent_spine},
-    node::balance::{ClaimsOut, Hindrance, PartCommand},
-    resolve::{Limbs, ResolvedRagdoll},
-    view::BodyView,
+    asset::{PartStrength, Segment},
+    node::balance::{ClaimsOut, PartCommand},
+    resolve::ResolvedRagdoll,
 };
 
-/// How a gunshot reaction plays out: how hard the muscles at a wound snap and how far they give, what a wounded part keeps, how the spine folds, and when a hand goes to the wound and the head turns to it.
+/// How a gunshot reaction plays out: the muscles at a wound go slack the moment it is struck and come back over `recover` seconds.
+///
+/// The legs and the pelvis are balance's, so a wound there slackens nothing and
+/// the bullet's impulse alone moves them.
 #[derive(Clone, Debug, PartialEq, Reflect, Serialize, Deserialize)]
 #[reflect(Default)]
 pub struct ShotSettings {
-    /// The stiffness of the muscles the reaction drives, in N·m/rad.
+    /// The stiffness of the muscles at a wound at full strength, in N·m/rad.
     pub stiffness: f32,
-    /// The most torque one of them applies, in N·m.
+    /// The most torque one of them applies at full strength, in N·m.
     pub torque: f32,
-    /// How many times stronger the muscles at the wound are during the snap.
-    pub spike: f32,
-    /// The seconds the snap lasts.
-    pub snap_seconds: f32,
-    /// The share of their strength the muscles at the wound have right after the snap.
+    /// The share of their strength the muscles at and beside a wound keep the moment it is struck, from 0 to 1.
     pub slack: f32,
-    /// The seconds over which they come back from `slack` to `wounded`.
+    /// The seconds over which they come back from `slack`, handing the wounded parts back to balance and the profile.
     pub recover: f32,
-    /// The share of its strength a wounded part keeps afterwards.
-    pub wounded: f32,
-    /// The share of its strength a shot arm keeps: it hangs.
-    pub hanging_arm: f32,
-    /// The share of its strength a shot leg keeps; under a half it is never the leg stood on.
-    pub lame_leg: f32,
-    /// How far the spine folds over a wound in the trunk, in radians.
-    pub fold: f32,
-    /// The seconds over which the fold straightens.
-    pub fold_seconds: f32,
-    /// The seconds after a hit before a hand goes to the wound.
-    pub reach_delay: f32,
-    /// The seconds the head looks at the wound before it turns to where the shot came from.
-    pub look_seconds: f32,
-    /// The furthest the head turns from where the animation has it, in radians.
-    pub max_look: f32,
 }
 
 impl Default for ShotSettings {
@@ -51,114 +29,55 @@ impl Default for ShotSettings {
         Self {
             stiffness: 400.0,
             torque: 120.0,
-            spike: 3.0,
-            snap_seconds: 0.1,
             slack: 0.3,
-            recover: 0.8,
-            wounded: 0.6,
-            hanging_arm: 0.05,
-            lame_leg: 0.08,
-            fold: 0.6,
-            fold_seconds: 1.5,
-            reach_delay: 0.25,
-            look_seconds: 0.7,
-            max_look: 0.8,
+            recover: 1.0,
         }
     }
 }
 
 impl ShotSettings {
-    /// Sets the snap: how many times stronger the muscles at the wound get, for how long, and the share of strength left right after.
-    pub fn with_snap(mut self, spike: f32, snap_seconds: f32, slack: f32) -> Self {
-        self.spike = spike;
-        self.snap_seconds = snap_seconds;
+    /// Sets `stiffness` and `torque`.
+    pub fn with_muscles(mut self, stiffness: f32, torque: f32) -> Self {
+        self.stiffness = stiffness;
+        self.torque = torque;
+        self
+    }
+
+    /// Sets `slack`.
+    pub fn with_slack(mut self, slack: f32) -> Self {
         self.slack = slack;
         self
     }
 
-    /// Sets the shares of strength a wounded part, a shot arm and a shot leg keep.
-    /// Sets the shares of strength a wounded part, a shot arm and a shot leg keep.
-    pub fn with_wounds(mut self, wounded: f32, hanging_arm: f32, lame_leg: f32) -> Self {
-        self.wounded = wounded;
-        self.hanging_arm = hanging_arm;
-        self.lame_leg = lame_leg;
-        self
-    }
-
-    /// Sets how far the spine folds over a wound in the trunk, in radians, and the seconds over
-    /// which it straightens.
-    pub fn with_fold(mut self, fold: f32, fold_seconds: f32) -> Self {
-        self.fold = fold;
-        self.fold_seconds = fold_seconds;
+    /// Sets `recover`.
+    pub fn with_recover(mut self, recover: f32) -> Self {
+        self.recover = recover;
         self
     }
 }
 
-impl ShotSettings {
-    pub(crate) fn lasting_share(&self, segment: Segment) -> Option<f32> {
-        match segment {
-            Segment::Head => None,
-            _ if is_arm(segment) => Some(self.hanging_arm),
-            _ if is_leg(segment) => Some(self.lame_leg),
-            _ => Some(self.wounded),
-        }
-    }
-}
-
-/// One wound of a shot in progress.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Wound {
-    /// The index of the struck part.
-    pub part: usize,
-    /// Where the bullet struck, in the part's own space.
-    pub point: Vec3,
-    /// The impulse of the bullet, in world space.
-    pub impulse: Vec3,
-    /// The seconds since it struck.
-    pub age: f32,
+pub(crate) struct Wound {
+    part: usize,
+    age: f32,
 }
 
 impl Wound {
-    pub(crate) fn struck(part: usize, point: Vec3, impulse: Vec3) -> Self {
-        Self {
-            part,
-            point,
-            impulse,
-            age: 0.0,
+    pub(crate) fn struck(part: usize) -> Self {
+        Self { part, age: 0.0 }
+    }
+
+    fn left(self, settings: &ShotSettings) -> f32 {
+        if settings.recover > 0.0 {
+            (1.0 - self.age / settings.recover).clamp(0.0, 1.0)
+        } else {
+            0.0
         }
     }
 }
 
-/// The share of its strength each wounded part of a character keeps.
-///
-/// Every character ragdoll carries it. A [`ShotNode`](crate::node::ShotNode)
-/// leaves it on the character through its
-/// [`Wounded`](crate::messages::Wounded) signals, for the game to read: a
-/// limp, a guarded arm.
-#[derive(Component, Clone, Debug, Default, PartialEq)]
-pub struct Wounds {
-    strength: Vec<f32>,
-}
-
-impl Wounds {
-    pub(crate) fn none() -> &'static Wounds {
-        static NONE: Wounds = Wounds {
-            strength: Vec::new(),
-        };
-        &NONE
-    }
-
-    /// The share of its strength `part` keeps, from 0 to 1; 1 for a part that was never hit.
-    pub fn strength_of(&self, part: usize) -> f32 {
-        self.strength.get(part).copied().unwrap_or(1.0)
-    }
-
-    pub(crate) fn weaken(&mut self, part: usize, share: f32, parts: usize) {
-        self.strength.resize(parts, 1.0);
-        if let Some(strength) = self.strength.get_mut(part) {
-            *strength = strength.min(share.clamp(0.0, 1.0));
-        }
-    }
+fn is_leg(segment: Segment) -> bool {
+    matches!(segment, Segment::Thigh | Segment::Shin | Segment::Foot)
 }
 
 fn joined(resolved: &ResolvedRagdoll, a: usize, b: usize) -> bool {
@@ -166,325 +85,44 @@ fn joined(resolved: &ResolvedRagdoll, a: usize, b: usize) -> bool {
     parts[a].parent == Some(b) || parts[b].parent == Some(a)
 }
 
-fn is_arm(segment: Segment) -> bool {
-    matches!(
-        segment,
-        Segment::UpperArm | Segment::LowerArm | Segment::Hand
-    )
-}
-
-fn is_leg(segment: Segment) -> bool {
-    matches!(segment, Segment::Thigh | Segment::Shin | Segment::Foot)
-}
-
-fn is_trunk(segment: Segment) -> bool {
-    matches!(segment, Segment::Pelvis | Segment::Spine)
-}
-
-struct Arm {
-    side: Side,
-    upper: usize,
-    lower: usize,
-    hand: usize,
-}
-
-impl Arm {
-    fn of(limbs: &Limbs, side: Side) -> Option<Self> {
-        Some(Self {
-            side,
-            upper: limbs.upper_arm?,
-            lower: limbs.lower_arm?,
-            hand: limbs.hand?,
-        })
-    }
-}
-
 pub(crate) struct ShotController<'a> {
     pub(crate) settings: &'a ShotSettings,
-    pub(crate) wounds: &'a mut [Wound],
+    pub(crate) wounds: &'a mut Vec<Wound>,
 }
 
 impl ShotController<'_> {
-    pub(crate) fn step(
-        &mut self,
-        view: BodyView<'_>,
-        physics: &PhysicsState,
-        dt: f32,
-        claims: &mut ClaimsOut,
-    ) -> Option<Hindrance> {
-        let resolved = view.resolved();
-        let landmarks = resolved.landmarks();
-        let settings = &resolved.settings().parts;
-        let count = settings.len();
+    pub(crate) fn step(&mut self, resolved: &ResolvedRagdoll, dt: f32, claims: &mut ClaimsOut) {
+        let settings = self.settings;
+        let count = resolved.part_count();
         claims.reset(count);
-        let animated = view.animated();
-        let mut pose = Vec::new();
-        physics.ragdoll_pose(view.ragdoll_id(), &mut pose);
-        if pose.len() != count || animated.len() != count {
-            return None;
-        }
-        let reaction = self.settings;
         for wound in self.wounds.iter_mut() {
             wound.age += dt;
         }
-        let wounds = &*self.wounds;
+        self.wounds
+            .retain(|wound| wound.part < count && wound.left(settings) > 0.0);
 
-        let mut muscles = Muscles {
-            scale: vec![1.0_f32; count],
-            touched: vec![false; count],
-            targets: vec![None; count],
-        };
-        let legs = weaken_wounded(reaction, wounds, resolved, &mut muscles);
-
-        let pelvis = landmarks.pelvis.unwrap_or(0);
-        let turned = pose[pelvis].rotation * animated[pelvis].rotation.inverse();
-        let carried: Vec<Quat> = animated
-            .iter()
-            .map(|part| (turned * part.rotation).normalize())
-            .collect();
-        let rest: Vec<BodyPose> = settings.iter().map(|part| part.pose).collect();
-
-        let fold = fold_over_wounds(reaction, wounds, resolved, dt);
-        for aimed in bent_spine(
-            &landmarks.spine,
-            settings,
-            animated,
-            turned.inverse() * fold,
-        ) {
-            muscles.targets[aimed.part] = Some(aimed.target);
-            muscles.touched[aimed.part] = true;
-        }
-
-        let across = (pose[pelvis].rotation * rest[pelvis].rotation.inverse() * Vec3::X)
-            .try_normalize()
-            .unwrap_or(Vec3::X);
-        let forward = across.cross(Vec3::Y).try_normalize().unwrap_or(Vec3::Z);
-        let posed = Posed {
-            resolved,
-            pose: &pose,
-            rest: &rest,
-            carried: &carried,
-            across,
-            forward,
-        };
-        hand_to_wound(reaction, wounds, &posed, &mut muscles);
-        look_at_wound(reaction, wounds, &posed, &mut muscles);
-        claim_muscles(reaction, &muscles, claims);
-        Some(legs)
-    }
-}
-
-struct Muscles {
-    scale: Vec<f32>,
-    touched: Vec<bool>,
-    targets: Vec<Option<Quat>>,
-}
-
-struct Posed<'a> {
-    resolved: &'a ResolvedRagdoll,
-    pose: &'a [BodyPose],
-    rest: &'a [BodyPose],
-    carried: &'a [Quat],
-    across: Vec3,
-    forward: Vec3,
-}
-
-fn weaken_wounded(
-    reaction: &ShotSettings,
-    struck: &[Wound],
-    resolved: &ResolvedRagdoll,
-    muscles: &mut Muscles,
-) -> Hindrance {
-    let mut legs = Hindrance::default();
-    for wound in struck {
-        let segment = resolved.segment(wound.part);
-        let Some(lasting) = reaction.lasting_share(segment) else {
-            continue;
-        };
-        let healed = if reaction.recover > 0.0 {
-            ((wound.age - reaction.snap_seconds) / reaction.recover).clamp(0.0, 1.0)
-        } else {
-            1.0
-        };
-        let now = if wound.age < reaction.snap_seconds {
-            reaction.spike
-        } else {
-            reaction.slack.min(lasting) + (lasting - reaction.slack.min(lasting)) * healed
-        };
-        if is_leg(segment) {
-            let share = now.min(1.0);
-            match resolved.side(wound.part) {
-                Side::Left => legs.left_leg = legs.left_leg.min(share),
-                Side::Right => legs.right_leg = legs.right_leg.min(share),
-                Side::Centre => {}
+        let pelvis = resolved.landmarks().pelvis;
+        let mut slackness = vec![0.0_f32; count];
+        for wound in self.wounds.iter() {
+            let left = wound.left(settings);
+            for (part, slack) in slackness.iter_mut().enumerate() {
+                let near = part == wound.part || joined(resolved, part, wound.part);
+                if near && !is_leg(resolved.segment(part)) && Some(part) != pelvis {
+                    *slack = slack.max(left);
+                }
             }
-            continue;
         }
-        spread_wound(reaction, wound, resolved, now, muscles);
-    }
-    legs
-}
 
-fn spread_wound(
-    reaction: &ShotSettings,
-    wound: &Wound,
-    resolved: &ResolvedRagdoll,
-    now: f32,
-    muscles: &mut Muscles,
-) {
-    let segment = resolved.segment(wound.part);
-    let pelvis = resolved.landmarks().pelvis;
-    for part in 0..muscles.scale.len() {
-        let near = part == wound.part || joined(resolved, part, wound.part);
-        let limb = is_arm(segment)
-            && is_arm(resolved.segment(part))
-            && resolved.side(part) == resolved.side(wound.part);
-        if !(near || limb) || is_leg(resolved.segment(part)) || Some(part) == pelvis {
-            continue;
-        }
-        let share = if part == wound.part || limb {
-            now
-        } else {
-            now.max(reaction.wounded).min(now.max(1.0))
-        };
-        muscles.scale[part] = if muscles.touched[part] {
-            if share > 1.0 || muscles.scale[part] > 1.0 {
-                muscles.scale[part].max(share)
-            } else {
-                muscles.scale[part].min(share)
-            }
-        } else {
-            share
-        };
-        muscles.touched[part] = true;
-    }
-}
-
-fn fold_over_wounds(
-    reaction: &ShotSettings,
-    struck: &[Wound],
-    resolved: &ResolvedRagdoll,
-    dt: f32,
-) -> Vec3 {
-    let mut fold = Vec3::ZERO;
-    for wound in struck {
-        if !is_trunk(resolved.segment(wound.part)) || reaction.fold_seconds <= 0.0 {
-            continue;
-        }
-        let from = Vec3::new(-wound.impulse.x, 0.0, -wound.impulse.z);
-        let Some(from) = from.try_normalize() else {
-            continue;
-        };
-        let left = (1.0 - wound.age / reaction.fold_seconds).clamp(0.0, 1.0);
-        let risen = (wound.age / reaction.snap_seconds.max(dt)).clamp(0.0, 1.0);
-        fold += Vec3::Y.cross(from) * reaction.fold * left * risen;
-    }
-    fold.clamp_length_max(reaction.fold)
-}
-
-fn hand_to_wound(reaction: &ShotSettings, struck: &[Wound], posed: &Posed, muscles: &mut Muscles) {
-    let resolved = posed.resolved;
-    let landmarks = resolved.landmarks();
-    let settings = &resolved.settings().parts;
-    let pose = posed.pose;
-    let newest = struck
-        .iter()
-        .rev()
-        .find(|wound| !matches!(resolved.segment(wound.part), Segment::Head | Segment::Hand));
-    let Some(wound) = newest.filter(|wound| wound.age >= reaction.reach_delay) else {
-        return;
-    };
-    let place = pose[wound.part].transform_point(wound.point);
-    let free = |arm: &Arm| {
-        !struck.iter().any(|other| {
-            is_arm(resolved.segment(other.part)) && resolved.side(other.part) == arm.side
-        })
-    };
-    let arm = [
-        Arm::of(&landmarks.left, Side::Left),
-        Arm::of(&landmarks.right, Side::Right),
-    ]
-    .into_iter()
-    .flatten()
-    .filter(free)
-    .min_by(|a, b| {
-        let near = |arm: &Arm| pose[arm.hand].translation.distance(place);
-        near(a).total_cmp(&near(b))
-    });
-    if let Some(arm) = arm
-        && let Some(shoulder) = settings[arm.upper].parent
-    {
-        let outward = match arm.side {
-            Side::Left => posed.across,
-            _ => -posed.across,
-        };
-        let aimed = Chain {
-            upper: arm.upper,
-            lower: arm.lower,
-            end: arm.hand,
-        }
-        .reach_hinged(
-            settings,
-            posed.rest,
-            posed.carried,
-            pose[arm.upper].translation,
-            place,
-            outward - Vec3::Y - posed.forward * 0.3,
-        );
-        let upper = aimed.upper;
-        let lower = aimed.lower;
-        muscles.targets[arm.upper] = Some((pose[shoulder].rotation.inverse() * upper).normalize());
-        muscles.targets[arm.lower] = Some((upper.inverse() * lower).normalize());
-        for part in [arm.upper, arm.lower, arm.hand] {
-            muscles.touched[part] = true;
-        }
-    }
-}
-
-fn look_at_wound(reaction: &ShotSettings, struck: &[Wound], posed: &Posed, muscles: &mut Muscles) {
-    let resolved = posed.resolved;
-    let settings = &resolved.settings().parts;
-    let pose = posed.pose;
-    if let (Some(head), Some(wound)) = (resolved.landmarks().head, struck.last())
-        && let Some(neck) = settings[head].parent
-        && resolved.segment(wound.part) != Segment::Head
-    {
-        let eyes = pose[head].translation;
-        let towards = if wound.age < reaction.look_seconds {
-            pose[wound.part].transform_point(wound.point) - eyes
-        } else {
-            Vec3::new(-wound.impulse.x, 0.0, -wound.impulse.z)
-        };
-        if let Some(towards) = towards.try_normalize() {
-            let facing = posed.rest[head].rotation.inverse() * Vec3::Z;
-            let turn = Quat::from_rotation_arc(posed.carried[head] * facing, towards);
-            let angle = turn.to_scaled_axis().length();
-            let turn = if angle > reaction.max_look {
-                Quat::IDENTITY.slerp(turn, reaction.max_look / angle)
-            } else {
-                turn
-            };
-            muscles.targets[head] =
-                Some((pose[neck].rotation.inverse() * turn * posed.carried[head]).normalize());
-            muscles.touched[head] = true;
-        }
-    }
-}
-
-fn claim_muscles(reaction: &ShotSettings, muscles: &Muscles, claims: &mut ClaimsOut) {
-    for part in 0..muscles.scale.len() {
-        if !muscles.touched[part] {
-            continue;
-        }
-        let kept = muscles.scale[part].max(0.0);
-        let mut command = PartCommand::held(PartStrength::Powered {
-            stiffness: reaction.stiffness * kept,
-            damping: reaction.stiffness * kept * 0.1,
-            torque_limit: reaction.torque * kept,
+        let slack = settings.slack.clamp(0.0, 1.0);
+        let muscle = PartCommand::held(PartStrength::Powered {
+            stiffness: settings.stiffness * slack,
+            damping: settings.stiffness * slack * 0.1,
+            torque_limit: settings.torque * slack,
         });
-        if let Some(target) = muscles.targets[part] {
-            command = command.with_target(target);
+        for (part, weight) in slackness.into_iter().enumerate() {
+            if weight > 0.0 {
+                claims.claim(part, weight, muscle);
+            }
         }
-        claims.claim(part, 1.0, command);
     }
 }

@@ -26,8 +26,7 @@ use crate::{
 ///
 /// In its drive it passes its input's attributes through and, on each held
 /// bone, blends in a [`PhysicsAmount`] of 1 and a [`MotorCommand`] aimed at the
-/// animation, both by its weight; its evaluate passes the pose through. The
-/// character's [`Wounds`](crate::Wounds) scale each part's muscle further.
+/// animation, both by its weight; its evaluate passes the pose through.
 #[derive(Clone, Debug, PartialEq, Reflect, Serialize, Deserialize)]
 #[reflect(AnimationNode, Default)]
 pub struct HoldNode {
@@ -252,9 +251,8 @@ impl AnimationNode for HoldNode {
         let commands = attributes.channel_mut::<MotorCommand>(bone_count);
         for held in parts {
             let share = weight * held.share;
-            let muscle = strength * body.wounds().strength_of(held.part);
             let wanted =
-                MotorCommand::holding(held.strength, muscle, body.animated_target(held.part));
+                MotorCommand::holding(held.strength, strength, body.animated_target(held.part));
             if let Some(command) = commands.get_mut(held.bone) {
                 command.blend(1.0 - share, &wanted, share);
             }

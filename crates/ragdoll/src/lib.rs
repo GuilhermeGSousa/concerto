@@ -37,7 +37,7 @@ pub mod resolve;
 pub mod sandbox;
 /// What a character's body senses about itself: its support, centre of mass and coming impacts.
 pub mod sensing;
-/// How a gunshot reaction plays out, for the [`ShotNode`], and the wounds it leaves.
+/// How a gunshot reaction plays out, for the [`ShotNode`].
 pub mod shot;
 /// How a stumble plays out, for the [`StaggerNode`].
 pub mod stagger;
@@ -56,7 +56,7 @@ pub use dying::{BodySettled, Dead, Die, Settled};
 pub use fall::FallSettings;
 pub use generate::{BRACED, FLINCH, GenerateError, HumanoidChains, HumanoidSettings, LIMP};
 pub use hit::{BodyHit, HitKind};
-pub use messages::{BodyDead, BodyDown, Death, Hit, PendingImpulses, Wounded};
+pub use messages::{BodyDead, BodyDown, Death, Hit, PendingImpulses};
 pub use node::{
     BalanceNode, BalanceSettings, BalanceState, DyingNode, DyingState, FallNode, FallState,
     FlinchNode, FlinchState, Hindrance, HoldNode, HoldState, LimpNode, ShotNode, ShotState,
@@ -68,6 +68,6 @@ pub use report::active_states;
 pub use resolve::{Landmarks, Limbs, RagdollError, ResolvedRagdoll};
 pub use sandbox::{Trial, TrialReport};
 pub use sensing::{BodySense, Impact, MassPoint};
-pub use shot::{ShotSettings, Wound, Wounds};
+pub use shot::ShotSettings;
 pub use stagger::StaggerSettings;
 pub use view::{BodyInput, BodyView};

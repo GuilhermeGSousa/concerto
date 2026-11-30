@@ -475,6 +475,86 @@ impl ClaimsOut {
     }
 }
 
+#[derive(Default)]
+pub(crate) struct Balancing {
+    run: BalanceRun,
+    commands: CommandsOut,
+    claims: ClaimsOut,
+    ended: Option<BalanceEnd>,
+}
+
+pub(crate) struct BalancingStep<'a, 'w> {
+    pub(crate) settings: &'a BalanceSettings,
+    pub(crate) profile: &'a str,
+    pub(crate) body: BodyView<'w>,
+    pub(crate) physics: &'a PhysicsState,
+}
+
+impl Balancing {
+    pub(crate) fn ended(&self) -> Option<BalanceEnd> {
+        self.ended
+    }
+
+    pub(crate) fn steps(&self) -> u32 {
+        self.run.steps()
+    }
+
+    pub(crate) fn stepping(&self) -> bool {
+        self.run.stepping()
+    }
+
+    pub(crate) fn drive(
+        &mut self,
+        step: BalancingStep<'_, '_>,
+        context: &mut DriveContext<'_>,
+        output: &mut AnimationFrame,
+        react: impl FnOnce(&mut ClaimsOut, f32) -> Hindrance,
+    ) {
+        let Some(bone_count) = context.skeleton().map(|skeleton| skeleton.bone_count()) else {
+            return;
+        };
+        let body = step.body;
+        if self.ended.is_none() {
+            let dt = context.delta_time();
+            let hindrance = react(&mut self.claims, dt);
+            let ended = BalanceController {
+                settings: step.settings,
+                state: &mut self.run,
+            }
+            .step(body, step.physics, dt, &hindrance, &mut self.commands);
+            if let Some(end) = ended {
+                self.ended = Some(end);
+                end.raise(context);
+            }
+        } else {
+            self.commands.clear();
+            self.claims.clear();
+        }
+        let profile = body.profile(step.profile);
+        let attributes = output.attributes_mut();
+        let commands = attributes.channel_mut::<MotorCommand>(bone_count);
+        for (part, bone) in body.resolved().bones().iter().enumerate() {
+            if let (Some(wanted), Some(command)) = (
+                self.commands
+                    .layered(self.claims.get(part), body, profile, part),
+                commands.get_mut(*bone),
+            ) {
+                *command = wanted;
+            }
+        }
+        let amounts = attributes.channel_mut::<PhysicsAmount>(bone_count);
+        for (part, bone) in body.resolved().bones().iter().enumerate() {
+            let held = self
+                .commands
+                .layered(self.claims.get(part), body, profile, part)
+                .is_some();
+            if let (true, Some(amount)) = (held, amounts.get_mut(*bone)) {
+                *amount = PhysicsAmount(1.0);
+            }
+        }
+    }
+}
+
 pub(crate) struct BalanceController<'a> {
     pub(crate) settings: &'a BalanceSettings,
     pub(crate) state: &'a mut BalanceRun,
@@ -963,20 +1043,18 @@ impl BalanceNode {
 /// A [`BalanceNode`]'s state: the step it is taking, the steps since it last stood still, and how it ended.
 #[derive(Default)]
 pub struct BalanceState {
-    run: BalanceRun,
-    commands: CommandsOut,
-    ended: Option<BalanceEnd>,
+    balancing: Balancing,
 }
 
 impl BalanceState {
     /// The steps taken since balance started or last stood still.
     pub fn steps(&self) -> u32 {
-        self.run.steps()
+        self.balancing.steps()
     }
 
     /// Whether a foot is in the air on its way to a step.
     pub fn stepping(&self) -> bool {
-        self.run.stepping()
+        self.balancing.stepping()
     }
 }
 
@@ -1022,49 +1100,20 @@ impl AnimationNode for BalanceNode {
         if let Some(input) = inputs.first() {
             output.attributes_mut().copy_from(input.frame.attributes());
         }
-        let (Some(body), Some(skeleton)) =
-            (BodyView::read(context.entity(), bodies), context.skeleton())
-        else {
+        let Some(body) = BodyView::read(context.entity(), bodies) else {
             return;
         };
-        if state.ended.is_none() {
-            let ended = BalanceController {
+        state.balancing.drive(
+            BalancingStep {
                 settings: &self.settings,
-                state: &mut state.run,
-            }
-            .step(
+                profile: &self.profile,
                 body,
                 physics,
-                context.delta_time(),
-                &Hindrance::default(),
-                &mut state.commands,
-            );
-            if let Some(end) = ended {
-                state.ended = Some(end);
-                end.raise(context);
-            }
-        } else {
-            state.commands.clear();
-        }
-        let profile = body.profile(&self.profile);
-        let bone_count = skeleton.bone_count();
-        let attributes = output.attributes_mut();
-        let commands = attributes.channel_mut::<MotorCommand>(bone_count);
-        for (part, bone) in body.resolved().bones().iter().enumerate() {
-            if let (Some(wanted), Some(command)) = (
-                state.commands.wanted(body, profile, part),
-                commands.get_mut(*bone),
-            ) {
-                *command = wanted;
-            }
-        }
-        let amounts = attributes.channel_mut::<PhysicsAmount>(bone_count);
-        for (part, bone) in body.resolved().bones().iter().enumerate() {
-            let held = state.commands.wanted(body, profile, part).is_some();
-            if let (true, Some(amount)) = (held, amounts.get_mut(*bone)) {
-                *amount = PhysicsAmount(1.0);
-            }
-        }
+            },
+            context,
+            output,
+            |_, _| Hindrance::default(),
+        );
     }
 
     fn reset(&self, state: &mut BalanceState) {
@@ -1078,7 +1127,7 @@ impl EditorAnimationNode for BalanceNode {
     }
 
     fn describe(&self, state: &BalanceState) -> Option<String> {
-        let text = match state.ended {
+        let text = match state.balancing.ended() {
             Some(BalanceEnd::Steadied) => format!("stood still at {}", self.profile),
             Some(BalanceEnd::Toppled) => format!("gave up at {}", self.profile),
             None if state.stepping() => format!(

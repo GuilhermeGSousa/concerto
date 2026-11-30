@@ -8,10 +8,9 @@ use crate::{
     character::{CharacterRagdoll, RagdollBody},
     resolve::ResolvedRagdoll,
     sensing::BodySense,
-    shot::Wounds,
 };
 
-/// What a node reads of a character's body: its ragdoll id, body and ragdoll asset, and its sense and wounds when it has them.
+/// What a node reads of a character's body: its ragdoll id, body and ragdoll asset, and its sense when it has one.
 pub type BodyInput = (
     Query<
         'static,
@@ -21,7 +20,6 @@ pub type BodyInput = (
             &'static RagdollBody,
             &'static CharacterRagdoll,
             Option<&'static BodySense>,
-            Option<&'static Wounds>,
         ),
     >,
     Res<'static, AssetStore<Ragdoll>>,
@@ -35,7 +33,6 @@ pub struct BodyView<'a> {
     body: &'a RagdollBody,
     ragdoll: Option<&'a Ragdoll>,
     sense: Option<&'a BodySense>,
-    wounds: &'a Wounds,
 }
 
 impl<'a> BodyView<'a> {
@@ -45,14 +42,13 @@ impl<'a> BodyView<'a> {
         input: &'a SystemInputData<'_, '_, BodyInput>,
     ) -> Option<BodyView<'a>> {
         let (bodies, ragdolls) = input;
-        let (id, body, character, sense, wounds) = bodies.get_entity(entity)?;
+        let (id, body, character, sense) = bodies.get_entity(entity)?;
         Some(Self {
             entity,
             ragdoll_id: *id,
             body,
             ragdoll: ragdolls.get(&character.ragdoll),
             sense,
-            wounds: wounds.unwrap_or(Wounds::none()),
         })
     }
 
@@ -112,10 +108,5 @@ impl<'a> BodyView<'a> {
     /// What the body knows about itself, when the character keeps a `BodySense`.
     pub fn sense(self) -> Option<&'a BodySense> {
         self.sense
-    }
-
-    /// The share of its strength each part keeps.
-    pub fn wounds(self) -> &'a Wounds {
-        self.wounds
     }
 }

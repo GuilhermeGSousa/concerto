@@ -723,8 +723,7 @@ trigger.
 leave kinematic; with no mask it holds all of them. Its `weight` is both how
 much of the parts is drawn from physics and how much of them its muscles hold,
 the rest being held by the character's `profile`; its `strength`
-multiplies the profile's stiffness, damping and torque limit, and the
-character's `Wounds` scale each part's further. Both are `f32` blackboard params that read 1 while the
+multiplies the profile's stiffness, damping and torque limit. Both are `f32` blackboard params that read 1 while the
 blackboard has no such value, and both move towards a new value over `fade`
 seconds, so a game that sets a hurt leg's weight from a wound in one frame
 does not snap it. A bone of the mask with no part, a toe, keeps its animated
@@ -920,8 +919,8 @@ a given severity surviving.
 #### Shot
 
 A flinch bends the upper body over legs that never move. `ShotNode` answers a
-gunshot with the whole body, and differently by where the bullet struck. The
-game marks the hit:
+gunshot with the whole body: the muscles at the wound give while balance
+catches the push. The game marks the hit:
 
 ```rust
 cmd.trigger(BodyHit::new(character, part, point, impulse).shot());
@@ -929,44 +928,17 @@ cmd.trigger(BodyHit::new(character, part, point, impulse).shot());
 
 and the routing sends the graph a `Shot`. The node starts when it receives
 one, so a graph moves into a state holding it `OnMessage` for `Shot`. It
-embeds a balance, its `balance` settings, and with its `settings`, a
-`ShotSettings`:
+embeds a balance, its `balance` settings. Its `settings`, a `ShotSettings`,
+say how the wound gives: the muscles of the struck part and the parts joined
+to it drop to `slack` of `stiffness` and `torque`, and are handed back to
+balance and the profile over `recover` seconds. The legs and the pelvis are
+balance's: a shot there slackens nothing, and the bullet's impulse alone moves
+them. Each further `Shot` slackens the muscles at its own wound.
 
-- **Snap.** The muscles of the struck part and the parts joined to it are
-  `spike` times stronger for `snap_seconds`, then drop to `slack` and come
-  back to `wounded` over `recover`.
-- **Wound reach.** After `reach_delay` the nearer hand goes to the newest
-  wound by two-bone IK, the elbow turned onto its hinge, and stays. A hand
-  does not reach for the head, a hand, or with an arm that was itself shot.
-- **Look.** The head turns to the wound for `look_seconds`, then to where the
-  shot came from, never more than `max_look` from the animation.
-- **By region**, which is the `segment` of the struck part:
-  - pelvis or spine: the spine folds over the wound by `fold` and straightens
-    over `fold_seconds`; balance takes the momentum;
-  - arm or hand: that arm hangs at `hanging_arm` of its strength;
-  - thigh, shin or foot: that leg keeps `lame_leg` of its strength through
-    the `Hindrance`'s `left_leg` or `right_leg`. Balance sags the knee of a
-    leg under a half, so its foot leaves the ground, and never stands on it.
-    With both legs shot the knees fold, the pelvis sinks and balance gives up;
-  - head: nothing but the impulse. A game that kills on a head shot sends
-    `Die`.
-- **Repeat hits.** Each further `Shot` while it plays adds a wound with its own
-  snap and region effect, its point taken into the part's own frame from the
-  body as it was at that moment; the hand goes to the newest.
-
-The claims blend over the balance's targets and strengths, and balance keeps
-its force and torque. The node does not apply the bullet's impulse; the hit
-routing does. It raises one `Wounded { part, share }` for each `Shot` that
-weakens a part, which reaches the character, where the `Wounds` every
-`CharacterRagdoll` carries keeps it after the shot ends: `strength_of(part)` is
-the share of its strength each part kept, for the game to turn into a limp or a
-guarded arm. A `HoldNode`
-scales its muscles by it. It raises `Steadied` when its balance settles and
-`Toppled` when it gives up.
-
-A body standing on one leg may take a long time to settle or never settle;
-the state then lasts until the graph leaves it on a message or a param, or the
-character dies.
+The node does not apply the bullet's impulse; the hit routing does. Nothing it
+does outlasts its state: a game that wants a limp or a guarded arm after the
+shot builds it, with a `HoldNode` for example. It raises `Steadied` when its
+balance settles and `Toppled` when it gives up.
 
 #### Fall
 

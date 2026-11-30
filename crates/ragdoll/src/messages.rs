@@ -1,10 +1,7 @@
 use concerto_animation::{message::AnimationMessage, player::AnimationPlayer};
 use concerto_ecs::{
     Component, Query, ResMut, Without,
-    signal::{
-        EntitySignal, On, Signal,
-        listener::{IntoListener, Listener},
-    },
+    signal::{EntitySignal, On, Signal},
 };
 use concerto_physics::{physics_state::PhysicsState, ragdoll::RagdollId};
 use concerto_reflect::{Reflect, ReflectDefault};
@@ -14,7 +11,6 @@ use crate::{
     character::RagdollBody,
     dying::Settled,
     hit::{BodyHit, HitKind},
-    shot::Wounds,
 };
 
 /// A blow on `part` of a character's ragdoll at the world `point`, with `impulse` in N·s, sent to its animation graph.
@@ -99,21 +95,6 @@ impl Signal for Recovered {}
 impl EntitySignal for Recovered {}
 
 impl AnimationMessage for Recovered {}
-
-/// Raised by a [`ShotNode`](crate::node::ShotNode) for each part a shot weakens for good, and triggered on the character, whose [`Wounds`] keep it.
-#[derive(Clone, Copy, Debug, PartialEq, Reflect)]
-pub struct Wounded {
-    /// The index of the wounded part in the character's ragdoll.
-    pub part: usize,
-    /// The share of its strength the part keeps, from 0 to 1.
-    pub share: f32,
-}
-
-impl Signal for Wounded {}
-
-impl EntitySignal for Wounded {}
-
-impl AnimationMessage for Wounded {}
 
 /// Raised by a [`FallNode`](crate::node::FallNode) once the body has landed and relaxed, and triggered on the character.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
@@ -215,16 +196,4 @@ pub fn apply_impulses(
             false
         });
     }
-}
-
-/// The listener every character ragdoll carries: keeps what a [`Wounded`] signal says on its [`Wounds`].
-pub fn keep_wounds() -> Listener<Wounded> {
-    (|on: On<Wounded>, mut characters: Query<(&RagdollBody, &mut Wounds)>| {
-        let wounded = *on.signal();
-        let Some((body, mut wounds)) = characters.get_entity_mut(on.entity()) else {
-            return;
-        };
-        wounds.weaken(wounded.part, wounded.share, body.resolved().part_count());
-    })
-    .into_listener()
 }

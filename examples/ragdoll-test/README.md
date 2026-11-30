@@ -40,8 +40,8 @@ shot, stagger and dying behaviours, and a body whose balance gives up falls.
   shorter, later steps, the trunk bent forward and the arms circling.
 
 - `I` shoots it in the chest from the front with 40 N·s: the chest is thrown
-  back, the spine folds over the wound, a hand goes to it and the head looks
-  at it and then at the shooter.
+  back and bends over the pelvis while the muscles there are slack, and it
+  steps to catch itself.
 
 When balance gives up, the humanoid falls with a `FallNode`: hands to the
 ground, head held away, knees folding, then limp where it lies.
