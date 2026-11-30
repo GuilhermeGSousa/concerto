@@ -1,7 +1,7 @@
 use concerto_color::Color;
 use concerto_debug_gizmos::DebugGizmos;
 use concerto_foundation::transform::{GlobalTransform, Transform};
-use concerto_physics::shape::{PhysicsShape, ShapeKind};
+use concerto_physics::{collider::Collider, shape::ShapeKind};
 use glam::{Quat, Vec3};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -12,8 +12,8 @@ pub(crate) enum LocalShape {
 }
 
 impl LocalShape {
-    pub(crate) fn of(shape: &PhysicsShape) -> Self {
-        match shape.kind() {
+    pub(crate) fn of(collider: &Collider) -> Self {
+        match collider.kind() {
             ShapeKind::Sphere { radius } => Self::Sphere { radius },
             ShapeKind::Capsule {
                 half_height,
@@ -27,7 +27,7 @@ impl LocalShape {
                 half_extents,
             },
             ShapeKind::Mesh => {
-                let bounds = shape.local_aabb();
+                let bounds = collider.local_aabb();
                 Self::bounds(*bounds.min(), *bounds.max())
             }
         }

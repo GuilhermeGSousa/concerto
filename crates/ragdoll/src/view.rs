@@ -1,32 +1,39 @@
-use std::sync::Arc;
-
-use concerto_ecs::{Entity, Query, system::input::SystemInputData};
+use concerto_ecs::{Entity, Query, Res, system::input::SystemInputData};
+use concerto_foundation::assets::asset_store::AssetStore;
 use concerto_physics::ragdoll::{BodyPose, RagdollId};
 use glam::Quat;
 
 use crate::{
-    asset::StrengthProfile, character::RagdollBody, resolve::ResolvedRagdoll, sensing::BodySense,
+    asset::{Ragdoll, StrengthProfile},
+    character::{CharacterRagdoll, RagdollBody},
+    resolve::ResolvedRagdoll,
+    sensing::BodySense,
     shot::Wounds,
 };
 
-/// What a node reads of a character's body: its ragdoll id and body, and its sense and wounds when it has them.
-pub type BodyInput = Query<
-    'static,
-    'static,
-    (
-        &'static RagdollId,
-        &'static RagdollBody,
-        Option<&'static BodySense>,
-        Option<&'static Wounds>,
-    ),
->;
+/// What a node reads of a character's body: its ragdoll id, body and ragdoll asset, and its sense and wounds when it has them.
+pub type BodyInput = (
+    Query<
+        'static,
+        'static,
+        (
+            &'static RagdollId,
+            &'static RagdollBody,
+            &'static CharacterRagdoll,
+            Option<&'static BodySense>,
+            Option<&'static Wounds>,
+        ),
+    >,
+    Res<'static, AssetStore<Ragdoll>>,
+);
 
-/// A character's body as the nodes of its animation graph see it: borrowed from the [`BodyInput`] query they name.
+/// A character's body as the nodes of its animation graph see it: borrowed from the [`BodyInput`] they name.
 #[derive(Clone, Copy)]
 pub struct BodyView<'a> {
     entity: Entity,
     ragdoll_id: RagdollId,
     body: &'a RagdollBody,
+    ragdoll: Option<&'a Ragdoll>,
     sense: Option<&'a BodySense>,
     wounds: &'a Wounds,
 }
@@ -37,24 +44,16 @@ impl<'a> BodyView<'a> {
         entity: Entity,
         input: &'a SystemInputData<'_, '_, BodyInput>,
     ) -> Option<BodyView<'a>> {
-        let (id, body, sense, wounds) = input.get_entity(entity)?;
-        Some(Self::new(entity, *id, body, sense, wounds))
-    }
-
-    pub(crate) fn new(
-        entity: Entity,
-        ragdoll_id: RagdollId,
-        body: &'a RagdollBody,
-        sense: Option<&'a BodySense>,
-        wounds: Option<&'a Wounds>,
-    ) -> Self {
-        Self {
+        let (bodies, ragdolls) = input;
+        let (id, body, character, sense, wounds) = bodies.get_entity(entity)?;
+        Some(Self {
             entity,
-            ragdoll_id,
+            ragdoll_id: *id,
             body,
+            ragdoll: ragdolls.get(&character.ragdoll),
             sense,
             wounds: wounds.unwrap_or(Wounds::none()),
-        }
+        })
     }
 
     /// The character.
@@ -72,16 +71,14 @@ impl<'a> BodyView<'a> {
         self.body.resolved()
     }
 
-    /// The strength profiles of the ragdoll asset the body was built from.
+    /// The strength profiles of the character's ragdoll asset, read from the asset store; none while it is not loaded.
     pub fn profiles(self) -> &'a [StrengthProfile] {
-        self.body.profiles()
+        self.ragdoll.map_or(&[], |ragdoll| &ragdoll.profiles)
     }
 
     /// The profile called `name`.
     pub fn profile(self, name: &str) -> Option<&'a StrengthProfile> {
-        self.profiles()
-            .iter()
-            .find(|profile| &*profile.name == name)
+        self.ragdoll?.profile(name)
     }
 
     /// The world pose of every part after the last physics step, in part order.
@@ -110,10 +107,6 @@ impl<'a> BodyView<'a> {
             (Some(parent), Some(child)) => (parent.rotation.inverse() * child.rotation).normalize(),
             _ => Quat::IDENTITY,
         }
-    }
-
-    pub(crate) fn shared_resolved(self) -> &'a Arc<ResolvedRagdoll> {
-        self.body.shared_resolved()
     }
 
     /// What the body knows about itself, when the character keeps a `BodySense`.

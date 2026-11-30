@@ -252,6 +252,15 @@ Something to be done is a signal. If change detection cannot express the case,
 say so in the spec and propose the fix to change detection; do not work around
 it with a counter.
 
+**Shared data is an asset, not an `Arc`.** Data that several entities,
+documents or worlds read is an asset: it lives in its `AssetStore`, and a
+component, signal or node holds its `AssetHandle` and reads the store. Do not
+wrap such data in `Arc` to share it or to make a clone cheap, do not copy part
+of an asset into a component, and do not compare `Arc` pointers to learn that
+it changed. Data with one owner is held by value. `Arc` stays where a thread or
+a foreign API needs shared ownership, such as the task pool and the window
+surface.
+
 **Warnings are errors.** `[workspace.lints.rust]` sets `warnings` and
 `missing_docs` to `deny`, `[workspace.lints.clippy]` denies
 `missing_errors_doc`, `missing_panics_doc`, `missing_safety_doc` and

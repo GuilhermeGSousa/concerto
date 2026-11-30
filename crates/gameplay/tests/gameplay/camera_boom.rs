@@ -6,6 +6,7 @@ use concerto_foundation::time::Time;
 use concerto_foundation::transform::Transform;
 use concerto_gameplay::camera::{CameraBoom, EntityFollow, update_camera_booms};
 use concerto_physics::collider::{Collider, register_colliders};
+use concerto_physics::layers::CollisionLayers;
 use concerto_physics::physics_state::PhysicsState;
 use glam::{Quat, Vec3};
 
@@ -15,6 +16,7 @@ const BOOM_SKIN: f32 = 0.02;
 fn world() -> World {
     let mut world = World::new();
     world.register_component::<Collider>();
+    world.register_component::<CollisionLayers>();
     world.register_component::<Transform>();
     world.register_component::<ChildOf>();
     world.register_component::<Children>();
@@ -60,6 +62,7 @@ fn run_boom(world: &mut World, camera: Entity) -> Vec3 {
 struct Obstacle {
     center: Vec3,
     half_extents: Vec3,
+    layers: CollisionLayers,
 }
 
 struct Boom {
@@ -94,8 +97,33 @@ fn the_boom_holds_the_camera_at_its_shoulder_and_offset_pulled_in_by_what_is_in_
             obstacle: Some(Obstacle {
                 center: PIVOT + Vec3::new(0.0, 0.0, -2.0),
                 half_extents: Vec3::new(5.0, 5.0, 0.1),
+                layers: CollisionLayers::default(),
             }),
             camera: Vec3::NEG_Z * (1.9 - boom.probe_radius),
+        },
+        Boom {
+            name: "another character behind the pivot",
+            pivot: Quat::IDENTITY,
+            boom: boom.clone(),
+            target_at: away,
+            obstacle: Some(Obstacle {
+                center: PIVOT + Vec3::new(0.0, 0.0, -1.0),
+                half_extents: Vec3::new(0.3, 0.9, 0.3),
+                layers: CollisionLayers::character(),
+            }),
+            camera: boom.offset,
+        },
+        Boom {
+            name: "a ragdoll part behind the pivot",
+            pivot: Quat::IDENTITY,
+            boom: boom.clone(),
+            target_at: away,
+            obstacle: Some(Obstacle {
+                center: PIVOT + Vec3::new(0.0, 0.0, -1.0),
+                half_extents: Vec3::new(0.3, 0.3, 0.3),
+                layers: CollisionLayers::ragdoll(),
+            }),
+            camera: boom.offset,
         },
         Boom {
             name: "a wall closer than the min distance",
@@ -105,6 +133,7 @@ fn the_boom_holds_the_camera_at_its_shoulder_and_offset_pulled_in_by_what_is_in_
             obstacle: Some(Obstacle {
                 center: PIVOT + Vec3::new(0.0, 0.0, -0.4),
                 half_extents: Vec3::new(5.0, 5.0, 0.05),
+                layers: CollisionLayers::default(),
             }),
             camera: Vec3::NEG_Z * boom.min_distance,
         },
@@ -116,6 +145,7 @@ fn the_boom_holds_the_camera_at_its_shoulder_and_offset_pulled_in_by_what_is_in_
             obstacle: Some(Obstacle {
                 center: PIVOT + Vec3::new(0.7, 0.0, 0.0),
                 half_extents: Vec3::new(0.1, 5.0, 5.0),
+                layers: CollisionLayers::default(),
             }),
             camera: Vec3::X * (0.6 - boom.probe_radius - BOOM_SKIN) + boom.offset,
         },
@@ -143,6 +173,7 @@ fn the_boom_holds_the_camera_at_its_shoulder_and_offset_pulled_in_by_what_is_in_
             world.spawn((
                 Collider::cuboid(half.x, half.y, half.z),
                 Transform::from_translation(obstacle.center),
+                obstacle.layers,
             ));
         }
         let camera = rig_with(

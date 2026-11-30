@@ -15,12 +15,13 @@ use crate::backend::{
     RawSensorContact, RawShapeHit, SensorContactKind,
 };
 use crate::body::BodyActivity;
-use crate::collider::{Collider, ColliderOffset};
+use crate::collider::ColliderOffset;
 use crate::layers::{CollisionLayers, Layers};
 use crate::ragdoll::{
     BodyPose, JointDrive, MotorSettings, PartShape, RagdollBuildError, RagdollSettings,
 };
 use crate::rigid_body::{AllowedDofs, MotionType, RigidBody};
+use crate::shape::PhysicsShape;
 
 const MAX_BODIES: u32 = 10_240;
 const NUM_BODY_MUTEXES: u32 = 0; // 0 = let Jolt pick a default
@@ -233,7 +234,7 @@ impl PhysicsBackend for JoltBackend {
 
     fn create_body(
         &mut self,
-        collider: &Collider,
+        shape: &PhysicsShape,
         transform: &Transform,
         rigid_body: Option<&RigidBody>,
         offset: Option<&ColliderOffset>,
@@ -285,12 +286,9 @@ impl PhysicsBackend for JoltBackend {
                 settings,
                 scale.as_ptr(),
             );
-            // The body takes its own reference, so the collider keeps owning
-            // the shape and may share it with any number of other bodies.
-            concerto_jolt_ffi::jolt_body_creation_settings_set_shape(
-                settings,
-                collider.shape().0.as_ptr(),
-            );
+            // The body takes its own reference, so the shape's owner keeps it
+            // and any number of other bodies may use it.
+            concerto_jolt_ffi::jolt_body_creation_settings_set_shape(settings, shape.0.as_ptr());
             concerto_jolt_ffi::jolt_body_creation_settings_set_is_sensor(settings, sensor);
             concerto_jolt_ffi::jolt_body_creation_settings_set_layers(
                 settings,

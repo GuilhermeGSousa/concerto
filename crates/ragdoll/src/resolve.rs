@@ -111,7 +111,6 @@ impl Landmarks {
 }
 
 /// A ragdoll asset fitted to its skeleton: the physics settings, built, and which bone each part follows.
-#[derive(Clone)]
 pub struct ResolvedRagdoll {
     built: BuiltRagdoll,
     bones: Vec<usize>,

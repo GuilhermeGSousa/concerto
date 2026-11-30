@@ -1,5 +1,3 @@
-use std::sync::Arc;
-
 use crate::common::{physics_world, register_bodies};
 use concerto_ecs::entity::Entity;
 use concerto_ecs::world::World;
@@ -77,7 +75,7 @@ fn a_body_dropped_onto_a_collider_comes_to_rest_on_top_of_it() {
             name: "a sphere on a mesh",
             floor: |world| {
                 let shape = PhysicsShape::from_mesh(&Mesh::plane(Vec2::splat(40.0))).unwrap();
-                world.spawn((Collider::from_shape(Arc::new(shape)), Transform::default()));
+                world.spawn((Collider::from_shape(shape), Transform::default()));
             },
             body: |world| dropped(world, Collider::sphere(0.5), 4.0),
             rest: 0.5,

@@ -166,7 +166,7 @@ pub(crate) fn draw_collider(
         activity_color(state.body_activity(*body))
     });
     let offset = offset.map_or(Vec3::ZERO, |offset| offset.0);
-    LocalShape::of(collider.shape()).draw_at(gizmos, transform, offset, color);
+    LocalShape::of(collider).draw_at(gizmos, transform, offset, color);
 }
 
 pub(crate) fn draw_ragdoll_of(gizmos: &mut DebugGizmos, state: &PhysicsState, ragdoll: RagdollId) {

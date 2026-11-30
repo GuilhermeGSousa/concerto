@@ -1,6 +1,5 @@
 use std::error::Error;
 use std::fmt::{Display, Formatter};
-use std::sync::Arc;
 
 use concerto_ecs::component::{Component, ComponentLifecycleCallback, ComponentLifecycleContext};
 use concerto_ecs::world::RestrictedWorld;
@@ -365,8 +364,8 @@ impl RagdollSettings {
             }
         }
         Ok(BuiltRagdoll {
-            handle: Arc::new(ActiveBackend::build_ragdoll(self)?),
-            settings: Arc::new(self.clone()),
+            handle: ActiveBackend::build_ragdoll(self)?,
+            settings: self.clone(),
         })
     }
 }
@@ -408,11 +407,10 @@ impl Display for RagdollBuildError {
 
 impl Error for RagdollBuildError {}
 
-/// A ragdoll recipe built for the active backend, shared by every ragdoll created from it.
-#[derive(Clone)]
+/// A ragdoll recipe built for the active backend, which any number of ragdolls are created from.
 pub struct BuiltRagdoll {
-    pub(crate) handle: Arc<<ActiveBackend as PhysicsBackend>::RagdollSettingsHandle>,
-    settings: Arc<RagdollSettings>,
+    pub(crate) handle: <ActiveBackend as PhysicsBackend>::RagdollSettingsHandle,
+    settings: RagdollSettings,
 }
 
 impl BuiltRagdoll {

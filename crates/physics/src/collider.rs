@@ -1,13 +1,16 @@
 use concerto_ecs::component::{Component, ComponentLifecycleCallback, ComponentLifecycleContext};
 use concerto_ecs::reflect::{ReflectComponent, ReflectSceneComponent};
 use concerto_ecs::world::RestrictedWorld;
-use concerto_ecs::{Changed, CommandQueue, Entity, Query, ResMut, Without};
+use concerto_ecs::{Changed, CommandQueue, Entity, Query, Res, ResMut, Without};
 
+use concerto_foundation::assets::handle::AssetHandle;
 use concerto_foundation::transform::GlobalTransform;
+use concerto_mesh::Mesh;
 use concerto_reflect::{Reflect, ReflectDefault};
 use glam::Vec3;
 use log::warn;
 
+use crate::aabb::Aabb;
 use crate::body::BodyId;
 use crate::contact::Contacts;
 use crate::interpolation::TransformInterpolation;
@@ -15,60 +18,82 @@ use crate::layers::CollisionLayers;
 use crate::physics_state::PhysicsState;
 use crate::rigid_body::{MotionType, RigidBody};
 use crate::sensor::Sensor;
-use crate::shape::{MeshCollider, PhysicsShape, SharedPhysicsShape};
+use crate::shape::{MeshCollider, PhysicsMeshShapes, PhysicsShape, ShapeKind};
 
 /// The collision shape of an entity's physics body.
 ///
 /// An entity with a `Collider` and a [`GlobalTransform`] gets a body, static unless a [`RigidBody`]
-/// sits beside it. Replacing or removing the collider destroys the body. Clones share the shape.
-#[derive(Clone)]
+/// sits beside it. Replacing or removing the collider destroys the body. A sphere, box or capsule
+/// collider owns its shape; a mesh collider names its mesh, whose one shape [`PhysicsMeshShapes`]
+/// holds.
 pub struct Collider {
-    shared_shape: SharedPhysicsShape,
+    kind: ShapeKind,
+    bounds: Aabb,
+    shape: ColliderShape,
+}
+
+enum ColliderShape {
+    Owned(PhysicsShape),
+    Mesh(AssetHandle<Mesh>),
 }
 
 impl Collider {
-    /// Creates a collider over an already built shape, sharing it.
-    pub fn from_shape(shape: SharedPhysicsShape) -> Self {
+    /// Creates a collider that owns an already built shape.
+    pub fn from_shape(shape: PhysicsShape) -> Self {
         Self {
-            shared_shape: shape,
+            kind: shape.kind(),
+            bounds: shape.local_aabb(),
+            shape: ColliderShape::Owned(shape),
+        }
+    }
+
+    pub(crate) fn of_mesh(mesh: AssetHandle<Mesh>, shape: &PhysicsShape) -> Self {
+        Self {
+            kind: shape.kind(),
+            bounds: shape.local_aabb(),
+            shape: ColliderShape::Mesh(mesh),
         }
     }
 
     /// A sphere collider of the given radius.
     pub fn sphere(radius: f32) -> Self {
-        Self {
-            shared_shape: SharedPhysicsShape::new(PhysicsShape::create_sphere_shape(radius)),
-        }
+        Self::from_shape(PhysicsShape::create_sphere_shape(radius))
     }
 
     /// A box collider (`width`/`height`/`length` are half-extents).
     pub fn cuboid(width: f32, height: f32, length: f32) -> Self {
-        Self {
-            shared_shape: SharedPhysicsShape::new(PhysicsShape::create_cuboid_shape(
-                width, height, length,
-            )),
-        }
+        Self::from_shape(PhysicsShape::create_cuboid_shape(width, height, length))
     }
 
     /// A capsule collider: `half_height` is half the length of the cylinder, `radius` that of its caps.
     pub fn capsule(half_height: f32, radius: f32) -> Self {
-        Self {
-            shared_shape: SharedPhysicsShape::new(PhysicsShape::create_capsule_shape(
-                half_height,
-                radius,
-            )),
-        }
+        Self::from_shape(PhysicsShape::create_capsule_shape(half_height, radius))
     }
 
     /// How far the shape reaches below its origin, in metres: the negated minimum y of its local
     /// bounds.
     pub fn bottom_offset(&self) -> f32 {
-        -self.shared_shape.local_aabb().min().y
+        -self.bounds.min().y
     }
 
-    /// The collider's shape.
-    pub fn shape(&self) -> &PhysicsShape {
-        &self.shared_shape
+    /// What the collider's shape is, for drawing it.
+    pub fn kind(&self) -> ShapeKind {
+        self.kind
+    }
+
+    /// The shape's axis-aligned bounds in its own local space, before any body pose or scale.
+    pub fn local_aabb(&self) -> &Aabb {
+        &self.bounds
+    }
+
+    pub(crate) fn shape<'a>(
+        &'a self,
+        meshes: Option<&'a PhysicsMeshShapes>,
+    ) -> Option<&'a PhysicsShape> {
+        match &self.shape {
+            ColliderShape::Owned(shape) => Some(shape),
+            ColliderShape::Mesh(mesh) => meshes?.get(mesh),
+        }
     }
 }
 
@@ -183,6 +208,7 @@ pub fn register_colliders(
         ),
         Without<BodyId>,
     >,
+    mesh_shapes: Option<Res<PhysicsMeshShapes>>,
     mut physics_state: ResMut<PhysicsState>,
     mut cmd: CommandQueue,
 ) {
@@ -200,6 +226,9 @@ pub fn register_colliders(
         layers,
     ) in colliders.iter()
     {
+        let Some(shape) = collider.shape(mesh_shapes.as_deref()) else {
+            continue;
+        };
         let mesh_shape = mesh_collider.is_some() && box_collider.is_none();
         let sensor = match (sensor, mesh_shape) {
             (Some(_), true) => {
@@ -218,7 +247,7 @@ pub fn register_colliders(
         };
         let transform = global_transform.to_transform();
         let body_id = physics_state.create_body(
-            collider,
+            shape,
             &transform,
             rigid_body,
             offset,

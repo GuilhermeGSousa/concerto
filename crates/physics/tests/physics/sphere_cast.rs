@@ -1,5 +1,3 @@
-use std::sync::Arc;
-
 use crate::common::{physics_world, register_bodies};
 use concerto_foundation::transform::Transform;
 use concerto_mesh::Mesh;
@@ -47,7 +45,7 @@ fn a_sphere_sweep_stops_a_radius_short_of_the_first_body_it_reaches_unless_ignor
     ));
     let shape = PhysicsShape::from_mesh(&Mesh::plane(Vec2::splat(20.0))).unwrap();
     let floor = world.spawn((
-        Collider::from_shape(Arc::new(shape)),
+        Collider::from_shape(shape),
         Transform::from_translation(Vec3::new(0.0, -20.0, 0.0)),
     ));
     register_bodies(&mut world);
