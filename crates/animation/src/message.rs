@@ -145,6 +145,7 @@ pub(crate) fn queue_message<M: AnimationMessage>(
 
 /// The type of a message a graph reacts to, stored by its type path and matched by its type once the graph is made live.
 #[derive(Clone, Debug, Default, Reflect, serde::Serialize, serde::Deserialize)]
+#[reflect(Default)]
 pub struct MessageType {
     path: String,
     #[reflect(skip)]
@@ -158,6 +159,14 @@ impl MessageType {
         Self {
             path: std::any::type_name::<M>().to_owned(),
             id: Some(TypeId::of::<M>()),
+        }
+    }
+
+    /// The type stored by the full type path `path`, which matches no message until the graph that holds it is made live.
+    pub fn named(path: impl Into<String>) -> Self {
+        Self {
+            path: path.into(),
+            id: None,
         }
     }
 

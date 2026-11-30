@@ -694,8 +694,13 @@ fn a_state_machine_is_drilled_into_edited_saved_with_its_states_graphs_and_resto
         message(&drill.taken),
         "Set State.name failed: the state machine already has a state named Idle"
     );
+    let diagram: Vec<&str> = drill
+        .diagram
+        .lines()
+        .filter(|line| !line.starts_with("messages: "))
+        .collect();
     assert_eq!(
-        drill.diagram,
+        diagram.join("\n"),
         format!(
             "Locomotion › States\n\
              Idle · {IDLE}\n\
@@ -1255,6 +1260,7 @@ fn poking_game(app: &mut App) {
 }
 
 struct Told {
+    inspected: String,
     sent: String,
     ended: String,
     refused: Value,
@@ -1311,13 +1317,20 @@ fn send_animation_message_moves_a_playing_graph_and_says_where_it_is() {
         ok(
             &client,
             "set_property",
+            json!({ "target": "Transition", "path": "trigger", "value": { "OnMessage": {} } }),
+        )
+        .await;
+        ok(
+            &client,
+            "set_property",
             json!({
                 "target": "Transition",
-                "path": "trigger",
-                "value": { "OnMessage": { "message": { "path": std::any::type_name::<ClipEnded>() } } }
+                "path": "trigger.message",
+                "value": { "path": std::any::type_name::<ClipEnded>() }
             }),
         )
         .await;
+        let inspected = ok(&client, "graph_inspect", json!({})).await;
         ok(&client, "graph_up", json!({})).await;
         let refused = error(
             &client,
@@ -1363,6 +1376,7 @@ fn send_animation_message_moves_a_playing_graph_and_says_where_it_is() {
         }
         client.cancel().await.unwrap();
         Told {
+            inspected,
             sent,
             ended,
             refused,
@@ -1373,6 +1387,22 @@ fn send_animation_message_moves_a_playing_graph_and_says_where_it_is() {
         return;
     };
 
+    let messages = told
+        .inspected
+        .lines()
+        .find_map(|line| line.strip_prefix("messages: "))
+        .unwrap_or_else(|| panic!("graph_inspect lists the message types: {}", told.inspected));
+    let messages: Vec<&str> = messages.split(", ").collect();
+    assert!(
+        messages.contains(&std::any::type_name::<Poke>())
+            && messages.contains(&std::any::type_name::<ClipEnded>()),
+        "{messages:?}"
+    );
+    assert!(
+        told.inspected.contains("Poked → Ended #0 · on ClipEnded"),
+        "{}",
+        told.inspected
+    );
     assert!(told.sent.contains("Poked"), "{}", told.sent);
     assert!(
         told.ended.contains("States: Ended."),
