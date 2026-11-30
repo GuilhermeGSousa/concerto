@@ -2029,10 +2029,12 @@ pointer is over a canvas or one has keyboard focus, and not while the
 unsaved-changes prompt or the import dialog is open. They go to the canvas
 under the pointer, or else the focused one.
 
-The widget owns the view. A drag with the middle button pans it, without
-limit, and sending `FrameCanvasNode { node }` to the canvas scrolls that node
-into view, 24 px inside the edge, once the canvas has been laid out. There is
-no zoom.
+The widget owns the view. A drag with the middle button or the mouse wheel over
+the canvas pans it, without limit; Shift turns the wheel sideways. Sending
+`FrameCanvasNode { node }` to the canvas scrolls that node into view, 24 px
+inside the edge, and sending `FrameCanvasGraph` shows the whole graph, centred
+along an axis it fits and from its start along one it does not; both wait until
+the canvas has been laid out. There is no zoom.
 
 Where things sit is `graph_canvas::layout::layout(nodes, links, mode)`, a pure
 function that returns a `CanvasLayout`: a `NodeBox` per node with its

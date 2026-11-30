@@ -481,9 +481,9 @@ subtitle is the name of the asset its first handle field names, when the
 project has that asset. Its pins come from `EditorAnimationNode::input_slots()`: none, one per named
 slot, or for a node that takes any number of inputs one per input and an empty
 one after them. Every node but the result node has an output pin. When a graph
-comes into view the canvas scrolls its result node into view, and when a state
-machine does, its first state. A machine with no states is framed when it gets
-its first.
+or a state machine comes into view the canvas shows all of it: centred along an
+axis it fits, and from its start along one it does not. A middle drag or the
+mouse wheel pans the canvas; Shift turns the wheel sideways.
 
 - Pressing a node or a link selects it; a click on empty space clears the
   selection. A node or a state that becomes the selection, by a press,

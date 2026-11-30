@@ -30,8 +30,9 @@ use concerto_ui::{
     theme::UITheme,
     transform::UIValue,
 };
+use concerto_window::events::{ScrollDelta, WindowEvent};
 use concerto_window::input::{
-    KeyCode, MouseButton,
+    Input, KeyCode, MouseButton, PhysicalKey,
     actions::{ActionFired, ActionMap, Shortcut},
 };
 use concerto_window::{define_action, define_context};
@@ -53,6 +54,7 @@ const MARKED_BORDER_WIDTH: f32 = 2.0;
 const ARROW_OVERLAP: f32 = 4.0;
 const LABEL_OFFSET: f32 = 4.0;
 const FRAME_MARGIN: f32 = 24.0;
+const WHEEL_LINE: f32 = 28.0;
 
 define_action!(
     /// Delete what the canvas under the pointer, or with focus, has selected.
@@ -324,6 +326,11 @@ pub struct FrameCanvasNode {
     pub node: CanvasNodeId,
 }
 
+/// Send to a [`GraphCanvas`] to show its whole graph: centred along each axis it fits, and from
+/// its start along an axis it does not.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FrameCanvasGraph;
+
 macro_rules! canvas_signals {
     ($($signal:ty),* $(,)?) => {
         $(
@@ -341,6 +348,7 @@ canvas_signals!(
     CanvasDeleted,
     CanvasMenuRequested,
     FrameCanvasNode,
+    FrameCanvasGraph,
 );
 
 /// On a node's badge and subtitle, whose text an owner may rewrite on every frame of playback.
@@ -361,10 +369,16 @@ struct Connecting {
     start: Vec2,
 }
 
+#[derive(Clone, Copy)]
+enum Framing {
+    Node(CanvasNodeId),
+    Graph,
+}
+
 #[derive(Component, Default)]
 struct CanvasView {
     offset: Vec2,
-    framing: Option<CanvasNodeId>,
+    framing: Option<Framing>,
     connecting: Option<Connecting>,
 }
 
@@ -688,7 +702,16 @@ fn double_click_surface(canvas: Entity) -> Listener<UIDoubleClick> {
 fn frame_node() -> Listener<FrameCanvasNode> {
     (|on: On<FrameCanvasNode>, mut views: Query<&mut CanvasView>| {
         if let Some(mut view) = views.get_entity_mut(on.entity()) {
-            view.framing = Some(on.signal().node);
+            view.framing = Some(Framing::Node(on.signal().node));
+        }
+    })
+    .into_listener()
+}
+
+fn frame_graph() -> Listener<FrameCanvasGraph> {
+    (|on: On<FrameCanvasGraph>, mut views: Query<&mut CanvasView>| {
+        if let Some(mut view) = views.get_entity_mut(on.entity()) {
+            view.framing = Some(Framing::Graph);
         }
     })
     .into_listener()
@@ -740,6 +763,7 @@ fn setup_canvas(
             CanvasView::default(),
             CanvasBuilt::default(),
             frame_node(),
+            frame_graph(),
         ));
     }
 }
@@ -1054,16 +1078,19 @@ fn sync_canvas_view(
     mut nodes: Query<&mut UINode>,
 ) {
     for (parts, built, mut view) in canvases.iter_mut() {
-        if let (Some(id), Some(surface)) = (view.framing, layouts.get_entity(parts.surface))
+        if let (Some(framing), Some(surface)) = (view.framing, layouts.get_entity(parts.surface))
             && built.shown.is_some()
         {
             let visible = surface.content_rect.size;
-            let offset = built.layout.node(id).map_or(view.offset, |node| {
-                Vec2::new(
-                    framed(view.offset.x, node.rect.min.x, node.rect.size.x, visible.x),
-                    framed(view.offset.y, node.rect.min.y, node.rect.size.y, visible.y),
-                )
-            });
+            let offset = match framing {
+                Framing::Node(id) => built.layout.node(id).map_or(view.offset, |node| {
+                    Vec2::new(
+                        framed(view.offset.x, node.rect.min.x, node.rect.size.x, visible.x),
+                        framed(view.offset.y, node.rect.min.y, node.rect.size.y, visible.y),
+                    )
+                }),
+                Framing::Graph => ((visible - built.layout.size) / 2.0).max(Vec2::ZERO),
+            };
             view.framing = None;
             if view.offset != offset {
                 view.offset = offset;
@@ -1079,6 +1106,40 @@ fn sync_canvas_view(
                 content.inset = inset;
             }
         }
+    }
+}
+
+fn pan_canvas_on_wheel(
+    mut events: EventReader<WindowEvent>,
+    hovered: Res<HoveredNode>,
+    input: Option<Res<Input>>,
+    mut canvases: Query<(&CanvasParts, &mut CanvasView)>,
+) {
+    let mut delta = Vec2::ZERO;
+    for event in events.read() {
+        if let WindowEvent::MouseWheel { delta: wheel } = event {
+            delta += match wheel {
+                ScrollDelta::Lines(lines) => *lines * WHEEL_LINE,
+                ScrollDelta::Pixels(pixels) => *pixels,
+            };
+        }
+    }
+    let Some(hovered) = **hovered else { return };
+    if delta == Vec2::ZERO {
+        return;
+    }
+    let shift = input.is_some_and(|input| {
+        input.is_held(PhysicalKey::Code(KeyCode::ShiftLeft))
+            || input.is_held(PhysicalKey::Code(KeyCode::ShiftRight))
+    });
+    if shift {
+        delta = Vec2::new(delta.y, delta.x);
+    }
+    if let Some((_, mut view)) = canvases
+        .iter_mut()
+        .find(|(parts, _)| parts.surface == hovered)
+    {
+        view.offset += delta;
     }
 }
 
@@ -1156,6 +1217,7 @@ impl Plugin for GraphCanvasPlugin {
         app.insert_resource(KeyedCanvas::default())
             .add_system(Startup, bind_canvas_keys)
             .add_system(Update, canvas_shortcuts)
+            .add_system(LateUpdate, pan_canvas_on_wheel.in_set(UiSet::Widgets))
             .add_system(LateUpdate, setup_canvas.in_set(UiSet::Setup))
             .add_system(
                 LateUpdate,
@@ -1220,6 +1282,7 @@ mod tests {
         setup: BoxedSystem,
         sync: BoxedSystem,
         view: BoxedSystem,
+        wheel: BoxedSystem,
         context: BoxedSystem,
         shortcuts: BoxedSystem,
         canvas: Entity,
@@ -1237,6 +1300,7 @@ mod tests {
             world.insert_resource(KeyedCanvas::default());
             world.insert_resource(ActionMap::default());
             world.insert_resource(EventChannel::<ActionFired>::default());
+            world.insert_resource(EventChannel::<WindowEvent>::default());
             let canvas = world.spawn((
                 UINode::default(),
                 graph,
@@ -1269,12 +1333,14 @@ mod tests {
             let mut setup = setup_canvas.into_boxed_system();
             let mut sync = sync_canvas.into_boxed_system();
             let mut view = sync_canvas_view.into_boxed_system();
+            let mut wheel = pan_canvas_on_wheel.into_boxed_system();
             let mut context = sync_canvas_context.into_boxed_system();
             let mut shortcuts = canvas_shortcuts.into_boxed_system();
             bind.initialize(&mut world);
             setup.initialize(&mut world);
             sync.initialize(&mut world);
             view.initialize(&mut world);
+            wheel.initialize(&mut world);
             context.initialize(&mut world);
             shortcuts.initialize(&mut world);
             bind.run_and_apply((), &mut world);
@@ -1283,17 +1349,20 @@ mod tests {
                 setup,
                 sync,
                 view,
+                wheel,
                 context,
                 shortcuts,
                 canvas,
             };
             fixture.frame();
-            let rect = UIBox {
-                min: ORIGIN,
-                size: VIEW,
-            };
-            let surface = fixture.parts().surface;
-            fixture.world.insert(
+            fixture.resize(VIEW);
+            fixture
+        }
+
+        fn resize(&mut self, size: Vec2) {
+            let rect = UIBox { min: ORIGIN, size };
+            let surface = self.parts().surface;
+            self.world.insert(
                 UILayout {
                     rect,
                     content_rect: rect,
@@ -1302,10 +1371,23 @@ mod tests {
                 },
                 surface,
             );
-            fixture
+        }
+
+        fn wheel(&mut self, delta: ScrollDelta, shift: bool) {
+            let surface = self.parts().surface;
+            **self.world.get_resource_mut::<HoveredNode>().unwrap() = Some(surface);
+            let mut input = Input::new();
+            input.update_key_input(PhysicalKey::Code(KeyCode::ShiftLeft), shift);
+            self.world.insert_resource(input);
+            self.world
+                .get_resource_mut::<EventChannel<WindowEvent>>()
+                .unwrap()
+                .push_event(WindowEvent::MouseWheel { delta });
+            self.frame();
         }
 
         fn frame(&mut self) {
+            self.wheel.run_and_apply((), &mut self.world);
             self.shortcuts.run_and_apply((), &mut self.world);
             self.setup.run_and_apply((), &mut self.world);
             self.sync.run_and_apply((), &mut self.world);
@@ -1577,9 +1659,10 @@ mod tests {
     }
 
     #[test]
-    fn a_middle_drag_pans_the_content_and_framing_brings_a_node_back() {
+    fn a_middle_drag_or_the_wheel_pans_the_content_and_framing_brings_it_back() {
         let mut f = Fixture::new(flow());
         let blend = f.placed().node(BLEND).unwrap().clone();
+        let size = f.placed().size;
         let pan = Vec2::new(-900.0, 40.0);
 
         f.drag(Vec2::ZERO, Vec2::ZERO, MouseButton::Middle);
@@ -1602,6 +1685,23 @@ mod tests {
         let max = min + blend.rect.size;
         assert!(min.x >= 0.0 && min.y >= 0.0, "{min}");
         assert!(max.x <= VIEW.x && max.y <= VIEW.y, "{max}");
+
+        let before = f.offset();
+        f.wheel(ScrollDelta::Lines(Vec2::new(0.0, -2.0)), false);
+        assert_eq!(f.offset(), before + Vec2::new(0.0, -2.0 * WHEEL_LINE));
+        f.wheel(ScrollDelta::Pixels(Vec2::new(0.0, 30.0)), true);
+        assert_eq!(f.offset(), before + Vec2::new(30.0, -2.0 * WHEEL_LINE));
+
+        f.world.trigger_on(f.canvas, FrameCanvasGraph);
+        f.frame();
+        assert!(size.x < VIEW.x && size.y < VIEW.y, "{size}");
+        assert_eq!(f.offset(), (VIEW - size) / 2.0);
+
+        let narrow = Vec2::new(size.x / 2.0, VIEW.y);
+        f.resize(narrow);
+        f.world.trigger_on(f.canvas, FrameCanvasGraph);
+        f.frame();
+        assert_eq!(f.offset(), Vec2::new(0.0, (narrow.y - size.y) / 2.0));
     }
 
     #[test]
