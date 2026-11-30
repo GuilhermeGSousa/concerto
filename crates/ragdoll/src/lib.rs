@@ -56,7 +56,7 @@ pub use dying::{BodySettled, Dead, Die, Settled};
 pub use fall::FallSettings;
 pub use generate::{BRACED, FLINCH, GenerateError, HumanoidChains, HumanoidSettings, LIMP};
 pub use hit::{BodyHit, HitKind};
-pub use messages::{BodyDead, BodyDown, Death, Hit, PendingImpulses, Wounded};
+pub use messages::{Blow, BodyDown, Died, Dying, PendingImpulses, Wounded};
 pub use node::{
     BalanceNode, BalanceSettings, BalanceState, DyingNode, DyingState, FallNode, FallState,
     FlinchNode, FlinchState, Hindrance, HoldNode, HoldState, LimpNode, ShotNode, ShotState,
@@ -65,7 +65,7 @@ pub use node::{
 pub use overlap::PartOverlap;
 pub use plugin::RagdollPlugin;
 pub use report::active_states;
-pub use resolve::{Landmarks, Limbs, RagdollError, ResolvedRagdoll};
+pub use resolve::{BodyPart, Landmarks, Limbs, RagdollError, ResolvedRagdoll};
 pub use sandbox::{Trial, TrialReport};
 pub use sensing::{BodySense, Impact, MassPoint};
 pub use shot::{ShotSettings, Wound, Wounds};

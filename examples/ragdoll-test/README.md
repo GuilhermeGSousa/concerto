@@ -19,7 +19,7 @@ would rewrite them.
 
 The humanoid has an animation graph built in code, a state machine over a
 standing clip. Each key below sets the one boolean parameter that moves it to a
-state; the `Shot`, `Stagger` and `Death` messages move it to the states of the
+state; the `Shot`, `Stagger` and `Dying` messages move it to the states of the
 shot, stagger and dying behaviours, and a body whose balance gives up falls.
 
 - `H` lets the humanoid go limp (`LimpNode`): it stops walking, falls and the

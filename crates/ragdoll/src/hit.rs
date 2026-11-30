@@ -45,7 +45,7 @@ impl Signal for BodyHit {}
 /// What struck a body.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum HitKind {
-    /// A punch, a shove, a thrown thing: the character's graph receives it as a [`Hit`](crate::messages::Hit) message.
+    /// A punch, a shove, a thrown thing: the character's graph receives it as a [`Blow`](crate::messages::Blow) message.
     #[default]
     Blow,
     /// A bullet: the character's graph receives it as a [`Shot`](crate::messages::Shot) message.

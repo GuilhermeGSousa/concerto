@@ -25,7 +25,7 @@ contacts, its centre of mass, support and capture point.
 
 The humanoid has an animation graph built in code: a state machine whose states
 are a standing clip, `BalanceNode`, `StaggerNode`, `ShotNode`, `FallNode`,
-`DyingNode` and `LimpNode` over it, entered by the `Shot`, `Stagger` and `Death`
+`DyingNode` and `LimpNode` over it, entered by the `Shot`, `Stagger` and `Dying`
 messages and by the parameters `balance` and `falling`. `4` to `7` work from
 standing and bring their own balance, and any lost balance ends in a fall. `2`,
 `3` and `8` push a simulated part, so they do nothing until `1` or a shot has

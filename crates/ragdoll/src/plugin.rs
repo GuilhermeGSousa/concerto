@@ -23,8 +23,7 @@ use crate::{
     drive::drive_from_graph,
     dying::{Settled, forward_death, settle_dead_bodies, wake_when_hit},
     messages::{
-        self, BodyDead, BodyDown, Death, Hit, Recovered, Steadied, Toppled, apply_impulses,
-        route_hits,
+        self, Blow, BodyDown, Died, Dying, Recovered, Steadied, Toppled, apply_impulses, route_hits,
     },
     node::{
         BalanceNode, DyingNode, FallNode, FlinchNode, HoldNode, LimpNode, ShotNode, StaggerNode,
@@ -37,9 +36,9 @@ use crate::{
 /// The body is driven and drawn on its skeleton as the physics attributes of
 /// its animation graph say; with none it follows its animation. It registers the
 /// [`HoldNode`], [`LimpNode`], [`FlinchNode`], [`DyingNode`], [`BalanceNode`],
-/// [`StaggerNode`], [`ShotNode`] and [`FallNode`] graph nodes and the [`Hit`],
-/// [`messages::Shot`], [`messages::Stagger`], [`Recovered`], [`Death`],
-/// [`BodyDead`], [`Steadied`], [`Toppled`] and [`BodyDown`] messages, and sends a
+/// [`StaggerNode`], [`ShotNode`] and [`FallNode`] graph nodes and the [`Blow`],
+/// [`messages::Shot`], [`messages::Stagger`], [`Recovered`], [`Dying`],
+/// [`Died`], [`Steadied`], [`Toppled`] and [`BodyDown`] messages, and sends a
 /// character's hits, gunshots and death to its graph. Register the plugin
 /// after `PhysicsPlugin` and `AnimationPlugin`.
 ///
@@ -61,12 +60,12 @@ impl Plugin for RagdollPlugin {
             .register_animation_node::<StaggerNode>()
             .register_animation_node::<ShotNode>()
             .register_animation_node::<FallNode>();
-        app.register_animation_message::<Hit>()
+        app.register_animation_message::<Blow>()
             .register_animation_message::<messages::Shot>()
             .register_animation_message::<messages::Stagger>()
             .register_animation_message::<Recovered>()
-            .register_animation_message::<Death>()
-            .register_animation_message::<BodyDead>()
+            .register_animation_message::<Dying>()
+            .register_animation_message::<Died>()
             .register_animation_message::<Steadied>()
             .register_animation_message::<Toppled>()
             .register_animation_message::<BodyDown>();

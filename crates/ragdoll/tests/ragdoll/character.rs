@@ -26,7 +26,9 @@ use concerto_physics::rigid_body::{AllowedDofs, RigidBody};
 use concerto_ragdoll::testing::{
     SpawnedHumanoid, humanoid_skeleton, reference_humanoid, spawn_humanoid,
 };
-use concerto_ragdoll::{CharacterRagdoll, HoldNode, LimpNode, RagdollBody, RagdollPlugin};
+use concerto_ragdoll::{
+    BodyPart, CharacterRagdoll, HoldNode, LimpNode, RagdollBody, RagdollPlugin,
+};
 use glam::{Quat, Vec3};
 
 fn frame(app: &mut App) {
@@ -795,9 +797,7 @@ fn a_body_senses_its_support_its_balance_its_fall_and_its_rest() {
         let chest = world
             .get_component_for_entity::<RagdollBody>(humanoid.skeleton)
             .unwrap()
-            .resolved()
-            .landmarks()
-            .chest
+            .part(BodyPart::Chest)
             .unwrap();
         let state = app.get_resource_mut::<PhysicsState>().unwrap();
         let body = state.ragdoll_bodies(ragdoll)[chest];

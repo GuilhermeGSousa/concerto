@@ -77,6 +77,45 @@ pub struct Limbs {
     pub foot: Option<usize>,
 }
 
+/// A part of a humanoid body by name, for finding its index in a ragdoll with [`Landmarks::part`].
+///
+/// A ragdoll need not have every one: a body without hands has no
+/// [`BodyPart::LeftHand`]. Parts that are none of these, a tail or a second
+/// spine part, are found by their bone with [`ResolvedRagdoll::part_of`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum BodyPart {
+    /// The pelvis, the root part.
+    Pelvis,
+    /// The highest spine part, or the pelvis when the ragdoll has no spine part.
+    Chest,
+    /// The head.
+    Head,
+    /// The left upper arm.
+    LeftUpperArm,
+    /// The left forearm.
+    LeftLowerArm,
+    /// The left hand.
+    LeftHand,
+    /// The left thigh.
+    LeftThigh,
+    /// The left shin.
+    LeftShin,
+    /// The left foot.
+    LeftFoot,
+    /// The right upper arm.
+    RightUpperArm,
+    /// The right forearm.
+    RightLowerArm,
+    /// The right hand.
+    RightHand,
+    /// The right thigh.
+    RightThigh,
+    /// The right shin.
+    RightShin,
+    /// The right foot.
+    RightFoot,
+}
+
 /// Which part is which, from the segment and side each part of the asset names.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Landmarks {
@@ -95,6 +134,27 @@ pub struct Landmarks {
 }
 
 impl Landmarks {
+    /// The index of the part called `part`, when the ragdoll has it.
+    pub fn part(&self, part: BodyPart) -> Option<usize> {
+        match part {
+            BodyPart::Pelvis => self.pelvis,
+            BodyPart::Chest => self.chest,
+            BodyPart::Head => self.head,
+            BodyPart::LeftUpperArm => self.left.upper_arm,
+            BodyPart::LeftLowerArm => self.left.lower_arm,
+            BodyPart::LeftHand => self.left.hand,
+            BodyPart::LeftThigh => self.left.thigh,
+            BodyPart::LeftShin => self.left.shin,
+            BodyPart::LeftFoot => self.left.foot,
+            BodyPart::RightUpperArm => self.right.upper_arm,
+            BodyPart::RightLowerArm => self.right.lower_arm,
+            BodyPart::RightHand => self.right.hand,
+            BodyPart::RightThigh => self.right.thigh,
+            BodyPart::RightShin => self.right.shin,
+            BodyPart::RightFoot => self.right.foot,
+        }
+    }
+
     /// Both feet the ragdoll has.
     pub fn feet(&self) -> impl Iterator<Item = usize> {
         [self.left.foot, self.right.foot].into_iter().flatten()

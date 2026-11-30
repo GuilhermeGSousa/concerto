@@ -11,7 +11,7 @@ use concerto_foundation::transform::GlobalTransform;
 use concerto_name::name;
 use concerto_ragdoll::{
     BodyHit, Dead, Die, DyingNode, LimpNode, RagdollBody, Settled,
-    messages::{BodyDead, Death},
+    messages::{Died, Dying},
     testing::humanoid_skeleton,
 };
 use glam::Vec3;
@@ -29,21 +29,21 @@ fn dying_graph(server: &AssetServer) -> AnimationGraph {
         AnimationStateMachine::from_initial_state(name!("alive"), alive, |to| {
             to.to(
                 name!("dying"),
-                AnimationFSMTrigger::on_message::<Death>(),
+                AnimationFSMTrigger::on_message::<Dying>(),
                 0.0,
             );
         })
         .state(name!("dying"), dying, |to| {
             to.to(
                 name!("dead"),
-                AnimationFSMTrigger::on_message::<BodyDead>(),
+                AnimationFSMTrigger::on_message::<Died>(),
                 0.0,
             );
         })
         .state(name!("dead"), dead, |to| {
             to.to(
                 name!("dying"),
-                AnimationFSMTrigger::on_message::<Death>(),
+                AnimationFSMTrigger::on_message::<Dying>(),
                 0.0,
             );
         })
@@ -134,7 +134,7 @@ fn a_dying_body_drains_settles_into_a_static_pose_and_wakes_only_when_hit_hard()
     stage.run(285);
     assert!(
         stage.deaths() == 1 && has::<Dead>(&stage) && stage.in_state(name!("dead")),
-        "a drained body raises BodyDead once and enters dead"
+        "a drained body raises Died once and enters dead"
     );
     let report = report(&stage);
     assert!(

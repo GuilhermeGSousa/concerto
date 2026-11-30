@@ -51,9 +51,9 @@ use concerto::{
 use concerto_debug_gizmos::DebugGizmos;
 use concerto_physics_gizmos::{PhysicsGizmos, PhysicsGizmosPlugin};
 use concerto_ragdoll::{
-    BRACED, BalanceNode, BalanceSettings, BodyHit, CharacterRagdoll, Death, Die, DyingNode, FLINCH,
-    FallNode, HoldNode, LimpNode, RagdollBody, ShotNode, StaggerNode,
-    messages::{BodyDead, BodyDown, Shot, Stagger, Steadied, Toppled},
+    BRACED, BalanceNode, BalanceSettings, BodyHit, BodyPart, CharacterRagdoll, Die, Dying,
+    DyingNode, FLINCH, FallNode, HoldNode, LimpNode, RagdollBody, ShotNode, StaggerNode,
+    messages::{BodyDown, Died, Shot, Stagger, Steadied, Toppled},
     testing::reference_humanoid,
 };
 use glam::{Quat, Vec3};
@@ -320,7 +320,7 @@ impl Standing {
         let steady = |to: &mut TransitionBuilder| {
             to.to(
                 name!("dying"),
-                AnimationFSMTrigger::on_message::<Death>(),
+                AnimationFSMTrigger::on_message::<Dying>(),
                 0.0,
             )
             .to(
@@ -352,7 +352,7 @@ impl Standing {
                     |to| {
                         to.to(
                             name!("dying"),
-                            AnimationFSMTrigger::on_message::<Death>(),
+                            AnimationFSMTrigger::on_message::<Dying>(),
                             0.0,
                         )
                         .to(
@@ -368,7 +368,7 @@ impl Standing {
                     |to| {
                         to.to(
                             name!("dying"),
-                            AnimationFSMTrigger::on_message::<Death>(),
+                            AnimationFSMTrigger::on_message::<Dying>(),
                             0.0,
                         )
                         .to(
@@ -384,7 +384,7 @@ impl Standing {
                     |to| {
                         to.to(
                             name!("dead"),
-                            AnimationFSMTrigger::on_message::<BodyDead>(),
+                            AnimationFSMTrigger::on_message::<Died>(),
                             0.0,
                         );
                     },
@@ -420,7 +420,7 @@ impl Posture {
         )
         .to(
             name!("dying"),
-            AnimationFSMTrigger::on_message::<Death>(),
+            AnimationFSMTrigger::on_message::<Dying>(),
             0.0,
         );
     }
@@ -574,24 +574,22 @@ fn control_humanoid(
     let Some((body, &ragdoll)) = bodies.get_entity(humanoid.skeleton) else {
         return;
     };
-    let Some(chest) = body.resolved().landmarks().chest else {
+    let Some(chest) = body.part(BodyPart::Chest) else {
         return;
     };
-    if pressed(KeyCode::KeyI) {
-        let mut pose = Vec::new();
-        physics.ragdoll_pose(ragdoll, &mut pose);
-        if let Some(chest_pose) = pose.get(chest) {
-            humanoid.walking = false;
-            cmd.trigger(
-                BodyHit::new(
-                    humanoid.skeleton,
-                    chest,
-                    chest_pose.translation + Vec3::Z * 0.12,
-                    SHOT * Vec3::NEG_Z,
-                )
-                .shot(),
-            );
-        }
+    if pressed(KeyCode::KeyI)
+        && let Some(chest_pose) = body.part_pose(chest)
+    {
+        humanoid.walking = false;
+        cmd.trigger(
+            BodyHit::new(
+                humanoid.skeleton,
+                chest,
+                chest_pose.translation + Vec3::Z * 0.12,
+                SHOT * Vec3::NEG_Z,
+            )
+            .shot(),
+        );
     }
     let shove = pressed(KeyCode::KeyU);
     let stagger = pressed(KeyCode::KeyY);

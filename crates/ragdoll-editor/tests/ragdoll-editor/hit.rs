@@ -30,7 +30,7 @@ use concerto_physics::{
 };
 use concerto_ragdoll::{
     CharacterRagdoll, FlinchNode,
-    messages::{Hit, Recovered},
+    messages::{Blow, Recovered},
     testing::{humanoid_skeleton, reference_humanoid},
 };
 use concerto_render::gpu::Gpu;
@@ -139,7 +139,7 @@ fn spawn_characters(server: Res<AssetServer>, mut cmd: CommandQueue) {
         reacting: server.add(over_clip(
             SlotNode::new().with_entry(
                 SlotEntry::new(name!("flinch"), FlinchNode::default())
-                    .with_on(MessageType::of::<Hit>())
+                    .with_on(MessageType::of::<Blow>())
                     .with_out(MessageType::of::<Recovered>()),
             ),
             &server,

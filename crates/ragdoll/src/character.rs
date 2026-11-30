@@ -34,8 +34,8 @@ use log::warn;
 use crate::{
     asset::{PartStrength, Ragdoll},
     dying::{Settled, mark_dead},
-    messages::{BodyDead, PendingImpulses, Wounded, keep_wounds},
-    resolve::ResolvedRagdoll,
+    messages::{Died, PendingImpulses, Wounded, keep_wounds},
+    resolve::{BodyPart, ResolvedRagdoll},
     sensing::BodySense,
     shot::Wounds,
 };
@@ -56,7 +56,7 @@ impl EntitySignal for PoseLost {}
 /// have loaded.
 #[derive(Component, Reflect, Clone, Debug, PartialEq)]
 #[reflect(Component, Default, SceneComponent)]
-#[require(PendingImpulses, Wounds, BodySense, Listener<Wounded> = keep_wounds(), Listener<BodyDead> = mark_dead())]
+#[require(PendingImpulses, Wounds, BodySense, Listener<Wounded> = keep_wounds(), Listener<Died> = mark_dead())]
 pub struct CharacterRagdoll {
     /// The ragdoll asset of the skeleton.
     pub ragdoll: AssetHandle<Ragdoll>,
@@ -183,6 +183,16 @@ impl RagdollBody {
     /// The asset fitted to the skeleton.
     pub fn resolved(&self) -> &ResolvedRagdoll {
         &self.resolved
+    }
+
+    /// The index of the part called `part`, when the ragdoll has it: what a [`BodyHit`](crate::BodyHit) names its part by.
+    pub fn part(&self, part: BodyPart) -> Option<usize> {
+        self.resolved.landmarks().part(part)
+    }
+
+    /// The world pose of `part` after the last physics step.
+    pub fn part_pose(&self, part: usize) -> Option<BodyPose> {
+        self.current.get(part).copied()
     }
 
     /// The bone entity the part follows.

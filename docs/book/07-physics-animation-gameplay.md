@@ -678,19 +678,34 @@ let hit = physics.cast_ray(muzzle, aim, QueryFilter::default().with_layers(Layer
 cmd.trigger(BodyHit::new(hit.entity?, hit.part?, hit.point, aim.normalize() * 30.0));
 ```
 
+A hit with no ray behind it, an explosion or a scripted blow, names its part
+through the character's `RagdollBody`: `part(BodyPart::Chest)` gives the index
+of a named part, `None` when the ragdoll has none, and `part_pose(part)` its
+world pose after the last physics step.
+
+```rust
+let chest = body.part(BodyPart::Chest)?;
+let at = body.part_pose(chest)?.translation;
+cmd.trigger(BodyHit::new(character, chest, at, blast));
+```
+
+`BodyPart` names the pelvis, the chest, the head and, on each side, the upper
+and lower arm, the hand, the thigh, the shin and the foot. Any other part is
+found by its bone, with `body.resolved().part_of("tail_01")`.
+
 It is triggered for every listener, so the engine and the game both hear it. A
 9 mm bullet carries about 3 N·s, which barely moves a 75 kg body; games scale
 it up for the look, and the signal carries whatever the game sends.
 
-The engine's hit routing sends it to the character's animation graph as a
-`Hit` message, or a `Shot` for `HitKind::Shot`, both in
+The engine's hit routing sends it to the character's animation graph as the
+message its `HitKind` names, a `Blow` or a `Shot`, both in
 `concerto::ragdoll::messages` with the part, the point and the impulse, and
 applies the impulse at the point. The impulse waits in the character's
 `PendingImpulses` until the part is dynamic, and is dropped after ten fixed
 steps in which it was not, so a hit on a part that stays kinematic moves
 nothing. What the graph does with the message is up to its states and slots,
 below; a graph that reacts to neither leaves the body on its animation. A
-`Die` is sent to the graph as a `Death`, and `Stagger` is a message the game
+`Die` is sent to the graph as a `Dying`, and `Stagger` is a message the game
 sends itself.
 
 #### Behaviour nodes
@@ -705,7 +720,7 @@ machine moves on with `OnMessage` of its type. The behaviour decides in
 `DriveContext::raise`; its machine acts on it at the player's next update, as
 on a sent message. What a behaviour raises also reaches the character's own
 listeners, once, as the same typed signal. `RagdollPlugin` registers them, the
-messages `Hit`, `Shot`, `Stagger` and `Death` they read, and the messages they
+messages `Blow`, `Shot`, `Stagger` and `Dying` they read, and the messages they
 raise:
 
 | Nodes | Raise |
@@ -713,7 +728,7 @@ raise:
 | `BalanceNode`, `StaggerNode`, `ShotNode` | `Steadied` when the body stands still, `Toppled` when it gives up |
 | `FallNode` | `BodyDown` once it has landed and relaxed |
 | `FlinchNode` | `Recovered` once the flinch is over |
-| `DyingNode` | `BodyDead` once nothing is left |
+| `DyingNode` | `Died` once nothing is left |
 
 `HoldNode` and `LimpNode` raise nothing; a state holding one ends by another
 trigger.
@@ -747,18 +762,18 @@ out blends the body down and up again without a cut.
 `FlinchNode` is a flinch: its `profile` (`flinch`), `dip`, `neighbour_dip`,
 `recover`, `hold` and `settle`. It acts on the parts its profile powers, so
 the pelvis and legs keep following the animation and need no balance, and
-waits for a `Hit` message. On one it dips the hit part's strength to `dip` and
+waits for a `Blow` message. On one it dips the hit part's strength to `dip` and
 its neighbours' to `neighbour_dip`, brings them back over `recover` seconds,
 draws the powered parts in full for `hold` seconds after the last hit, then
 lets their amount fall to 0 over `settle` and raises `Recovered`. A second
-`Hit` restarts it. Play it from a `SlotNode` entry started `on` the `Hit`
+`Blow` restarts it. Play it from a `SlotNode` entry started `on` the `Blow`
 message type and ended on `Recovered`, one of its `out` types, so the walk plays underneath
 and the flinch is there only while it lasts:
 
 ```rust
 let slot = SlotNode::new().with_entry(
     SlotEntry::new(name!("flinch"), FlinchNode::default())
-        .with_on(MessageType::of::<Hit>())
+        .with_on(MessageType::of::<Blow>())
         .with_out(MessageType::of::<Recovered>()),
 );
 graph.result_node().input(slot).input(AnimationClipNode::new(walk));
@@ -777,11 +792,11 @@ the behaviours raise:
 
 ```rust
 let machine = AnimationStateMachine::from_initial_state(name!("walk"), walk, |to| {
-    to.to(name!("dying"), AnimationFSMTrigger::on_message::<Death>(), 0.1)
+    to.to(name!("dying"), AnimationFSMTrigger::on_message::<Dying>(), 0.1)
         .to(name!("shot"), AnimationFSMTrigger::on_message::<Shot>(), 0.1);
 })
 .state(name!("shot"), shot, |to| {
-    to.to(name!("dying"), AnimationFSMTrigger::on_message::<Death>(), 0.0)
+    to.to(name!("dying"), AnimationFSMTrigger::on_message::<Dying>(), 0.0)
         .to(name!("walk"), AnimationFSMTrigger::on_message::<Steadied>(), 0.4)
         .to(name!("fall"), AnimationFSMTrigger::on_message::<Toppled>(), 0.0);
 })
@@ -790,7 +805,7 @@ let machine = AnimationStateMachine::from_initial_state(name!("walk"), walk, |to
 })
 .state(name!("down"), down, |_| {})
 .state(name!("dying"), dying, |to| {
-    to.to(name!("dead"), AnimationFSMTrigger::on_message::<BodyDead>(), 0.0);
+    to.to(name!("dead"), AnimationFSMTrigger::on_message::<Died>(), 0.0);
 })
 .state(name!("dead"), dead, |_| {})
 .build();
@@ -799,8 +814,8 @@ let machine = AnimationStateMachine::from_initial_state(name!("walk"), walk, |to
 where `walk` plays the locomotion, `shot` holds a `ShotNode`, `fall` a
 `FallNode`, `down` and `dead` a `LimpNode`, and `dying` a `DyingNode`, each
 over a standing clip or the locomotion. A machine takes one transition a
-frame, its `OnMessage` transitions first and in order, so `Death` is listed
-before `Shot`: the bullet that kills sends both. For the same reason `Death`
+frame, its `OnMessage` transitions first and in order, so `Dying` is listed
+before `Shot`: the bullet that kills sends both. For the same reason `Dying`
 comes before `Steadied` and `Toppled` in the shot state, so a death sent on
 the frame the shot ends still wins. Transitions between two
 physical states can be instant, since nothing drawn changes; those to and
@@ -1018,7 +1033,11 @@ with the seconds the strength takes to leave the body:
 cmd.trigger(Die { character, seconds: 1.0 });
 ```
 
-The character's graph receives a `Death { seconds }` message, and a
+The names follow the one verb: the game says `Die`, the graph hears `Dying`,
+the `DyingNode` raises `Died` when it is done, and the character is then
+`Dead`.
+
+The character's graph receives a `Dying { seconds }` message, and a
 `DyingNode` in the state it moves to on that message drains the body:
 
 - every part is powered with its `profile`, `braced` by default, a part that
@@ -1027,17 +1046,17 @@ The character's graph receives a `Death { seconds }` message, and a
   spent at 40% of the time, forearms and shins at 60%, upper arms, thighs and
   the head at 80%, the trunk at the end. A character that was following its
   animation is simulated in full from the first step;
-- when nothing is left it raises `BodyDead`, so the graph moves on with
+- when nothing is left it raises `Died`, so the graph moves on with
   `OnMessage` of it into a state with a `LimpNode`. Every
-  character ragdoll carries a `Listener<BodyDead>` that inserts a `Dead`
-  component when `BodyDead` reaches it, and nothing removes it. An entity holds
-  one listener per type, so a `Listener<BodyDead>` of your own on the character
+  character ragdoll carries a `Listener<Died>` that inserts a `Dead`
+  component when `Died` reaches it, and nothing removes it. An entity holds
+  one listener per type, so a `Listener<Died>` of your own on the character
   replaces the ragdoll's and the corpse never settles; react to the `Dead` it
   inserts with a global `On<Add<Dead>>` instead (issue #1093);
 - zero seconds does all of that at once, which a head shot wants.
 
 Every state the character can die from needs its own `OnMessage` transition
-for `Death`, listed before the others.
+for `Dying`, listed before the others.
 
 When a dead body lies at rest it settles: its parts become static where they
 lie (`PhysicsState::set_ragdoll_frozen`), it gets a `Settled` component, and
