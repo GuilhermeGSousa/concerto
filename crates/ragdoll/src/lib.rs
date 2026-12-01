@@ -1,7 +1,7 @@
 //! A character's physical body: the ragdoll asset and what is built from it.
 //!
 //! A [`CharacterRagdoll`] is driven bone by bone by the character's animation graph: nodes such as [`HoldNode`], [`LimpNode`], [`FlinchNode`],
-//! [`DyingNode`], [`BalanceNode`], [`StaggerNode`], [`ShotNode`] and [`FallNode`] write a [`PhysicsAmount`] and a [`MotorCommand`] for each
+//! [`DyingNode`], [`BalanceNode`], [`StaggerNode`], and [`ShotNode`] write a [`PhysicsAmount`] and a [`MotorCommand`] for each
 //! bone in the graph's drive pass, and [`drive::drive_from_graph`] applies them each physics step. The graph hears
 //! what happens to the body through the [`messages`] the crate registers.
 
@@ -15,8 +15,6 @@ pub mod character;
 pub mod drive;
 /// A character's death, and the settling and waking of its dead body.
 pub mod dying;
-/// How a fall plays out, for the [`FallNode`].
-pub mod fall;
 /// Generating a first-draft humanoid ragdoll from a retarget rig.
 pub mod generate;
 /// Blows and gunshots on a character's body.
@@ -53,14 +51,12 @@ pub use asset::{
 pub use attributes::{MotorCommand, PhysicsAmount};
 pub use character::{CharacterRagdoll, PoseLost, RagdollBody, RagdollRefused};
 pub use dying::{BodySettled, Dead, Die, Settled};
-pub use fall::FallSettings;
 pub use generate::{BRACED, FLINCH, GenerateError, HumanoidChains, HumanoidSettings, LIMP};
 pub use hit::{BodyHit, HitKind};
-pub use messages::{BodyDead, BodyDown, Death, Hit, PendingImpulses};
+pub use messages::{BodyDead, Death, Hit, PendingImpulses};
 pub use node::{
-    BalanceNode, BalanceSettings, BalanceState, DyingNode, DyingState, FallNode, FallState,
-    FlinchNode, FlinchState, Hindrance, HoldNode, HoldState, LimpNode, ShotNode, ShotState,
-    StaggerNode, StaggerState,
+    BalanceNode, BalanceSettings, BalanceState, DyingNode, DyingState, FlinchNode, FlinchState,
+    Hindrance, HoldNode, HoldState, LimpNode, ShotNode, ShotState, StaggerNode, StaggerState,
 };
 pub use overlap::PartOverlap;
 pub use plugin::RagdollPlugin;

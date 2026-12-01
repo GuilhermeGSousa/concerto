@@ -52,8 +52,8 @@ use concerto_debug_gizmos::DebugGizmos;
 use concerto_physics_gizmos::{PhysicsGizmos, PhysicsGizmosPlugin};
 use concerto_ragdoll::{
     BRACED, BalanceNode, BalanceSettings, BodyHit, CharacterRagdoll, Death, Die, DyingNode, FLINCH,
-    FallNode, HoldNode, LimpNode, RagdollBody, ShotNode, StaggerNode,
-    messages::{BodyDead, BodyDown, Shot, Stagger, Steadied, Toppled},
+    HoldNode, LimpNode, RagdollBody, ShotNode, StaggerNode,
+    messages::{BodyDead, Shot, Stagger, Steadied, Toppled},
     testing::reference_humanoid,
 };
 use glam::{Quat, Vec3};
@@ -348,22 +348,6 @@ impl Standing {
                 )
                 .state(
                     name!("fall"),
-                    self.under(assets, FallNode::default()),
-                    |to| {
-                        to.to(
-                            name!("dying"),
-                            AnimationFSMTrigger::on_message::<Death>(),
-                            0.0,
-                        )
-                        .to(
-                            name!("down"),
-                            AnimationFSMTrigger::on_message::<BodyDown>(),
-                            0.0,
-                        );
-                    },
-                )
-                .state(
-                    name!("down"),
                     self.under(assets, LimpNode::default()),
                     |to| {
                         to.to(

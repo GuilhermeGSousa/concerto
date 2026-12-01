@@ -711,7 +711,6 @@ raise:
 | Nodes | Raise |
 |---|---|
 | `BalanceNode`, `StaggerNode`, `ShotNode` | `Steadied` when the body stands still, `Toppled` when it gives up |
-| `FallNode` | `BodyDown` once it has landed and relaxed |
 | `FlinchNode` | `Recovered` once the flinch is over |
 | `DyingNode` | `BodyDead` once nothing is left |
 
@@ -769,8 +768,8 @@ state, has no slot to flinch with.
 
 #### A reaction graph
 
-The reaction chain of a game, a shot, a stagger, a fall, lying down, getting
-up and dying, is a state machine whose states hold the behaviour nodes below
+The reaction chain of a game, a shot, a stagger, a fall, getting up and
+dying, is a state machine whose states hold the behaviour nodes below
 over the pose they act on, moved on by the messages the game sends and those
 the behaviours raise:
 
@@ -785,9 +784,8 @@ let machine = AnimationStateMachine::from_initial_state(name!("walk"), walk, |to
         .to(name!("fall"), AnimationFSMTrigger::on_message::<Toppled>(), 0.0);
 })
 .state(name!("fall"), fall, |to| {
-    to.to(name!("down"), AnimationFSMTrigger::on_message::<BodyDown>(), 0.0);
+    to.to(name!("dying"), AnimationFSMTrigger::on_message::<Death>(), 0.0);
 })
-.state(name!("down"), down, |_| {})
 .state(name!("dying"), dying, |to| {
     to.to(name!("dead"), AnimationFSMTrigger::on_message::<BodyDead>(), 0.0);
 })
@@ -795,8 +793,8 @@ let machine = AnimationStateMachine::from_initial_state(name!("walk"), walk, |to
 .build();
 ```
 
-where `walk` plays the locomotion, `shot` holds a `ShotNode`, `fall` a
-`FallNode`, `down` and `dead` a `LimpNode`, and `dying` a `DyingNode`, each
+where `walk` plays the locomotion, `shot` holds a `ShotNode`, `fall` and
+`dead` a `LimpNode`, and `dying` a `DyingNode`, each
 over a standing clip or the locomotion. A machine takes one transition a
 frame, its `OnMessage` transitions first and in order, so `Death` is listed
 before `Shot`: the bullet that kills sends both. For the same reason `Death`
@@ -942,44 +940,9 @@ balance settles and `Toppled` when it gives up.
 
 #### Fall
 
-A body that goes limp the moment it loses its balance falls like a dropped
-puppet. `FallNode` is what a person does instead. It acts from the moment its
-state is entered, so a graph moves into it from a balancing state on
-`OnMessage` of `Toppled`. Its `strength`, a blackboard `Param` that reads 1 with no such
-value, is how conscious the fall is: 1 is fully braced, 0 is the limp fall,
-and everything between is a weaker version of the same motion, so the game
-sets it from the wound. With its `settings`, a `FallSettings`, the body is
-braced on every part and:
-
-- **Arms.** Each hand goes towards where the chest will land, from
-  `BodySense::chest_impact`, `spread` to its own side, by two-bone IK that
-  stops at `reach` of the arm's length so the elbow stays bent. When the hand
-  touches something its arm drops to `buckled` of its strength over
-  `buckle_seconds`, and gives under the weight.
-- **Bracing.** When the predicted impact is on something upright and less than
-  `brace_seconds` away, the hands go to it at chest height instead.
-- **Head.** The neck holds the head `tuck` radians away from the way the body
-  travels: chin up falling forward, chin in falling backward.
-- **Trunk.** The spine curls by `curl`, and twists by `twist` when the fall is
-  backward, so one shoulder leads.
-- **Legs.** The knees bend by `knee_bend` at `legs` of the strength, so they
-  fold.
-- **Landing.** Once the body is slower than 0.5 m/s, and either its chest or
-  pelvis touches something or it lies (trunk leaning past 1 rad) on any part
-  other than a foot, it has landed. A body that comes to rest on its side,
-  propped on an arm and a leg, lands too. The strength then drains to
-  `resting` over `relax_seconds`, the body goes limp, keeping its muscles'
-  stiffness with no torque, and the node raises `BodyDown`, so the graph moves
-  on with `OnMessage` of it into a state with a `LimpNode`, and the
-  character's listeners hear it.
-
-A `strength` of 0 is limp from the first step, but the node still waits for
-the landing to raise `BodyDown`. Hands are held to the ground by
-friction, not by a constraint. A fall from a height, where a roll is the right
-answer, is not handled. On the reference humanoid pushed over with 270 N·s,
-forward or backward, the braced fall's peak contact impulse on the head is
-under half the limp fall's, and falling forward both hands land before the
-chest.
+There is no fall behaviour: a body that loses its balance goes limp. The
+graph moves from a balancing state on `OnMessage` of `Toppled` into a state
+with a `LimpNode`, and the body drops where it stands.
 
 #### Dying
 

@@ -43,8 +43,8 @@ shot, stagger and dying behaviours, and a body whose balance gives up falls.
   back and bends over the pelvis while the muscles there are slack, and it
   steps to catch itself.
 
-When balance gives up, the humanoid falls with a `FallNode`: hands to the
-ground, head held away, knees folding, then limp where it lies.
+When balance gives up, the humanoid goes limp with a `LimpNode` and drops
+where it stands.
 
 - `X` kills it over one second: strength drains from the hands and feet
   inwards, it drops, and once at rest it is frozen where it lies.

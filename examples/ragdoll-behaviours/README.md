@@ -14,17 +14,17 @@ contacts, its centre of mass, support and capture point.
 | `5` | A shot to the left thigh | The push alone: balance catches it |
 | `6` | Shots to both thighs | The pushes alone, for balance to catch |
 | `7` | A shot to the left upper arm | That arm goes slack, then comes back |
-| `8` | Pushes the chest with 300 N·s | Balance gives up, then the fall: hands out, head held away, limp once down |
+| `8` | Pushes the chest with 300 N·s | Balance gives up and the body goes limp |
 | `9` | `Die` over one second | Strength drains from the hands and feet inwards; `Dead`, then settled |
 | `0` | A shot to the head and `Die` at once | Limp on the spot |
-| `F` | Sets the `falling` parameter | The braced fall from standing |
+| `F` | Sets the `falling` parameter | Limp from standing |
 | `H` | A 300 N·s hit on the pelvis | A settled body is thrown and settles again |
 | `D` | Turns the pushes and shots: towards the body's back, front, left, right | |
 | `G` | Shows or hides the gizmos | |
 | `R` | Replaces the humanoid with a fresh one | |
 
 The humanoid has an animation graph built in code: a state machine whose states
-are a standing clip, `BalanceNode`, `StaggerNode`, `ShotNode`, `FallNode`,
+are a standing clip, `BalanceNode`, `StaggerNode`, `ShotNode`,
 `DyingNode` and `LimpNode` over it, entered by the `Shot`, `Stagger` and `Death`
 messages and by the parameters `balance` and `falling`. `4` to `7` work from
 standing and bring their own balance, and any lost balance ends in a fall. `2`,
