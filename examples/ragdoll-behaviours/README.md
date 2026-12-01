@@ -10,21 +10,21 @@ contacts, its centre of mass, support and capture point.
 | `1` | Sets the `balance` parameter: a `BalanceNode` that never settles here | The body stands on its own feet, state `Reacting` |
 | `2` | Pushes the chest with 70 N·s | While balancing: a step or two, then standing |
 | `3` | The same push with a `Stagger` message of severity 0.5 | More, shorter steps, the trunk bent, the arms circling |
-| `4` | A shot to the chest, 40 N·s | The chest thrown back, a hand to the wound, the head turning |
-| `5` | A shot to the left thigh | That knee sags and its foot leaves the ground |
-| `6` | Shots to both thighs | The knees fold and the body goes down |
-| `7` | A shot to the left upper arm | That arm hangs |
-| `8` | Pushes the chest with 300 N·s | Balance gives up, then the fall: hands out, head held away, limp once down |
+| `4` | A shot to the chest, 40 N·s | The chest thrown back and bent over the pelvis |
+| `5` | A shot to the left thigh | The push alone: balance catches it |
+| `6` | Shots to both thighs | The pushes alone, for balance to catch |
+| `7` | A shot to the left upper arm | That arm goes slack, then comes back |
+| `8` | Pushes the chest with 300 N·s | Balance gives up and the body goes limp |
 | `9` | `Die` over one second | Strength drains from the hands and feet inwards; `Dead`, then settled |
 | `0` | A shot to the head and `Die` at once | Limp on the spot |
-| `F` | Sets the `falling` parameter | The braced fall from standing |
+| `F` | Sets the `falling` parameter | Limp from standing |
 | `H` | A 300 N·s hit on the pelvis | A settled body is thrown and settles again |
 | `D` | Turns the pushes and shots: towards the body's back, front, left, right | |
 | `G` | Shows or hides the gizmos | |
 | `R` | Replaces the humanoid with a fresh one | |
 
 The humanoid has an animation graph built in code: a state machine whose states
-are a standing clip, `BalanceNode`, `StaggerNode`, `ShotNode`, `FallNode`,
+are a standing clip, `BalanceNode`, `StaggerNode`, `ShotNode`,
 `DyingNode` and `LimpNode` over it, entered by the `Shot`, `Stagger` and `Death`
 messages and by the parameters `balance` and `falling`. `4` to `7` work from
 standing and bring their own balance, and any lost balance ends in a fall. `2`,

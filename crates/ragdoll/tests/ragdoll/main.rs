@@ -5,7 +5,6 @@ mod balance;
 mod character;
 mod common;
 mod dying;
-mod fall;
 mod generate;
 mod graph;
 mod shot;

@@ -23,12 +23,9 @@ use crate::{
     drive::drive_from_graph,
     dying::{Settled, forward_death, settle_dead_bodies, wake_when_hit},
     messages::{
-        self, BodyDead, BodyDown, Death, Hit, Recovered, Steadied, Toppled, apply_impulses,
-        route_hits,
+        self, BodyDead, Death, Hit, Recovered, Steadied, Toppled, apply_impulses, route_hits,
     },
-    node::{
-        BalanceNode, DyingNode, FallNode, FlinchNode, HoldNode, LimpNode, ShotNode, StaggerNode,
-    },
+    node::{BalanceNode, DyingNode, FlinchNode, HoldNode, LimpNode, ShotNode, StaggerNode},
     sensing::sense_bodies,
 };
 
@@ -37,9 +34,9 @@ use crate::{
 /// The body is driven and drawn on its skeleton as the physics attributes of
 /// its animation graph say; with none it follows its animation. It registers the
 /// [`HoldNode`], [`LimpNode`], [`FlinchNode`], [`DyingNode`], [`BalanceNode`],
-/// [`StaggerNode`], [`ShotNode`] and [`FallNode`] graph nodes and the [`Hit`],
+/// [`StaggerNode`] and [`ShotNode`] graph nodes and the [`Hit`],
 /// [`messages::Shot`], [`messages::Stagger`], [`Recovered`], [`Death`],
-/// [`BodyDead`], [`Steadied`], [`Toppled`] and [`BodyDown`] messages, and sends a
+/// [`BodyDead`], [`Steadied`] and [`Toppled`] messages, and sends a
 /// character's hits, gunshots and death to its graph. Register the plugin
 /// after `PhysicsPlugin` and `AnimationPlugin`.
 ///
@@ -59,8 +56,7 @@ impl Plugin for RagdollPlugin {
             .register_animation_node::<DyingNode>()
             .register_animation_node::<BalanceNode>()
             .register_animation_node::<StaggerNode>()
-            .register_animation_node::<ShotNode>()
-            .register_animation_node::<FallNode>();
+            .register_animation_node::<ShotNode>();
         app.register_animation_message::<Hit>()
             .register_animation_message::<messages::Shot>()
             .register_animation_message::<messages::Stagger>()
@@ -68,8 +64,7 @@ impl Plugin for RagdollPlugin {
             .register_animation_message::<Death>()
             .register_animation_message::<BodyDead>()
             .register_animation_message::<Steadied>()
-            .register_animation_message::<Toppled>()
-            .register_animation_message::<BodyDown>();
+            .register_animation_message::<Toppled>();
         app.add_listener(route_hits.at_preview_time()).add_system(
             LateFixedUpdate,
             apply_impulses

@@ -145,7 +145,12 @@ fn trigger_label(trigger: &AnimationFSMTrigger) -> String {
         AnimationFSMTrigger::BoolEquals { param, value } => format!("{} = {value}", param.0),
         AnimationFSMTrigger::Vec2NonZero { param } => format!("{} ≠ 0", param.0),
         AnimationFSMTrigger::OnMessage { message, value } => {
-            let short = message.path().rsplit("::").next().unwrap_or_default();
+            let short = message
+                .path()
+                .as_str()
+                .rsplit("::")
+                .next()
+                .unwrap_or_default();
             match value {
                 Some(value) => format!("on {short} {}", value_label(value)),
                 None => format!("on {short}"),

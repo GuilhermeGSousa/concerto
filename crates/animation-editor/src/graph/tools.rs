@@ -41,7 +41,7 @@ use super::{
     stage::{GraphLive, LiveView, SentPreview},
 };
 
-/// Reads what the front animation graph tab shows: the breadcrumb, then for a pose graph one line per node, `id · type · parent#slot · subtitle`, with the result node and loose nodes marked, and for a state machine one line per state, `name · initial · graph`, then one per transition, `from → to #index · trigger · blend`. When the graph names parameters, a `parameters:` line follows, then one line per parameter, `name · type · value`. Once the preview has reported what it plays, a `live:` line follows: for a pose graph one line per playing node, `id · weight · time` for a clip and `in state · from → to progress` for a state machine, and for a state machine that one part alone. A node that describes itself, other than a clip or a state machine, has its indented describe line under its own.
+/// Reads what the front animation graph tab shows: the breadcrumb, then for a pose graph one line per node, `id · type · parent#slot · subtitle`, with the result node and loose nodes marked, and for a state machine one line per state, `name · initial · graph`, then one per transition, `from → to #index · trigger · blend`, then `messages:` and the full paths of the message types an `OnMessage` trigger can wait on. When the graph names parameters, a `parameters:` line follows, then one line per parameter, `name · type · value`. Once the preview has reported what it plays, a `live:` line follows: for a pose graph one line per playing node, `id · weight · time` for a clip and `in state · from → to progress` for a state machine, and for a state machine that one part alone. A node that describes itself, other than a clip or a state machine, has its indented describe line under its own.
 #[derive(Deserialize, JsonSchema)]
 pub struct GraphInspect {}
 
@@ -1258,6 +1258,10 @@ fn graph_inspect(
         if let Some(machine) = state.machine() {
             state_lines(machine, &assets, &mut lines);
             if let Some(types) = types.as_deref() {
+                lines.push(format!(
+                    "messages: {}",
+                    animation_message_types(types).join(", ")
+                ));
                 state.param_lines(&found, types, &mut lines);
             }
             lines.extend(live);

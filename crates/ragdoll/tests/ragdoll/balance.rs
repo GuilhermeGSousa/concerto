@@ -17,11 +17,7 @@ use concerto_app::{
 };
 use concerto_ecs::entity::Entity;
 use concerto_ecs::resource::{ResMut, Resource};
-use concerto_ecs::signal::{
-    On,
-    lifecycle::Add,
-    listener::{IntoListener, Listener},
-};
+use concerto_ecs::signal::{On, lifecycle::Add};
 use concerto_foundation::assets::{
     asset_server::AssetServer, asset_store::AssetStore, handle::AssetHandle,
 };
@@ -36,31 +32,20 @@ use concerto_ragdoll::testing::{
     SpawnedHumanoid, humanoid_skeleton, reference_humanoid, spawn_humanoid,
 };
 use concerto_ragdoll::{
-    BalanceNode, BalanceSettings, BalanceState, BodyDown, BodySettled, CharacterRagdoll, Dead,
-    LimpNode, MotorCommand, RagdollBody, RagdollPlugin, StaggerNode, StaggerState,
+    BalanceNode, BalanceSettings, BalanceState, BodySettled, CharacterRagdoll, Dead, LimpNode,
+    RagdollBody, RagdollPlugin, StaggerNode, StaggerState,
     messages::{Steadied, Toppled},
 };
-use concerto_reflect::Reflect;
 use glam::{Quat, Vec3};
 
 #[derive(Resource, Default)]
 struct Settles(usize);
 
 #[derive(Resource, Default)]
-struct Downs(usize);
-
-#[derive(Resource, Default)]
 struct Deaths(usize);
 
 fn count_marked_dead(_: On<Add<Dead>>, mut deaths: ResMut<Deaths>) {
     deaths.0 += 1;
-}
-
-fn count_downs() -> Listener<BodyDown> {
-    (|_: On<BodyDown>, mut downs: ResMut<Downs>| {
-        downs.0 += 1;
-    })
-    .into_listener()
 }
 
 fn count_settles(_: On<BodySettled>, mut settles: ResMut<Settles>) {
@@ -84,14 +69,6 @@ pub enum Ended {
 }
 
 impl Stage {
-    /// A body placed at `placement` whose animation graph is `build`'s.
-    pub fn placed_graphed(
-        placement: Transform,
-        build: impl FnOnce(&AssetServer) -> AnimationGraph + 'static,
-    ) -> Self {
-        Self::build(placement, Some(Box::new(build)))
-    }
-
     /// A body whose animation graph balances it with `node` over the standing pose, moving to the state `steady` when it succeeds and `fallen`, where it goes limp, when it gives up.
     pub fn balancing(node: BalanceNode) -> Self {
         Self::graphed(move |server| balance_graph(server, node))
@@ -116,8 +93,7 @@ impl Stage {
         app.add_listener(count_settles)
             .add_listener(count_marked_dead)
             .insert_resource(Deaths::default())
-            .insert_resource(Settles::default())
-            .insert_resource(Downs::default());
+            .insert_resource(Settles::default());
         app.finish_plugin_build();
         let server = app.get_resource::<AssetServer>().unwrap().clone();
         let reference = reference_humanoid();
@@ -128,14 +104,13 @@ impl Stage {
         let graph = graph.map(|build| server.add(build(&server)));
         app.update();
         let world = app.main_mut().world_mut();
-        world.register_component::<Listener<BodyDown>>();
         world.spawn((
             Collider::cuboid(50.0, 0.5, 50.0),
             Transform::from_translation(Vec3::new(0.0, -0.5, 0.0)),
         ));
         let humanoid = spawn_humanoid(world, skeleton, placement);
         let character = humanoid.skeleton;
-        world.insert((CharacterRagdoll::new(asset), count_downs()), character);
+        world.insert(CharacterRagdoll::new(asset), character);
         if let Some(graph) = graph {
             world.insert(AnimationHandleComponent::new(graph), character);
         }
@@ -244,25 +219,6 @@ impl Stage {
 
     pub fn deaths(&self) -> usize {
         self.app.get_resource::<Deaths>().unwrap().0
-    }
-
-    pub fn downs(&self) -> usize {
-        self.app.get_resource::<Downs>().unwrap().0
-    }
-
-    /// What the graph last asked of the motor on `bone`.
-    pub fn motor(&self, bone: &str) -> MotorCommand {
-        let index = humanoid_skeleton().bone_index(bone.into()).unwrap();
-        self.player().drive_attributes().get::<MotorCommand>(index)
-    }
-
-    pub fn set_param<T: Reflect>(&mut self, key: Name, value: T) {
-        self.app
-            .main_mut()
-            .world_mut()
-            .get_component_for_entity_mut::<AnimationPlayer>(self.character)
-            .unwrap()
-            .set_param(key, value);
     }
 
     fn player(&self) -> &AnimationPlayer {

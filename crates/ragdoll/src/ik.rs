@@ -62,41 +62,6 @@ impl Chain {
     }
 }
 
-impl Chain {
-    pub(crate) fn reach_hinged(
-        &self,
-        parts: &[PartSettings],
-        rest: &[BodyPose],
-        carried: &[Quat],
-        root: Vec3,
-        goal: Vec3,
-        bend: Vec3,
-    ) -> Reach {
-        let aimed = self.reach(rest, carried, root, goal, bend);
-        let hinge = &parts[self.lower].joint;
-        if hinge.normal_half_cone.max(hinge.plane_half_cone) >= 0.1 {
-            return aimed;
-        }
-        let upper_local = rest[self.upper].rotation.inverse()
-            * (rest[self.lower].translation - rest[self.upper].translation).normalize_or_zero();
-        let lower_local = rest[self.lower].rotation.inverse()
-            * (rest[self.end].translation - rest[self.lower].translation).normalize_or_zero();
-        let along = aimed.upper * upper_local;
-        let fore = aimed.lower * lower_local;
-        let flat = |vector: Vec3| (vector - along * vector.dot(along)).try_normalize();
-        let (Some(axis), Some(bent)) = (
-            flat(aimed.upper * (rest[self.upper].rotation.inverse() * hinge.twist_axis)),
-            along.cross(fore).try_normalize().and_then(flat),
-        ) else {
-            return aimed;
-        };
-        let upper = (Quat::from_rotation_arc(axis, bent) * aimed.upper).normalize();
-        let hanging = upper * (carried[self.upper].inverse() * carried[self.lower]);
-        let lower = (Quat::from_rotation_arc(hanging * lower_local, fore) * hanging).normalize();
-        Reach { upper, lower }
-    }
-}
-
 pub(crate) struct Aimed {
     pub(crate) part: usize,
     pub(crate) target: Quat,

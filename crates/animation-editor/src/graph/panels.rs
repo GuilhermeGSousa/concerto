@@ -1,4 +1,9 @@
-use concerto_animation::node::{InputSlots, state_machine::AnimationStateMachine};
+use std::sync::Arc;
+
+use concerto_animation::{
+    message::animation_message_types,
+    node::{InputSlots, state_machine::AnimationStateMachine},
+};
 use concerto_ecs::{
     Added, Component, Entity, Query, Res, ResMut, With,
     command::{CommandQueue, EntityCommandQueue},
@@ -14,7 +19,7 @@ use concerto_editor::{
     graph_canvas::{
         CanvasActivated, CanvasConnected, CanvasDeleted, CanvasEmphasis, CanvasLink,
         CanvasLinkDropped, CanvasMenuRequested, CanvasMode, CanvasNode, CanvasNodeId, CanvasPart,
-        CanvasSelected, CanvasTarget, FrameCanvasNode, GraphCanvas,
+        CanvasSelected, CanvasTarget, FrameCanvasGraph, FrameCanvasNode, GraphCanvas,
     },
     hosted::HostedApp,
     inspector::WriteValue,
@@ -24,7 +29,7 @@ use concerto_foundation::assets::{
     Asset, AssetId, handle::ReflectAssetHandle, registry::AssetRegistry,
 };
 use concerto_name::Name;
-use concerto_reflect::{PropertyVisitor, Reflect, TypeRegistry};
+use concerto_reflect::{PropertyVisitor, Reflect, TypeRegistration, TypeRegistry};
 use concerto_scene::scene::Scene;
 use concerto_ui::elements::prelude::*;
 use concerto_ui::{
@@ -582,32 +587,41 @@ fn go_up(document: Entity, levels: usize) -> Listener<UIClick> {
     .into_listener()
 }
 
-struct ListedType {
-    label: String,
-    type_name: String,
+pub(super) struct ListedType {
+    pub(super) label: String,
+    pub(super) type_name: String,
 }
 
-fn listed_types(types: &TypeRegistry) -> Vec<ListedType> {
-    let types = node_types(types);
-    types
-        .iter()
-        .map(|registration| {
-            let short = registration.short_name();
-            let shared = types
-                .iter()
-                .filter(|other| other.short_name() == short)
-                .count()
-                > 1;
-            ListedType {
-                label: if shared {
-                    registration.type_path().to_owned()
-                } else {
-                    short.to_owned()
-                },
-                type_name: registration.type_path().to_owned(),
-            }
-        })
-        .collect()
+impl ListedType {
+    pub(super) fn list(types: &[Arc<TypeRegistration>]) -> Vec<Self> {
+        types
+            .iter()
+            .map(|registration| {
+                let short = registration.short_name();
+                let shared = types
+                    .iter()
+                    .filter(|other| other.short_name() == short)
+                    .count()
+                    > 1;
+                Self {
+                    label: if shared {
+                        registration.type_path().to_owned()
+                    } else {
+                        short.to_owned()
+                    },
+                    type_name: registration.type_path().to_owned(),
+                }
+            })
+            .collect()
+    }
+
+    pub(super) fn messages(types: &TypeRegistry) -> Vec<Self> {
+        let registered: Vec<_> = animation_message_types(types)
+            .iter()
+            .filter_map(|path| types.get_by_name(path))
+            .collect();
+        Self::list(&registered)
+    }
 }
 
 fn open_type_menu(
@@ -622,7 +636,7 @@ fn open_type_menu(
     let Some(types) = hosted.type_registry() else {
         return;
     };
-    let listed = listed_types(&types.read());
+    let listed = ListedType::list(&node_types(&types.read()));
     let labels: Vec<&str> = listed.iter().map(|listed| listed.label.as_str()).collect();
     open_name_menu_at(
         at,
@@ -1026,16 +1040,10 @@ pub(crate) fn sync_graph_panels(
             }
             panels.params = params;
         }
-        if panels.framed != state.levels() {
-            let first = match (state.machine(), state.graph()) {
-                (Some(machine), _) => machine.states().next().map(|_| state_id(0)),
-                (None, Some(copy)) => Some(copy.result().canvas_id()),
-                (None, None) => None,
-            };
-            if let Some(node) = first {
-                panels.framed = state.levels().to_vec();
-                cmd.entity(panels.canvas).trigger(FrameCanvasNode { node });
-            }
+        if panels.framed != state.levels() && (state.machine().is_some() || state.graph().is_some())
+        {
+            panels.framed = state.levels().to_vec();
+            cmd.entity(panels.canvas).trigger(FrameCanvasGraph);
         }
         if panels.selected != state.selection {
             panels.selected = state.selection;

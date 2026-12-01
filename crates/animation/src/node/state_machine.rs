@@ -639,8 +639,8 @@ impl AnimationNode for AnimationStateMachine {
                 continue;
             };
             let Some(mut probe) = registry
-                .get_by_name(message.path())
-                .filter(|registration| registration.type_path() == message.path())
+                .get_by_name(&message.path())
+                .filter(|registration| message.path() == registration.type_path())
                 .and_then(|registration| {
                     registration
                         .data::<ReflectDefault>()
@@ -654,7 +654,7 @@ impl AnimationNode for AnimationStateMachine {
                     .apply_with(probe.as_mut(), leaves)
                     .into_iter()
                     .map(|warning| ValueWarning {
-                        path: message.path().to_owned(),
+                        path: message.path().as_str().to_owned(),
                         reason: format!("OnMessage value {}: {}", warning.path, warning.reason),
                     }),
             );

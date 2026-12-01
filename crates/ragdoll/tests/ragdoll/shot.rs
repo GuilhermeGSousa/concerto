@@ -10,7 +10,7 @@ use concerto_name::{Name, name};
 use concerto_physics::physics_state::PhysicsState;
 use concerto_physics::ragdoll::RagdollId;
 use concerto_ragdoll::{
-    BalanceNode, BalanceSettings, BodyHit, LimpNode, RagdollBody, ShotNode, Wounds,
+    BalanceNode, BalanceSettings, BodyHit, LimpNode, RagdollBody, ShotNode, ShotSettings,
     messages::{Shot, Steadied, Toppled},
     testing::humanoid_skeleton,
 };
@@ -30,14 +30,13 @@ struct Answered {
     entries: Vec<Name>,
     animated: bool,
     chest: Vec3,
-    hand_gap: f32,
+    bend: f32,
     early: Vec3,
     lowest: f32,
     feet: [f32; 2],
-    wounded: f32,
 }
 
-fn shoot(stage: &mut Stage, bullet: &Bullet) -> Vec3 {
+fn shoot(stage: &mut Stage, bullet: &Bullet) {
     let world = stage.app.main().world();
     let ragdoll = *world
         .get_component_for_entity::<RagdollId>(stage.character)
@@ -60,10 +59,9 @@ fn shoot(stage: &mut Stage, bullet: &Bullet) -> Vec3 {
         .main_mut()
         .world_mut()
         .trigger(BodyHit::new(stage.character, part, point, bullet.impulse).shot());
-    point
 }
 
-fn shooting_graph(server: &AssetServer) -> AnimationGraph {
+fn shooting_graph(server: &AssetServer, node: ShotNode) -> AnimationGraph {
     let skeleton = humanoid_skeleton();
     let clip = server.add(standing_clip(&skeleton));
     let walk = server.add(over_clip(
@@ -71,7 +69,7 @@ fn shooting_graph(server: &AssetServer) -> AnimationGraph {
             .with_settings(BalanceSettings::default().with_settle_seconds(f32::MAX)),
         &clip,
     ));
-    let shot = server.add(over_clip(ShotNode::default(), &clip));
+    let shot = server.add(over_clip(node, &clip));
     let steady = server.add(AnimationGraph::from_node(AnimationClipNode::new(
         clip.clone(),
     )));
@@ -103,28 +101,21 @@ fn shooting_graph(server: &AssetServer) -> AnimationGraph {
 }
 
 fn shot(bullets: &[Bullet]) -> Answered {
-    let mut stage = Stage::graphed(shooting_graph);
+    shot_with(ShotNode::default(), bullets)
+}
+
+fn shot_with(node: ShotNode, bullets: &[Bullet]) -> Answered {
+    let mut stage = Stage::graphed(move |server| shooting_graph(server, node));
     stage.run(10);
     let start = stage.part("pelvis");
     let chest_start = stage.part("spine_03");
-    let mut wound = Vec3::ZERO;
     for bullet in bullets {
-        wound = shoot(&mut stage, bullet) - stage.part(bullet.bone);
+        shoot(&mut stage, bullet);
     }
     let mut lowest = f32::MAX;
     let mut feet = [0.0_f32; 2];
-    let wounded = bullets.last().unwrap().bone;
-    let wound_part = stage
-        .app
-        .main()
-        .world()
-        .get_component_for_entity::<RagdollBody>(stage.character)
-        .unwrap()
-        .resolved()
-        .part_of(wounded)
-        .unwrap();
     let mut chest = Vec3::ZERO;
-    let mut hand_gap = f32::MAX;
+    let mut bend = 0.0_f32;
     let mut early = Vec3::ZERO;
     for frame in 0..240 {
         stage.run(1);
@@ -139,11 +130,12 @@ fn shot(bullets: &[Bullet]) -> Answered {
         if frame < 20 && moved.length() > chest.length() {
             chest = moved;
         }
+        let leant = (stage.part("spine_03") - pelvis) - (chest_start - start);
+        if frame < 20 {
+            bend = bend.max(leant.length());
+        }
         if frame == 20 {
             early = pelvis - start;
-        }
-        for hand in ["hand_l", "hand_r"] {
-            hand_gap = hand_gap.min(stage.part(hand).distance(stage.part(wounded) + wound));
         }
     }
     stage.run(2);
@@ -151,16 +143,10 @@ fn shot(bullets: &[Bullet]) -> Answered {
         entries: stage.entries().to_vec(),
         animated: stage.animated(),
         chest,
-        hand_gap,
+        bend,
         early,
         lowest,
         feet,
-        wounded: stage
-            .app
-            .main()
-            .world()
-            .get_component_for_entity::<Wounds>(stage.character)
-            .map_or(1.0, |wounds| wounds.strength_of(wound_part)),
     }
 }
 
@@ -172,11 +158,19 @@ fn bullet(bone: &'static str, impulse: f32) -> Bullet {
 }
 
 #[test]
-fn a_shot_body_answers_by_where_it_was_struck() {
+fn a_shot_body_gives_at_the_wound_and_balances() {
     let chest = shot(&[bullet("spine_03", 40.0)]);
     assert!(
-        chest.chest.z < -0.05 && chest.hand_gap < 0.15,
-        "a shot to the chest from the front throws it back and brings a hand to the wound: {chest:?}"
+        chest.chest.z < -0.05,
+        "a shot to the chest from the front throws it back: {chest:?}"
+    );
+    let unyielding = shot_with(
+        ShotNode::default().with_settings(ShotSettings::default().with_slack(1.0)),
+        &[bullet("spine_03", 40.0)],
+    );
+    assert!(
+        chest.bend > unyielding.bend * 1.2,
+        "the muscles at the wound give, so the chest bends further over the pelvis than one that keeps its strength: {chest:?} and {unyielding:?}"
     );
     assert_eq!(
         chest.entries,
@@ -187,20 +181,12 @@ fn a_shot_body_answers_by_where_it_was_struck() {
         chest.animated,
         "a body that keeps its feet ends the reaction drawn from its animation: {chest:?}"
     );
-    assert_eq!(
-        chest.wounded, 0.6,
-        "the chest stays wounded after the shot ends: {chest:?}"
-    );
 
     let heavy = shot(&[bullet("spine_03", 300.0)]);
     assert_eq!(
         heavy.entries,
         [name!("walk"), name!("shot"), name!("fallen")],
         "a shot the body cannot take ends the reaction fallen, once and for good: {heavy:?}"
-    );
-    assert_eq!(
-        heavy.wounded, 0.6,
-        "the chest stays wounded after a shot that brings the body down: {heavy:?}"
     );
     assert!(
         heavy.lowest < 0.3,
@@ -210,19 +196,9 @@ fn a_shot_body_answers_by_where_it_was_struck() {
     let left = shot(&[bullet("thigh_l", 20.0)]);
     let right = shot(&[bullet("thigh_r", 20.0)]);
     assert!(
-        left.feet[0] > left.feet[1] + 0.05 && right.feet[1] > right.feet[0] + 0.05,
-        "a shot thigh takes its foot off the ground: {left:?} and {right:?}"
-    );
-    assert!(
         (left.feet[0] - right.feet[1]).abs() < 0.03
             && (left.feet[1] - right.feet[0]).abs() < 0.03
             && (left.early.x + right.early.x).abs() < 0.05,
         "the same shot on the left and on the right mirror each other: {left:?} and {right:?}"
-    );
-
-    let both = shot(&[bullet("thigh_l", 20.0), bullet("thigh_r", 20.0)]);
-    assert!(
-        both.lowest < 0.52 && both.entries == [name!("walk"), name!("shot"), name!("fallen")],
-        "shots to both thighs fold the knees and bring the pelvis under knee height: {both:?}"
     );
 }
