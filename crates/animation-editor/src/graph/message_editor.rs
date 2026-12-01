@@ -16,6 +16,7 @@ use concerto_editor::{
     },
     name_menu::{NameMenu, close_menu, open_name_menu},
 };
+use concerto_name::Name;
 use concerto_ui::elements::prelude::*;
 use concerto_ui::{
     anchor::UIAnchoredPanel,
@@ -41,14 +42,14 @@ pub(crate) struct MessageTypeLabel {
 }
 
 impl PropertyEditor<MessageType> for MessageTypeEditor {
-    type Snapshot = String;
-    type Edit = String;
+    type Snapshot = Name;
+    type Edit = Name;
 
-    fn snapshot(&self, value: &MessageType) -> String {
-        value.path().to_owned()
+    fn snapshot(&self, value: &MessageType) -> Name {
+        value.path()
     }
 
-    fn build(&self, row: &mut EntityCommandQueue, _: &String, theme: &UITheme) {
+    fn build(&self, row: &mut EntityCommandQueue, _: &Name, theme: &UITheme) {
         let entity = row.entity();
         row.add_child_with(
             picker_button(theme).on_click(toggle_message_menu(entity)),
@@ -67,15 +68,15 @@ impl PropertyEditor<MessageType> for MessageTypeEditor {
     fn apply(
         &self,
         value: &mut MessageType,
-        edit: &String,
+        edit: &Name,
         _: &EditContext,
     ) -> Result<(), EditError> {
-        *value = MessageType::named(edit.clone());
+        *value = MessageType::named(*edit);
         Ok(())
     }
 
-    fn edit_to(&self, value: &MessageType) -> Option<String> {
-        Some(value.path().to_owned())
+    fn edit_to(&self, value: &MessageType) -> Option<Name> {
+        Some(value.path())
     }
 
     fn follows_snapshot(&self) -> bool {
@@ -83,11 +84,11 @@ impl PropertyEditor<MessageType> for MessageTypeEditor {
     }
 }
 
-fn message_of(values: &Query<&PropertyRowValue>, row: Entity) -> Option<String> {
+fn message_of(values: &Query<&PropertyRowValue>, row: Entity) -> Option<Name> {
     values
         .get_entity(row)?
         .snapshot::<MessageType, MessageTypeEditor>()
-        .cloned()
+        .copied()
 }
 
 fn front_messages(active: &ActiveEditor, hosts: &Query<&HostedApp>) -> Option<Vec<ListedType>> {
@@ -113,7 +114,7 @@ fn toggle_message_menu(row: Entity) -> Listener<UIClick> {
         let labels: Vec<&str> = listed.iter().map(|listed| listed.label.as_str()).collect();
         let current = listed
             .iter()
-            .find(|listed| Some(&listed.type_name) == current.as_ref())
+            .find(|listed| current.is_some_and(|current| current == listed.type_name))
             .map(|listed| listed.label.as_str());
         open_name_menu(
             on.entity(),
@@ -123,7 +124,7 @@ fn toggle_message_menu(row: Entity) -> Listener<UIClick> {
                 let path = listed
                     .iter()
                     .find(|listed| listed.label == label)
-                    .map(|listed| listed.type_name.clone())
+                    .map(|listed| Name::new(&listed.type_name))
                     .unwrap_or_default();
                 pick_message(row, path)
             },
@@ -135,7 +136,7 @@ fn toggle_message_menu(row: Entity) -> Listener<UIClick> {
     .into_listener()
 }
 
-fn pick_message(row: Entity, path: String) -> Listener<UIItemActivated> {
+fn pick_message(row: Entity, path: Name) -> Listener<UIItemActivated> {
     (move |_: On<UIItemActivated>,
            mut menus: Query<&mut UIAnchoredPanel, With<NameMenu>>,
            rows: Query<&PropertyRow>,
@@ -145,10 +146,10 @@ fn pick_message(row: Entity, path: String) -> Listener<UIItemActivated> {
         let Some(target) = rows.get_entity(row) else {
             return;
         };
-        if message_of(&values, row).as_ref() == Some(&path) {
+        if message_of(&values, row) == Some(path) {
             return;
         }
-        if let Err(error) = commits.push::<MessageType, MessageTypeEditor>(target, path.clone()) {
+        if let Err(error) = commits.push::<MessageType, MessageTypeEditor>(target, path) {
             log::warn!("Message type pick dropped: {error}");
         }
     })
@@ -174,7 +175,7 @@ pub(crate) fn refresh_message_rows(
         };
         let known = listed
             .as_ref()
-            .and_then(|listed| listed.iter().find(|listed| listed.type_name == path));
+            .and_then(|listed| listed.iter().find(|listed| path == listed.type_name));
         let shown = match known {
             Some(listed) => listed.label.as_str(),
             None if path.is_empty() => NO_MESSAGE,

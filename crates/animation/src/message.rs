@@ -6,6 +6,7 @@ use concerto_ecs::{
     signal::{On, Signal},
 };
 use concerto_foundation::assets::handle::AssetHandle;
+use concerto_name::Name;
 use concerto_reflect::{
     PropertyVisitorMut, Reflect, ReflectDefault, ReflectedValue, TypeData, TypeRegistration,
     TypeRegistry, ValueWarning,
@@ -147,7 +148,7 @@ pub(crate) fn queue_message<M: AnimationMessage>(
 #[derive(Clone, Debug, Default, Reflect, serde::Serialize, serde::Deserialize)]
 #[reflect(Default)]
 pub struct MessageType {
-    path: String,
+    path: Name,
     #[reflect(skip)]
     #[serde(skip)]
     id: Option<TypeId>,
@@ -157,22 +158,19 @@ impl MessageType {
     /// The type of `M`.
     pub fn of<M: AnimationMessage>() -> Self {
         Self {
-            path: std::any::type_name::<M>().to_owned(),
+            path: Name::new(std::any::type_name::<M>()),
             id: Some(TypeId::of::<M>()),
         }
     }
 
     /// The type stored by the full type path `path`, which matches no message until the graph that holds it is made live.
-    pub fn named(path: impl Into<String>) -> Self {
-        Self {
-            path: path.into(),
-            id: None,
-        }
+    pub fn named(path: Name) -> Self {
+        Self { path, id: None }
     }
 
     /// The type path it is stored by.
-    pub fn path(&self) -> &str {
-        &self.path
+    pub fn path(&self) -> Name {
+        self.path
     }
 
     /// Whether `message` is of this type; never before the type is resolved.
@@ -209,7 +207,7 @@ impl Resolver<'_> {
         let registration = self
             .registry
             .get_by_name(&message.path)
-            .filter(|registration| registration.type_path() == message.path);
+            .filter(|registration| message.path == *registration.type_path());
         message.id = registration
             .filter(|registration| registration.data::<ReflectAnimationMessage>().is_some())
             .map(|registration| TypeRegistration::type_id(&registration));
