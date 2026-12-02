@@ -652,8 +652,12 @@ drawn in, takes each database bone from it by bone id, builds the query with
 `FeatureQuery::from_pose` at rest, and runs one `search` with no playhead,
 leaving out the last `ignore_range_end` frames of each range. It starts at the
 frame found, with no inertialization, and that update does not advance it.
-Until the database and clips load it stays waiting and outputs nothing, so a
-state entered while they load still matches the pose drawn when they arrive.
+Until the database and clips load it stays waiting and outputs what it does
+before loading, so a transition into it blends toward that pose, and the match
+reads the pose drawn once they arrive; games load the database before the
+first get-up. A player with no `SkeletonComponent` never resolves the node's
+sources, so the node never ends; inside a `RetargetNode` the inner skeleton
+always exists.
 Inside a `RetargetNode` the drawn pose is retargeted onto the source skeleton
 first, so a database on one skeleton matches a character on another.
 

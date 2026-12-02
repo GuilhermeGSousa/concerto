@@ -42,6 +42,9 @@ impl Default for CharacterDisplacement {
 /// A [`Synchronization`] uses the larger of this and its own `data_factor`, so a graph state such as a
 /// get-up can let root motion move a character whose method would otherwise ignore it. A missing
 /// attribute reads 0, and transitions blend it linearly.
+///
+/// `apply_character_displacement` reads the attributes the player evaluated last frame, so the
+/// factor trails the root motion by one frame.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct DataFactor(pub f32);
 

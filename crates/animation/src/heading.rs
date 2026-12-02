@@ -25,28 +25,39 @@ mod tests {
 
     use super::heading_across;
 
+    struct Lying {
+        name: &'static str,
+        pelvis: Quat,
+    }
+
+    impl Lying {
+        fn new(name: &'static str, pelvis: Quat) -> Self {
+            Self { name, pelvis }
+        }
+    }
+
     #[test]
     fn a_body_heads_the_way_its_hips_point_however_it_lies() {
         let toward = 2.0;
         let turned = Quat::from_rotation_y(toward);
         let cases = [
-            ("upright", turned),
-            ("upright and leaning", turned * Quat::from_rotation_x(0.3)),
-            ("on its back", turned * Quat::from_rotation_x(-FRAC_PI_2)),
-            (
+            Lying::new("upright", turned),
+            Lying::new("upright and leaning", turned * Quat::from_rotation_x(0.3)),
+            Lying::new("on its back", turned * Quat::from_rotation_x(-FRAC_PI_2)),
+            Lying::new(
                 "on its back, rocked about its spine",
                 turned * Quat::from_rotation_x(-FRAC_PI_2) * Quat::from_rotation_y(0.6),
             ),
-            (
+            Lying::new(
                 "on its front, rocked about its spine",
                 turned * Quat::from_rotation_x(FRAC_PI_2) * Quat::from_rotation_y(-0.6),
             ),
-            ("on its side", turned * Quat::from_rotation_z(FRAC_PI_2)),
+            Lying::new("on its side", turned * Quat::from_rotation_z(FRAC_PI_2)),
         ];
 
-        for (lying, rotation) in cases {
-            let error = (heading_across(rotation) * Vec3::Z).distance(turned * Vec3::Z);
-            assert!(error < 1e-4, "{lying}: heads {error} off");
+        for case in cases {
+            let error = (heading_across(case.pelvis) * Vec3::Z).distance(turned * Vec3::Z);
+            assert!(error < 1e-4, "{}: heads {error} off", case.name);
         }
     }
 }
