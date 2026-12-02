@@ -814,7 +814,11 @@ once the get-up has stood up, hips high and trunk upright, and the state leaves 
 for a get-up that never stands; the transition's blend cross-fades the amount
 out.
 While the pelvis has an amount the capsule is carried and takes no root
-motion, so the get-up cannot move the character during that blend.
+motion, so the clip cannot move the character during that blend. Once the
+amount reaches 0 the capsule is let go, and a get-up played by a
+`MotionMatchingNode` in `FromDrawnPose` mode sets `DataFactor` 1 on the root
+bone, which lets its root motion move a character whose `Synchronization`
+would otherwise ignore it; the transition out blends it back to 0.
 
 The `ragdoll-behaviours` and `ragdoll-test` examples build such a graph in
 code with every behaviour.
@@ -2299,7 +2303,10 @@ skeleton's root, netted against the source rig's reference root joint (see
 [Retargeting a pose](#retargeting-a-pose)). The output pose is then net of
 root motion against the target reference, and the node's root motion is the
 inner graph's, with its translation multiplied by `scale()` and its rotation
-unchanged. Clip events fired in the inner graph reach the player as its own,
+unchanged. The inner frame's root bone attributes, those of its bone 0, become
+the output's root bone attributes, as root motion goes root to root; the other
+bones' attributes are dropped, since the two skeletons share no bone indices.
+Clip events fired in the inner graph reach the player as its own,
 and what the inner graph raises, its clips' `ClipEnded` among it, goes on up
 to the containers above the node. `AnimationPlayer::for_each_state` also visits
 the nodes inside the inner graph, which is how motion matching's gizmos find a

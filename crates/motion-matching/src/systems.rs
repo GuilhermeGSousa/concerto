@@ -11,7 +11,9 @@ use concerto_mesh::skeleton::SkeletonComponent;
 use concerto_physics::{body::BodyId, carried::Carried, physics_state::PhysicsState};
 
 use crate::{
-    displacement::{yaw_of, CharacterDisplacement, CharacterLink, Placement},
+    displacement::{
+        yaw_of, CharacterDisplacement, CharacterLink, DataFactor, Placement, Synchronization,
+    },
     node::{trajectory_key, MotionMatchingTrajectory},
     simulation::{CharacterSimulation, DesiredMotion},
 };
@@ -103,13 +105,14 @@ fn root_motion_of(
 
 /// Places each character by the root motion of its skeleton and its [`CharacterDisplacement`].
 ///
-/// A [`Synchronization`](crate::displacement::Synchronization)'s target is
-/// given to the capsule. A character whose capsule is `Carried` is put on the
+/// A [`Synchronization`]'s target is given to the capsule, and its `data_factor`
+/// is raised to the skeleton's [`DataFactor`] when that is larger. A character whose capsule is `Carried` is put on the
 /// capsule, with no root motion.
 pub fn apply_character_displacement(
     characters: Query<(Entity, &CharacterDisplacement, &CharacterLink)>,
     skeletons: Query<(&SkeletonComponent, &GlobalTransform)>,
     root_bones: Query<&AnimationRootBone>,
+    players: Query<&AnimationPlayer>,
     mut simulations: Query<&mut CharacterSimulation>,
     mut transforms: Query<&mut Transform>,
     carried: Query<&Carried>,
@@ -146,6 +149,19 @@ pub fn apply_character_displacement(
             continue;
         };
         let rotation = simulation.interpolated_facing(alpha);
+        let graph_factor = link
+            .skeleton
+            .entity()
+            .and_then(|skeleton| players.get_entity(skeleton))
+            .map_or(0.0, |player| player.attributes().get::<DataFactor>(0).0);
+        let method = match method {
+            CharacterDisplacement::Synchronization(synchronization) => {
+                CharacterDisplacement::Synchronization(Synchronization {
+                    data_factor: synchronization.data_factor.max(graph_factor),
+                })
+            }
+            other => other.clone(),
+        };
         let displaced = method.displace(
             dt,
             Placement { position, rotation },
@@ -522,6 +538,23 @@ mod tests {
             clamp(0.1, 1.0),
             Vec3::new(1.0, 0.0, 0.0),
         );
+        let graph_driven = spawn_capsule(&mut world, Vec3::ZERO);
+        let character = spawn_moving_character(
+            &mut world,
+            graph_driven,
+            synchronization(0.0),
+            Vec3::new(1.0, 0.0, 0.0),
+            forward_by(0.5),
+        );
+        let skeleton = world
+            .get_component_for_entity::<CharacterLink>(character)
+            .unwrap()
+            .skeleton
+            .entity()
+            .unwrap();
+        let mut player = AnimationPlayer::new(1);
+        player.attributes_mut().channel_mut::<DataFactor>(1)[0] = DataFactor(1.0);
+        world.insert(player, skeleton);
 
         run_once(&mut world, apply_character_displacement);
 
@@ -530,6 +563,10 @@ mod tests {
             Vec3::new(1.5, 0.0, 0.0),
         );
         assert_eq!(simulation_of(&world, clamped).pull, Vec3::ZERO);
+        assert_near(
+            simulation_of(&world, graph_driven).pull,
+            Vec3::new(1.5, 0.0, 0.0),
+        );
     }
 
     #[test]
