@@ -10,7 +10,9 @@ use concerto_animation::{
     },
     player::{AnimationHandleComponent, AnimationPlayer},
     plugin::AnimationPlugin,
+    pose::RootMotion,
     retarget::{PoseRetarget, RetargetChain, RetargetNode, RetargetRig},
+    root::AnimationRootBone,
 };
 use concerto_app::{plugins::AssetManagerPlugin, schedule_groups::LateUpdate, App};
 use concerto_ecs::{
@@ -30,7 +32,7 @@ use concerto_motion_matching::{
     DataFactor, MatchMode, MotionDatabase, MotionMatchingNode, MotionMatchingPlugin,
 };
 use concerto_name::{name, Name};
-use glam::Mat4;
+use glam::{Mat4, Vec3};
 
 use crate::lying::{lying_clip, lying_database, lying_skeleton, tall_lying_skeleton, LYING_RATE};
 
@@ -199,6 +201,9 @@ impl Stage {
         let bones: Vec<Entity> = (0..bone_count)
             .map(|_| world.spawn(Transform::IDENTITY))
             .collect();
+        if let Some(root) = bones.first() {
+            world.insert(AnimationRootBone::default(), *root);
+        }
         let entity = world.spawn((
             AnimationPlayer::new(5),
             AnimationHandleComponent::new(machine),
@@ -300,6 +305,20 @@ impl Stage {
             .0
     }
 
+    fn root_motion(&mut self, character: &Character) -> RootMotion {
+        self.world()
+            .get_component_for_entity::<AnimationRootBone>(character.bones[0])
+            .unwrap()
+            .root_motion
+    }
+
+    fn simulation_travel(&self, frame: usize, seconds: f32) -> Vec3 {
+        let from = self.database.simulation_bone(frame).unwrap();
+        let to = self.database.simulation_bone(frame + 1).unwrap();
+        let velocity = (to.translation - from.translation) * LYING_RATE;
+        from.rotation.inverse() * velocity * seconds * self.forward.scale()
+    }
+
     fn played_hips(&mut self, character: &Character) -> Mat4 {
         let world = self.world();
         let local: Vec<JointPose> = character
@@ -358,6 +377,12 @@ fn a_drawn_pose_is_matched_once_on_entering_and_its_entry_plays_to_its_end() {
     assert!(
         stage.in_state(&lying, getting_up()),
         "the get-up plays until its entry's last frame"
+    );
+    let travel = stage.simulation_travel(matched.frame, to_end - 0.05);
+    assert!(
+        stage.root_motion(&lying).translation.distance(travel) < NEAR,
+        "the get-up moves the root as its simulation bone travels, read from the way that bone faces: {:?} for {travel:?}",
+        stage.root_motion(&lying).translation
     );
     stage.advance(0.1);
     assert_eq!(

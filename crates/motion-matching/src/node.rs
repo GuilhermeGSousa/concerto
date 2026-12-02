@@ -91,6 +91,10 @@ pub enum MatchMode {
 }
 
 /// Plays a motion database, jumping to the frame whose features best match the character's predicted trajectory.
+///
+/// Its root motion is the simulation bone's movement, read from the way that bone faced last
+/// frame: a translation on the ground and a turn about the vertical, whichever way the root
+/// leans or lies. The pose is drawn relative to the same bone.
 #[derive(Clone, Reflect, serde::Serialize, serde::Deserialize)]
 #[reflect(AnimationNode, Default)]
 pub struct MotionMatchingNode {

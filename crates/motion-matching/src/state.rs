@@ -223,26 +223,10 @@ impl MotionMatchingState {
     }
 
     fn root_delta(&self, sources: &Sources) -> RootMotion {
-        let skeleton = sources.skeleton;
-        let root = skeleton.parents.iter().position(Option::is_none);
-        let Some((joint, rest)) = root.and_then(|root| {
-            let played = skeleton
-                .bone_ids
-                .get(root)
-                .and_then(|id| self.bone_indices.get(id))
-                .and_then(|index| sources.player_skeleton.rest_pose.get(*index));
-            self.pose
-                .joints()
-                .get(root)
-                .zip(played.or(skeleton.rest_pose.get(root)))
-        }) else {
-            return RootMotion::IDENTITY;
-        };
         let Some(simulation) = sources.database.simulation_bone(self.frame) else {
             return RootMotion::IDENTITY;
         };
-        let simulation = simulation.rotation;
-        let turn_back = (simulation * joint.rotation * rest.rotation.inverse()).inverse();
+        let turn_back = simulation.rotation.inverse();
         let dt = self.delta_time * self.play_rate;
         RootMotion {
             translation: turn_back * (self.root_motion.velocity * dt),
