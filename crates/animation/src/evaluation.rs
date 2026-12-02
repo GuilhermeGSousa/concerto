@@ -145,6 +145,12 @@ impl<'a> AnimationGraphContext<'a> {
         });
     }
 
+    /// In `update`, queues `message` for every state machine, slot and retarget this node plays
+    /// in, which can act on it, and never triggers it on the player's entity.
+    pub fn raise_in_graph<M: AnimationMessage>(&mut self, message: M) {
+        self.raise_boxed(Box::new(message));
+    }
+
     pub(crate) fn raise_boxed(&mut self, message: Box<dyn Reflect>) {
         self.pass_up(RaisedMessage {
             message,

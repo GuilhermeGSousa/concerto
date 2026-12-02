@@ -57,7 +57,10 @@ pub mod target;
 /// How a state machine blends from one state to the next.
 pub mod transition;
 
+mod heading;
+
 pub use drive::{AnimationDriveSet, drive_animation_players};
+pub use heading::heading_across;
 pub use target::{animate_targets, update_animation_players};
 pub use transition::TransitionBlender;
 

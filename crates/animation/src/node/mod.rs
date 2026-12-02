@@ -377,9 +377,9 @@ impl AnimationNode for AnimationClipNode {
             }
         }
         if state.clock.is_finished {
-            context.raise_boxed(Box::new(ClipEnded {
+            context.raise_in_graph(ClipEnded {
                 clip: self.clip.clone(),
-            }));
+            });
         }
     }
 
