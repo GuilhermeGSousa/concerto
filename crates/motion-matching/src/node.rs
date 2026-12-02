@@ -84,6 +84,9 @@ pub enum MatchMode {
     /// frame and warns once. A database it cannot play at all stops it, as in `Continuous`, and
     /// it raises `ClipEnded` naming the first entry's clip, so a state waiting on it still
     /// leaves.
+    ///
+    /// A player with no `SkeletonComponent` never resolves the node's sources, so the node never
+    /// ends. Inside a `RetargetNode` the inner skeleton always exists.
     FromDrawnPose,
 }
 

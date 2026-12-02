@@ -815,8 +815,7 @@ for a get-up that never stands; the transition's blend cross-fades the amount
 out.
 While the pelvis has an amount the capsule is carried and takes no root
 motion, so the clip cannot move the character during that blend. Once the
-amount reaches 0 the capsule is let go, and a get-up played by a
-`MotionMatchingNode` in `FromDrawnPose` mode sets `DataFactor` 1 on the root
+amount reaches 0 the capsule is let go, and the get-up sets `DataFactor` 1 on the root
 bone, which lets its root motion move a character whose `Synchronization`
 would otherwise ignore it; the transition out blends it back to 0.
 
@@ -1767,7 +1766,9 @@ triggered once, and it does so for every player, one paused or without a
 events a clip raises stop at the root: they reach the game once, as their
 weighted `AnimationSignal`. `ClipEnded` stops there too and is not a signal,
 so nothing on the character hears it: game code follows the machine's states,
-with `in_state`, rather than the ends of its clips.
+with `in_state`, rather than the ends of its clips. A node that wants a message
+only the graph's transitions see, never triggered on the entity, raises it with
+`AnimationGraphContext::raise_in_graph`, as the clip node does with `ClipEnded`.
 
 What a node raises in `drive` waits on the player, in the order raised, across
 the physics steps until its next update. That update sees it as it sees what
