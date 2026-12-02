@@ -652,11 +652,13 @@ the body instead of driving it:
 - it is in no collision layer while it is carried, so it collides with nothing
   and no query sees it; it gets its own layers back when it is let go;
 - when the amount at the pelvis is back at 0 it is let go where it stands, and
-  the springs restart from the body's velocity and facing, which `Carried`
-  holds, so the first animated frame does not snap. The facing is the way the
-  pelvis points across the hips, so a body on its back or front keeps one
-  heading however it rocks about its spine; only a body on its side takes it
-  from the way the pelvis faces.
+  the springs restart from the body's velocity, which `Carried` holds, and the
+  yaw of the character linked to the capsule, so the first animated frame does
+  not snap. A limp character faces the way `Carried` holds: the way the pelvis
+  points across the hips, so a body on its back or front keeps one heading
+  however it rocks about its spine; only a body on its side takes it from the
+  way the pelvis faces. A capsule no `CharacterLink` names restarts from that
+  facing too.
 
 The capsule is not checked for a clear standing spot when it is let go; a body
 that came to rest inside a wall's reach is pushed out by the solver.

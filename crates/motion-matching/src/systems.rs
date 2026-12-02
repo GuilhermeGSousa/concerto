@@ -69,10 +69,13 @@ pub fn publish_trajectory(
     }
 }
 
-/// Restarts a body's springs from the velocity and facing it was carried at, when it is let go.
+/// Restarts a body's springs from the velocity it was carried at and the yaw of the character linked to it, when it is let go.
+///
+/// A body that no [`CharacterLink`] names as its capsule restarts from the facing `Carried` holds.
 pub fn restart_released_simulation(
     on: On<Remove<Carried>>,
     carried: Query<&Carried>,
+    characters: Query<(&CharacterLink, &Transform)>,
     mut simulations: Query<&mut CharacterSimulation>,
 ) {
     let entity = on.signal().entity;
@@ -82,7 +85,11 @@ pub fn restart_released_simulation(
     ) else {
         return;
     };
-    simulation.restart(carried.velocity.with_y(0.0), carried.facing);
+    let facing = characters
+        .iter()
+        .find(|(link, _)| link.capsule.entity() == Some(entity))
+        .map_or(carried.facing, |(_, character)| yaw_of(character.rotation));
+    simulation.restart(carried.velocity.with_y(0.0), facing);
 }
 
 fn in_world_space(delta: RootMotion, space: &GlobalTransform) -> RootMotion {
@@ -539,30 +546,33 @@ mod tests {
         world.insert(player, skeleton);
     }
 
-    fn spawn_carried_character(
-        world: &mut World,
-        facing: f32,
-        root_motion: RootMotion,
-        data_factor: f32,
-    ) -> Entity {
-        let capsule = world.spawn((
+    fn spawn_carried_capsule(world: &mut World, facing: f32) -> Entity {
+        world.spawn((
             Carried {
                 velocity: Vec3::ZERO,
                 facing: Quat::from_rotation_y(facing),
             },
+            CharacterSimulation::default(),
             Transform::IDENTITY,
-        ));
-        let character = spawn_moving_character(
-            world,
-            capsule,
-            synchronization(0.0),
-            Vec3::ZERO,
-            root_motion,
-        );
+        ))
+    }
+
+    fn spawn_carried_character(
+        world: &mut World,
+        capsule: Entity,
+        method: CharacterDisplacement,
+        root_motion: RootMotion,
+        data_factor: f32,
+    ) -> Entity {
+        let facing = world
+            .get_component_for_entity::<Carried>(capsule)
+            .unwrap()
+            .facing;
+        let character = spawn_moving_character(world, capsule, method, Vec3::ZERO, root_motion);
         world
             .get_component_for_entity_mut::<Transform>(character)
             .unwrap()
-            .rotation = Quat::from_rotation_y(facing);
+            .rotation = facing;
         set_data_factor(world, character, data_factor);
         character
     }
@@ -600,12 +610,20 @@ mod tests {
             translation: Vec3::ZERO,
             rotation: Quat::from_rotation_y(0.2),
         };
-        let carried_getting_up = spawn_carried_character(&mut world, 0.7, turning, 1.0);
-        let carried_limp = spawn_carried_character(&mut world, 0.7, turning, 0.0);
+        let capsule = spawn_carried_capsule(&mut world, 0.7);
+        let carried_getting_up =
+            spawn_carried_character(&mut world, capsule, synchronization(0.0), turning, 1.0);
+        let capsule = spawn_carried_capsule(&mut world, 0.7);
+        let carried_limp =
+            spawn_carried_character(&mut world, capsule, synchronization(0.0), turning, 0.0);
+        let released = spawn_carried_capsule(&mut world, 0.7);
+        spawn_carried_character(&mut world, released, clamp(0.1, 0.0), turning, 1.0);
+        world.add_listener(restart_released_simulation);
 
         for _ in 0..frames {
             run_once(&mut world, apply_character_displacement);
         }
+        world.remove_component::<Carried>(released);
 
         let reach = 1.0 + 0.5 * frames as f32;
         assert_near(
@@ -622,6 +640,10 @@ mod tests {
             0.7 + 0.2 * frames as f32,
         );
         assert_yaw(rotation_of(&world, carried_limp), 0.7);
+        assert_yaw(
+            simulation_of(&world, released).facing.value,
+            0.7 + 0.2 * frames as f32,
+        );
     }
 
     #[test]
