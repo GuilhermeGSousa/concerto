@@ -14,7 +14,9 @@ use concerto_physics::step_simulation;
 
 use crate::{
     database::MotionDatabase,
-    definition::{MotionEntry, SimulationBoneSettings, TimeRange, TrajectorySettings},
+    definition::{
+        MotionEntry, SimulationBoneSettings, SimulationFacing, TimeRange, TrajectorySettings,
+    },
     displacement::{CharacterDisplacement, CharacterLink},
     features::{BonePositions, BoneVelocities, TrajectoryDirections, TrajectoryPositions},
     node::{MotionMatchingNode, MotionMatchingTrajectory},
@@ -35,6 +37,7 @@ impl Plugin for MotionMatchingPlugin {
             .register_type::<TimeRange>()
             .register_type::<MotionEntry>()
             .register_type::<SimulationBoneSettings>()
+            .register_type::<SimulationFacing>()
             .register_type::<TrajectorySettings>()
             .register_type::<BonePositions>()
             .register_type::<BoneVelocities>()

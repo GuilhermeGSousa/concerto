@@ -4,7 +4,8 @@ use concerto_mesh::{JointPose, Skeleton};
 use concerto_motion_matching::{
     BakeError, BodyMotion, BonePositions, BoneVelocities, FeatureChannel, FeatureChannelData,
     FeatureQuery, FrameContext, JointAxis, MotionDatabase, MotionEntry, ReflectFeatureChannel,
-    SimulationBoneSettings, TrajectoryDirections, TrajectoryPositions, TrajectorySample,
+    SimulationBoneSettings, SimulationFacing, TrajectoryDirections, TrajectoryPositions,
+    TrajectorySample,
 };
 use concerto_reflect::Reflect;
 use glam::{Mat4, Quat, Vec3};
@@ -103,7 +104,7 @@ fn definition_of(channels: Vec<FeatureChannelData>) -> MotionDatabase {
         rate: 30.0,
         speed: 1.0,
         simulation: SimulationBoneSettings {
-            facing_axis: JointAxis::Z,
+            facing: SimulationFacing::Along(JointAxis::Z),
             position_window: 5,
             facing_window: 5,
             ..Default::default()
@@ -284,7 +285,7 @@ fn query_definition(
         rate: 30.0,
         speed: 1.0,
         simulation: SimulationBoneSettings {
-            facing_axis: JointAxis::Z,
+            facing: SimulationFacing::Along(JointAxis::Z),
             position_window: 5,
             facing_window: 5,
             ..Default::default()

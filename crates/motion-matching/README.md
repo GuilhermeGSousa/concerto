@@ -93,13 +93,26 @@ the database; it needs no handles of its own to the clips for it to play.
 An entry bakes `floor((end - start) * rate / speed)` frames.
 
 `SimulationBoneSettings`: `position_joint` (`"Spine2"`) and `facing_joint`
-(`"Hips"`) are `JointName`s; `facing_axis` (`JointAxis::Y`) is the facing
-joint's forward in its own space, one of `X`, `NegX`, `Y`, `NegY`, `Z` and
-`NegZ`; `position_window` (31) and `facing_window`
-(61) are Savitzky-Golay windows. The simulation bone is the position joint's
-ground projection smoothed, with the smoothed yaw of the facing joint. A
-window longer than an entry's range is clamped to the largest odd size that
-fits the range; a range too short for a window above 3 is left unsmoothed.
+(`"Hips"`) are `JointName`s; `facing` (`SimulationFacing::Along(JointAxis::Y)`)
+is how the facing joint turns the simulation bone; `position_window` (31) and
+`facing_window` (61) are Savitzky-Golay windows. The simulation bone is the
+position joint's ground projection smoothed, with the smoothed yaw of the
+facing joint. A window of 1 means no smoothing; any other window must be odd
+and greater than 3. A window longer than an entry's range is clamped to the
+largest odd size that fits the range; a range too short for a window above 3
+is left unsmoothed.
+
+`SimulationFacing` has two rules:
+
+- `Along(axis)` faces along `axis` of the facing joint's model-space rotation,
+  flattened onto the ground; the axis is one of `X`, `NegX`, `Y`, `NegY`, `Z`
+  and `NegZ`, in the joint's own space.
+- `AcrossHips` faces `concerto_animation::heading_across` of the facing joint's
+  model-space rotation times the inverse of its rest model-space rotation, so
+  it reads the body's heading, not the bone's own axes. It holds while the body
+  lies on its back, its front or its side, which `Along` does not. It assumes
+  the skeleton's rest faces `+Z` with `+X` across the hips, as UAL1 and LAFAN1
+  do.
 
 `JointName`, from `concerto-mesh`, is a `Copy` newtype over `Name` (from
 `concerto-name`) that reflects as a leaf, with `Deref<Target = str>`,
@@ -139,10 +152,11 @@ definition that is refused before the first entry.
 | `ChannelValue` | the stored value does not apply to the channel, or the channel's `validate` failed |
 | `InvalidWeight` | a channel weight, from `check_weights`, that is not finite and positive |
 | `ChannelCountMismatch` | a `FeatureQuery` was used with a database of a different channel count |
-| `TrajectoryTooShort` | `FeatureQuery::build` was given fewer trajectory samples than the database's `sample_count` |
+| `TrajectoryTooShort` | `FeatureQuery::build` was given fewer trajectory samples than the database's `sample_count`, or `FeatureQuery::from_pose` was asked of a database with trajectory channels |
+| `SmoothedSimulation` | `FeatureQuery::from_pose` was asked of a database whose windows are not both 1 |
 | `RangeTooShort` | an entry bakes fewer than 2 frames |
 | `InvalidRange` | a range outside its clip, or with `start >= end` |
-| `InvalidWindow` | a window that is even or at most 3 |
+| `InvalidWindow` | a window other than 1 that is even or at most 3 |
 | `InvalidRate`, `InvalidSpeed`, `InvalidSampleDt` | `rate`, `speed` or `trajectory.sample_dt` not finite and positive |
 | `Mirror` | a `MirrorError`: the skeleton cannot be mirrored across `mirror_axis`, in `bake` or `pose` |
 | `NotBaked` | `pose` or a `FeatureQuery` was given a database with no baked part, or one whose channels can't normalise |
@@ -170,10 +184,12 @@ joint and its distance. Parentless bones are not checked.
 simulation bone is a Y-up ground projection with a yaw. LAFAN1's BVH skeleton
 needs `MirrorAxis::Z`. A mirrored entry's simulation bone faces the mirror of the
 original's forward only when the facing joint's rest axis, its model-space rest
-rotation times `facing_axis`, lies in the plane; the bake does not check this.
+rotation times the `Along` axis, lies in the plane; the bake does not check this.
 With no mirrored entry no mirror is built.
 
-`MotionDatabase` is at version 3, and implements `Asset` by hand. A
+`MotionDatabase` is at version 4, and implements `Asset` by hand. A version 3
+file loads with its `facing_axis` read as `SimulationFacing::Along(facing_axis)`,
+and is written as version 4 the next time it is saved. A
 `MotionDatabase` file at version 1 or 2 is an old bake and fails to load with
 "a baked motion database is now derived from its definition; delete this
 file". A file of the old `MotionDatabaseDefinition` kind is not read: re-create
@@ -374,6 +390,27 @@ from `trajectory` expressed in `simulation` (the character's world transform).
 `build` is `raw` followed by `database.normalise`, the form the search compares.
 Both return `FrameOutOfRange`, `BoneCountMismatch`, `ChannelCountMismatch`,
 `TrajectoryTooShort` or `NotBaked` instead of panicking.
+
+```rust
+let PoseQuery { features, simulation } = query.from_pose(
+    &database,
+    &skeleton,
+    &PoseSample { local_pose: &local_pose, model_velocities: &velocities },
+)?;
+```
+
+`from_pose` builds the normalised vector of a pose that is not a database
+frame, such as a ragdoll's, the way the bake builds a frame's. It runs the
+pose through forward kinematics, places the simulation bone on it with the
+database's `SimulationBoneSettings`, re-expresses the parentless bones under
+that bone, and extracts every channel with no body motion. `simulation` is the
+bone it placed, in model space. `model_velocities` holds one model-space
+velocity per bone; empty reads as a body at rest. A frame's sampled pose and
+baked velocities give back that frame's features and simulation bone. It
+returns `SmoothedSimulation` when a window is not 1, since one pose cannot be
+smoothed as the bake smoothed its frames, `TrajectoryTooShort` when the
+database has trajectory channels, which a pose has no trajectory for, and
+`NotBaked`, `BoneCountMismatch`, `ChannelCountMismatch` or `MissingJoint`.
 
 `new` copies the database's live channels; `channels()` returns them in the
 database's order, which is what `preview_features` takes.

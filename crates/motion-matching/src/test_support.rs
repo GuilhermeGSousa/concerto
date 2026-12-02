@@ -10,7 +10,10 @@ use crate::{
         ChannelSource, FeatureChannel, FeatureChannelData, FrameContext, ReflectFeatureChannel,
     },
     database::MotionDatabase,
-    definition::{JointAxis, MirrorAxis, MotionEntry, SimulationBoneSettings, TrajectorySettings},
+    definition::{
+        JointAxis, MirrorAxis, MotionEntry, SimulationBoneSettings, SimulationFacing,
+        TrajectorySettings,
+    },
 };
 
 pub(crate) const TURN_RATE: f32 = 1.5;
@@ -155,7 +158,7 @@ fn two_clip_definition(
         rate: 30.0,
         speed,
         simulation: SimulationBoneSettings {
-            facing_axis: JointAxis::Z,
+            facing: SimulationFacing::Along(JointAxis::Z),
             position_window: 5,
             facing_window: 5,
             ..Default::default()
