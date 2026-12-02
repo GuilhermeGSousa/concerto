@@ -1131,10 +1131,6 @@ impl std::error::Error for RetargetError {}
 /// Nodes that read the world, such as foot placement, IK and look-at, belong outside it. The
 /// node fails on a nested retarget node or an inner node whose `CreateInput` is not an update
 /// input, and stays failed until the player's graph changes.
-///
-/// The inner frame's root bone attributes, those of its bone 0, become the output's root bone
-/// attributes, as root motion goes root to root; the other bones' attributes are dropped, since
-/// the two skeletons share no bone indices.
 #[derive(Clone, Default, Reflect, Serialize, Deserialize)]
 #[reflect(AnimationNode)]
 pub struct RetargetNode {
@@ -1374,10 +1370,6 @@ impl Running {
                 warn!("RetargetNode does not retarget its inner pose: {error}");
                 self.warned = true;
             }
-            let bones = output.len();
-            output
-                .attributes_mut()
-                .copy_root_from(frame.attributes(), bones);
             for event in frame.events() {
                 output.push_event(*event);
             }

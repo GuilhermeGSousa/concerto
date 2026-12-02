@@ -1,9 +1,6 @@
 use std::f32::consts::FRAC_PI_2;
 
-use concerto_animation::{
-    attribute::PoseAttribute,
-    pose::{twist_about, RootMotion},
-};
+use concerto_animation::pose::{twist_about, RootMotion};
 use concerto_ecs::{
     component::scene::SceneEntityRef,
     reflect::{ReflectComponent, ReflectSceneComponent},
@@ -37,37 +34,10 @@ impl Default for CharacterDisplacement {
     }
 }
 
-/// How far root motion places the character this frame, from 0 to 1, read on the root bone of the skeleton's player attributes.
-///
-/// A [`Synchronization`] uses the larger of this and its own `data_factor`, so a graph state such as a
-/// get-up can let root motion move a character whose method would otherwise ignore it. While the
-/// character's capsule is `Carried`, any factor above 0 turns the character by the root motion's yaw,
-/// and its position stays on the capsule. A missing attribute reads 0, and transitions blend it
-/// linearly.
-///
-/// `apply_character_displacement` reads the attributes the player evaluated last frame, so the
-/// factor trails the root motion by one frame.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct DataFactor(pub f32);
-
-impl PoseAttribute for DataFactor {
-    fn neutral() -> Self {
-        Self(0.0)
-    }
-
-    fn blend(&mut self, self_weight: f32, other: &Self, other_weight: f32) {
-        let total = self_weight + other_weight;
-        if total > 0.0 {
-            self.0 = (self.0 * self_weight + other.0 * other_weight) / total;
-        }
-    }
-}
-
 /// Places the character and the capsule at a weighted average of the two each frame.
 ///
 /// `data_factor` is clamped to `0..=1`: 0 is code-driven, 1 is data-driven,
-/// and how fast values in between converge depends on the frame rate. The
-/// graph's [`DataFactor`] raises it for as long as the graph sets it.
+/// and how fast values in between converge depends on the frame rate.
 #[derive(Reflect, Clone, Debug, PartialEq)]
 #[reflect(Default)]
 pub struct Synchronization {

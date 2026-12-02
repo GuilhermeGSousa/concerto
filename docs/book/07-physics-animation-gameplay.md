@@ -652,13 +652,11 @@ the body instead of driving it:
 - it is in no collision layer while it is carried, so it collides with nothing
   and no query sees it; it gets its own layers back when it is let go;
 - when the amount at the pelvis is back at 0 it is let go where it stands, and
-  the springs restart from the body's velocity, which `Carried` holds, and the
-  yaw of the character linked to the capsule, so the first animated frame does
-  not snap. A limp character faces the way `Carried` holds: the way the pelvis
-  points across the hips, so a body on its back or front keeps one heading
-  however it rocks about its spine; only a body on its side takes it from the
-  way the pelvis faces. A capsule no `CharacterLink` names restarts from that
-  facing too.
+  the springs restart from the body's velocity and facing, which `Carried`
+  holds, so the first animated frame does not snap. The facing is the way the
+  pelvis points across the hips, so a body on its back or front keeps one
+  heading however it rocks about its spine; only a body on its side takes it
+  from the way the pelvis faces.
 
 The capsule is not checked for a clear standing spot when it is let go; a body
 that came to rest inside a wall's reach is pushed out by the solver.
@@ -813,13 +811,11 @@ The machine moves on `Rested` to a state holding a `RetargetNode` over a
 `MotionMatchingNode` in `MatchMode::FromDrawnPose`, which matches the pose the
 body was drawn in, plays that get-up and leaves on `ClipEnded`; the
 transition's blend cross-fades the amount out.
-The get-up sets `DataFactor` 1 on the root bone. While the pelvis has an
-amount the capsule is carried and the character stays on it, but a
-`DataFactor` above 0 turns the character by the clip's root motion, so the
-get-up's turn is not lost during that blend; a limp body, at 0, faces the way
-`Carried` holds. Once the amount reaches 0 the capsule is let go, and the
-factor lets the root motion move a character whose `Synchronization` would
-otherwise ignore it; the transition out blends it back to 0.
+While the pelvis has an amount the capsule is carried and takes no root
+motion, so the clip cannot move the character during that blend. A character
+whose `Synchronization` ignores root motion, as a code-driven one does, gets
+up where it lay: the get-up plays in place over its capsule and stands facing
+the way the body lay.
 
 The `ragdoll-behaviours` and `ragdoll-test` examples build such a graph in
 code with every behaviour.
@@ -2292,10 +2288,7 @@ skeleton's root, netted against the source rig's reference root joint (see
 [Retargeting a pose](#retargeting-a-pose)). The output pose is then net of
 root motion against the target reference, and the node's root motion is the
 inner graph's, with its translation multiplied by `scale()` and its rotation
-unchanged. The inner frame's root bone attributes, those of its bone 0, become
-the output's root bone attributes, as root motion goes root to root; the other
-bones' attributes are dropped, since the two skeletons share no bone indices.
-Clip events fired in the inner graph reach the player as its own,
+unchanged. Clip events fired in the inner graph reach the player as its own,
 and what the inner graph raises, its clips' `ClipEnded` among it, goes on up
 to the containers above the node. `AnimationPlayer::for_each_state` also visits
 the nodes inside the inner graph, which is how motion matching's gizmos find a

@@ -279,13 +279,6 @@ impl AnimationPlayer {
         self.graph_state.for_each_node(graphs, f);
     }
 
-    /// The per-bone attributes of the last evaluated frame, to change.
-    #[cfg(any(test, feature = "test-support"))]
-    #[doc(hidden)]
-    pub fn attributes_mut(&mut self) -> &mut PoseAttributes {
-        &mut self.attributes
-    }
-
     /// Calls `f` with each live node of type `N` in the player's graph, inner graphs included, its mutable state and the blackboard.
     #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]

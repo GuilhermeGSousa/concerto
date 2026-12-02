@@ -27,7 +27,7 @@ use concerto_foundation::{
 };
 use concerto_mesh::{skeleton::SkeletonComponent, JointPose, Skeleton};
 use concerto_motion_matching::{
-    DataFactor, MatchMode, MotionDatabase, MotionMatchingNode, MotionMatchingPlugin,
+    MatchMode, MotionDatabase, MotionMatchingNode, MotionMatchingPlugin,
 };
 use concerto_name::{name, Name};
 use glam::Mat4;
@@ -291,15 +291,6 @@ impl Stage {
         played.expect("the node matched")
     }
 
-    fn data_factor(&mut self, character: &Character) -> f32 {
-        self.world()
-            .get_component_for_entity::<AnimationPlayer>(character.entity)
-            .unwrap()
-            .attributes()
-            .get::<DataFactor>(0)
-            .0
-    }
-
     fn played_hips(&mut self, character: &Character) -> Mat4 {
         let world = self.world();
         let local: Vec<JointPose> = character
@@ -352,7 +343,6 @@ fn a_drawn_pose_is_matched_once_on_entering_and_its_entry_plays_to_its_end() {
     assert_near(stage.played_hips(&lying), drawn, "on entering");
     let matched = stage.played(&lying);
     assert!(matched.cost.is_some());
-    assert_eq!(stage.data_factor(&lying), 1.0, "it asks for root motion");
     let to_end = stage.seconds_to_end(matched.frame);
     stage.advance(to_end - 0.05);
     assert!(
@@ -360,20 +350,10 @@ fn a_drawn_pose_is_matched_once_on_entering_and_its_entry_plays_to_its_end() {
         "the get-up plays until its entry's last frame"
     );
     stage.advance(0.1);
-    assert_eq!(
-        stage.data_factor(&lying),
-        1.0,
-        "it asks for root motion while it holds its last frame"
-    );
     stage.advance(0.0);
     assert!(
         stage.in_state(&lying, idle()),
         "ClipEnded at the entry's end leaves the state"
-    );
-    assert_eq!(
-        stage.data_factor(&lying),
-        0.0,
-        "back in idle it asks for none"
     );
 
     let drawn = stage.lay(&lying, 60);
