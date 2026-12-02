@@ -8,7 +8,8 @@ use concerto_foundation::assets::{handle::AssetHandle, Asset, AssetId};
 use concerto_mesh::{JointPose, Skeleton};
 use concerto_motion_matching::{
     FeatureChannel, FeatureChannelData, FrameContext, JointAxis, MirrorAxis, MotionDatabase,
-    MotionEntry, ReflectFeatureChannel, SimulationBoneSettings, TimeRange, TrajectorySettings,
+    MotionEntry, ReflectFeatureChannel, SimulationBoneSettings, SimulationFacing, TimeRange,
+    TrajectorySettings,
 };
 use concerto_reflect::Reflect;
 use glam::{Mat4, Vec3};
@@ -110,7 +111,7 @@ fn encoded_definition() -> MotionDatabase {
         simulation: SimulationBoneSettings {
             position_joint: "Child".into(),
             facing_joint: "Root".into(),
-            facing_axis: JointAxis::Z,
+            facing: SimulationFacing::Along(JointAxis::Z),
             position_window: 5,
             facing_window: 7,
         },
@@ -160,9 +161,37 @@ fn content_asset(kind: &str, version: u32, fixture: &str) -> Vec<u8> {
     header.write(&payload).unwrap()
 }
 
-#[test]
-fn a_version_2_bake_is_rejected() {
-    let bytes = content_asset(MotionDatabase::name(), 2, "MotionDatabase.v2.bin");
+struct OlderVersion {
+    name: &'static str,
+    version: u32,
+    fixture: &'static str,
+    decodes_as: Option<MotionDatabase>,
+}
 
-    assert!(decode_content_asset::<MotionDatabase>(&bytes).is_err());
+#[test]
+fn an_older_definition_migrates_and_an_old_bake_is_rejected() {
+    let rows = [
+        OlderVersion {
+            name: "a version 2 bake",
+            version: 2,
+            fixture: "MotionDatabase.v2.bin",
+            decodes_as: None,
+        },
+        OlderVersion {
+            name: "a version 3 definition, facing along an axis",
+            version: 3,
+            fixture: "MotionDatabase.v3.bin",
+            decodes_as: Some(encoded_definition()),
+        },
+    ];
+
+    for row in rows {
+        let bytes = content_asset(MotionDatabase::name(), row.version, row.fixture);
+
+        let decoded = decode_content_asset::<MotionDatabase>(&bytes)
+            .ok()
+            .map(|(_, database)| database);
+
+        assert_eq!(decoded, row.decodes_as, "{}", row.name);
+    }
 }

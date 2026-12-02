@@ -12,14 +12,17 @@ use concerto_foundation::assets::{
 };
 use concerto_foundation::math::spring_damper::angular_velocity;
 use concerto_foundation::transform::Transform;
-use concerto_mesh::{JointPose, Skeleton};
+use concerto_mesh::{JointName, JointPose, Skeleton};
 use concerto_reflect::TypeRegistry;
 use glam::{Quat, Vec3};
 use serde::{Deserialize, Serialize};
 
 use crate::bake::{model_pose, reexpress_roots, sample_pose};
 use crate::channel::{BodyMotion, FeatureChannel, FeatureChannelData};
-use crate::definition::{MirrorAxis, MotionEntry, SimulationBoneSettings, TrajectorySettings};
+use crate::definition::{
+    JointAxis, MirrorAxis, MotionEntry, SimulationBoneSettings, SimulationFacing,
+    TrajectorySettings,
+};
 use crate::features::reference_channels;
 use crate::simulation::TrajectorySample;
 
@@ -484,14 +487,63 @@ impl MotionDatabase {
     }
 }
 
+#[derive(Deserialize)]
+struct SimulationBoneSettingsV3 {
+    position_joint: JointName,
+    facing_joint: JointName,
+    facing_axis: JointAxis,
+    position_window: usize,
+    facing_window: usize,
+}
+
+#[derive(Deserialize)]
+struct MotionDatabaseV3 {
+    skeleton: AssetHandle<Skeleton>,
+    entries: Vec<MotionEntry>,
+    rate: f32,
+    speed: f32,
+    simulation: SimulationBoneSettingsV3,
+    trajectory: TrajectorySettings,
+    channels: Vec<FeatureChannelData>,
+    mirror_axis: MirrorAxis,
+}
+
+impl From<MotionDatabaseV3> for MotionDatabase {
+    fn from(old: MotionDatabaseV3) -> Self {
+        let simulation = old.simulation;
+        Self {
+            skeleton: old.skeleton,
+            entries: old.entries,
+            rate: old.rate,
+            speed: old.speed,
+            simulation: SimulationBoneSettings {
+                position_joint: simulation.position_joint,
+                facing_joint: simulation.facing_joint,
+                facing: SimulationFacing::Along(simulation.facing_axis),
+                position_window: simulation.position_window,
+                facing_window: simulation.facing_window,
+            },
+            trajectory: old.trajectory,
+            channels: old.channels,
+            mirror_axis: old.mirror_axis,
+            baked: None,
+        }
+    }
+}
+
 impl Asset for MotionDatabase {
-    const FORMAT_VERSION: u32 = 3;
+    const FORMAT_VERSION: u32 = 4;
 
     fn name() -> &'static str {
         "MotionDatabase"
     }
 
-    fn migrate(version: u32, _payload: &[u8]) -> anyhow::Result<Self> {
+    fn migrate(version: u32, payload: &[u8]) -> anyhow::Result<Self> {
+        if version == 3 {
+            let old: MotionDatabaseV3 = bincode::deserialize(payload)
+                .context("failed to decode a version 3 MotionDatabase")?;
+            return Ok(old.into());
+        }
         anyhow::bail!(
             "MotionDatabase version {version} is a bake; a baked motion database is now derived from its definition; delete this file"
         )
@@ -623,7 +675,7 @@ pub enum BakeError {
         /// The entry's index.
         entry: usize,
     },
-    /// A smoothing window is even or not greater than 3.
+    /// A smoothing window other than 1 is even or not greater than 3.
     InvalidWindow {
         /// The setting's name.
         name: &'static str,
@@ -652,6 +704,8 @@ pub enum BakeError {
         /// The samples the trajectory has.
         actual: usize,
     },
+    /// A query was asked of one pose for a database whose simulation bone is smoothed, which no single pose reproduces.
+    SmoothedSimulation,
     /// A mirrored entry's pose cannot be mirrored.
     Mirror(MirrorError),
     /// The database has not been derived yet.
@@ -702,7 +756,10 @@ impl fmt::Display for BakeError {
                 )
             }
             BakeError::InvalidWindow { name, window } => {
-                write!(f, "{name} window {window} must be odd and greater than 3")
+                write!(
+                    f,
+                    "{name} window {window} must be 1, or odd and greater than 3"
+                )
             }
             BakeError::InvalidRate(rate) => write!(f, "rate {rate} must be positive"),
             BakeError::InvalidSpeed(speed) => write!(f, "speed {speed} must be positive"),
@@ -721,6 +778,10 @@ impl fmt::Display for BakeError {
                     "the trajectory has {actual} samples, a channel reads {needed}"
                 )
             }
+            BakeError::SmoothedSimulation => write!(
+                f,
+                "a query from a pose needs a database whose position_window and facing_window are both 1"
+            ),
             BakeError::Mirror(error) => write!(f, "the pose cannot be mirrored: {error}"),
             BakeError::NotBaked => write!(f, "the motion database has not been derived yet"),
         }

@@ -1,8 +1,8 @@
-use concerto_animation::clip::AnimationClip;
+use concerto_animation::{clip::AnimationClip, heading_across};
 use concerto_foundation::assets::handle::AssetHandle;
 use concerto_mesh::JointName;
 use concerto_reflect::Reflect;
-use glam::Vec3;
+use glam::{Quat, Vec3};
 use serde::{Deserialize, Serialize};
 
 /// A span of a clip in seconds, from `start` to `end`.
@@ -79,6 +79,33 @@ impl MirrorAxis {
     }
 }
 
+/// How the simulation bone takes its facing from the facing joint.
+#[derive(Reflect, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SimulationFacing {
+    /// This axis of the facing joint's model-space rotation, flattened onto the ground.
+    Along(JointAxis),
+    /// [`heading_across`] of the facing joint's model-space rotation relative to its rest.
+    ///
+    /// It holds the heading of a body that lies on its back, its front or its side, for a
+    /// skeleton whose rest faces `+Z` with `+X` across the hips.
+    AcrossHips,
+}
+
+impl Default for SimulationFacing {
+    fn default() -> Self {
+        Self::Along(JointAxis::Y)
+    }
+}
+
+impl SimulationFacing {
+    pub(crate) fn direction(self, rotation: Quat, rest: Quat) -> Vec3 {
+        match self {
+            Self::Along(axis) => (rotation * axis.vector()).with_y(0.0),
+            Self::AcrossHips => heading_across(rotation * rest.inverse()) * Vec3::Z,
+        }
+    }
+}
+
 /// Which joints place and orient the simulation bone, and how much to smooth it.
 #[derive(Reflect, Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SimulationBoneSettings {
@@ -87,11 +114,13 @@ pub struct SimulationBoneSettings {
     pub position_joint: JointName,
     /// The joint whose facing, flattened onto the ground and smoothed, turns the simulation bone.
     pub facing_joint: JointName,
-    /// The axis of `facing_joint`'s model-space rotation the character faces along.
-    pub facing_axis: JointAxis,
-    /// The width, in frames, of the filter that smooths the position; odd and greater than 3.
+    /// How the character's facing is read from `facing_joint`.
+    pub facing: SimulationFacing,
+    /// The width, in frames, of the filter that smooths the position; 1 for no smoothing, or odd
+    /// and greater than 3.
     pub position_window: usize,
-    /// The width, in frames, of the filter that smooths the facing; odd and greater than 3.
+    /// The width, in frames, of the filter that smooths the facing; 1 for no smoothing, or odd and
+    /// greater than 3.
     pub facing_window: usize,
 }
 
@@ -100,7 +129,7 @@ impl Default for SimulationBoneSettings {
         Self {
             position_joint: "Spine2".into(),
             facing_joint: "Hips".into(),
-            facing_axis: JointAxis::Y,
+            facing: SimulationFacing::default(),
             position_window: 31,
             facing_window: 61,
         }
