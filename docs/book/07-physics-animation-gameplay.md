@@ -713,9 +713,10 @@ raise:
 | `BalanceNode`, `StaggerNode`, `ShotNode` | `Steadied` when the body stands still, `Toppled` when it gives up |
 | `FlinchNode` | `Recovered` once the flinch is over |
 | `DyingNode` | `BodyDead` once nothing is left |
+| `LimpNode` | `Rested` once the body has lain at rest for its `rest_seconds`, when set |
 
-`HoldNode` and `LimpNode` raise nothing; a state holding one ends by another
-trigger.
+`HoldNode` raises nothing, and nor does a `LimpNode` with no `rest_seconds`; a
+state holding one ends by another trigger.
 
 `HoldNode` holds the parts on a mask's bones with the muscles of a strength
 `profile`, `braced` by default, and acts on every part that profile does not
@@ -739,7 +740,10 @@ player.set_float_param(name!("leg_hurt"), 0.5);
 
 `LimpNode` lets the whole body go: every part is drawn from physics and held
 with a torque limit of 0, keeping the stiffness its input asked for so a motor
-taking hold again does not jump. Cross-fading into a state with it and back
+taking hold again does not jump. Its `rest_seconds`, `None` by default, is
+the seconds the body must lie at rest, on top of the body's own `at_rest`
+(every part slower than 0.2 m/s for half a second), before it raises `Rested`
+once; each entry into the state counts again. Cross-fading into a state with it and back
 out blends the body down and up again without a cut.
 
 `FlinchNode` is a flinch: its `profile` (`flinch`), `dip`, `neighbour_dip`,
@@ -942,7 +946,9 @@ balance settles and `Toppled` when it gives up.
 
 There is no fall behaviour: a body that loses its balance goes limp. The
 graph moves from a balancing state on `OnMessage` of `Toppled` into a state
-with a `LimpNode`, and the body drops where it stands.
+with a `LimpNode`, and the body drops where it stands. Give that node
+`rest_seconds` and the graph can leave the state on `OnMessage` of `Rested`,
+into a state that gets the body up.
 
 #### Dying
 
