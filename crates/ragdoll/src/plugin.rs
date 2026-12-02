@@ -26,7 +26,7 @@ use crate::{
         self, BodyDead, Death, Hit, Recovered, Rested, Steadied, Toppled, apply_impulses,
         route_hits,
     },
-    node::{BalanceNode, DyingNode, FlinchNode, HoldNode, LimpNode, ShotNode, StaggerNode},
+    node::{BalanceNode, DyingNode, FlinchNode, HoldNode, LimpNode, StaggerNode},
     sensing::sense_bodies,
 };
 
@@ -34,8 +34,8 @@ use crate::{
 ///
 /// The body is driven and drawn on its skeleton as the physics attributes of
 /// its animation graph say; with none it follows its animation. It registers the
-/// [`HoldNode`], [`LimpNode`], [`FlinchNode`], [`DyingNode`], [`BalanceNode`],
-/// [`StaggerNode`] and [`ShotNode`] graph nodes and the [`Hit`],
+/// [`HoldNode`], [`LimpNode`], [`FlinchNode`], [`DyingNode`], [`BalanceNode`]
+/// and [`StaggerNode`] graph nodes and the [`Hit`],
 /// [`messages::Shot`], [`messages::Stagger`], [`Recovered`], [`Death`],
 /// [`BodyDead`], [`Rested`], [`Steadied`] and [`Toppled`] messages, and sends a
 /// character's hits, gunshots and death to its graph. Register the plugin
@@ -56,8 +56,7 @@ impl Plugin for RagdollPlugin {
             .register_animation_node::<FlinchNode>()
             .register_animation_node::<DyingNode>()
             .register_animation_node::<BalanceNode>()
-            .register_animation_node::<StaggerNode>()
-            .register_animation_node::<ShotNode>();
+            .register_animation_node::<StaggerNode>();
         app.register_animation_message::<Hit>()
             .register_animation_message::<messages::Shot>()
             .register_animation_message::<messages::Stagger>()

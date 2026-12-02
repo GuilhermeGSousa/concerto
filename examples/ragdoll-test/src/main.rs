@@ -52,7 +52,7 @@ use concerto_debug_gizmos::DebugGizmos;
 use concerto_physics_gizmos::{PhysicsGizmos, PhysicsGizmosPlugin};
 use concerto_ragdoll::{
     BRACED, BalanceNode, BalanceSettings, BodyHit, CharacterRagdoll, Death, Die, DyingNode, FLINCH,
-    HoldNode, LimpNode, RagdollBody, ShotNode, StaggerNode,
+    HoldNode, LimpNode, RagdollBody, StaggerNode,
     messages::{BodyDead, Shot, Stagger, Steadied, Toppled},
     testing::reference_humanoid,
 };
@@ -337,11 +337,6 @@ impl Standing {
         AnimationGraph::from_node(
             machine
                 .state(
-                    name!("shot"),
-                    self.under(assets, ShotNode::default()),
-                    steady,
-                )
-                .state(
                     name!("stagger"),
                     self.under(assets, StaggerNode::default()),
                     steady,
@@ -393,7 +388,7 @@ impl Posture {
             );
         }
         to.to(
-            name!("shot"),
+            name!("fall"),
             AnimationFSMTrigger::on_message::<Shot>(),
             0.0,
         )

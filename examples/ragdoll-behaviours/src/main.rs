@@ -45,7 +45,7 @@ use concerto::{
 use concerto_physics_gizmos::{PhysicsGizmos, PhysicsGizmosPlugin};
 use concerto_ragdoll::{
     BalanceNode, BalanceSettings, BodyHit, BodySense, CharacterRagdoll, Death, Die, DyingNode,
-    LimpNode, RagdollBody, Settled, ShotNode, StaggerNode, active_states,
+    LimpNode, RagdollBody, Settled, StaggerNode, active_states,
     messages::{BodyDead, Shot, Stagger, Steadied, Toppled},
     testing::reference_humanoid,
 };
@@ -64,7 +64,7 @@ const HELP: &str = "\
 2  push the chest (70 N.s)
 3  push and stagger
 4  shot: chest        5  shot: left thigh
-6  shot: both thighs  7  shot: left arm
+6  shot: both thighs  7  shot: left arm (a shot: limp)
 8  hard push (300 N.s): the body falls
 9  die over one second
 0  head shot: dead at once
@@ -170,7 +170,7 @@ impl Standing {
         AnimationGraph::from_node(
             AnimationStateMachine::from_initial_state(name!("stand"), self.alone(assets), |to| {
                 to.to(
-                    name!("shot"),
+                    name!("fall"),
                     AnimationFSMTrigger::on_message::<Shot>(),
                     0.0,
                 )
@@ -197,7 +197,7 @@ impl Standing {
             })
             .state(name!("balance"), balance, |to| {
                 to.to(
-                    name!("shot"),
+                    name!("fall"),
                     AnimationFSMTrigger::on_message::<Shot>(),
                     0.0,
                 )
@@ -222,32 +222,11 @@ impl Standing {
                 self.under(assets, StaggerNode::default()),
                 |to| {
                     to.to(
-                        name!("shot"),
+                        name!("fall"),
                         AnimationFSMTrigger::on_message::<Shot>(),
                         0.0,
                     )
                     .to(
-                        name!("dying"),
-                        AnimationFSMTrigger::on_message::<Death>(),
-                        0.0,
-                    )
-                    .to(
-                        name!("stand"),
-                        AnimationFSMTrigger::on_message::<Steadied>(),
-                        0.0,
-                    )
-                    .to(
-                        name!("fall"),
-                        AnimationFSMTrigger::on_message::<Toppled>(),
-                        0.0,
-                    );
-                },
-            )
-            .state(
-                name!("shot"),
-                self.under(assets, ShotNode::default()),
-                |to| {
-                    to.to(
                         name!("dying"),
                         AnimationFSMTrigger::on_message::<Death>(),
                         0.0,

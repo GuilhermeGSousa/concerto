@@ -10,10 +10,10 @@ contacts, its centre of mass, support and capture point.
 | `1` | Sets the `balance` parameter: a `BalanceNode` that never settles here | The body stands on its own feet, state `Reacting` |
 | `2` | Pushes the chest with 70 N·s | While balancing: a step or two, then standing |
 | `3` | The same push with a `Stagger` message of severity 0.5 | More, shorter steps, the trunk bent, the arms circling |
-| `4` | A shot to the chest, 40 N·s | The chest thrown back and bent over the pelvis |
-| `5` | A shot to the left thigh | The push alone: balance catches it |
-| `6` | Shots to both thighs | The pushes alone, for balance to catch |
-| `7` | A shot to the left upper arm | That arm goes slack, then comes back |
+| `4` | A shot to the chest, 40 N·s | The body goes limp at once, thrown back |
+| `5` | A shot to the left thigh | The body goes limp at once |
+| `6` | Shots to both thighs | The body goes limp at once |
+| `7` | A shot to the left upper arm | The body goes limp at once |
 | `8` | Pushes the chest with 300 N·s | Balance gives up and the body goes limp |
 | `9` | `Die` over one second | Strength drains from the hands and feet inwards; `Dead`, then settled |
 | `0` | A shot to the head and `Die` at once | Limp on the spot |
@@ -24,10 +24,10 @@ contacts, its centre of mass, support and capture point.
 | `R` | Replaces the humanoid with a fresh one | |
 
 The humanoid has an animation graph built in code: a state machine whose states
-are a standing clip, `BalanceNode`, `StaggerNode`, `ShotNode`,
+are a standing clip, `BalanceNode`, `StaggerNode`,
 `DyingNode` and `LimpNode` over it, entered by the `Shot`, `Stagger` and `Death`
-messages and by the parameters `balance` and `falling`. `4` to `7` work from
-standing and bring their own balance, and any lost balance ends in a fall. `2`,
+messages and by the parameters `balance` and `falling`. A `Shot` (`4` to `7`) goes straight to the
+limp fall state, and any lost balance ends in a fall. `2`,
 `3` and `8` push a simulated part, so they do nothing until `1` or a shot has
 made the body physical.
 

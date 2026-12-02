@@ -1,7 +1,7 @@
 //! A character's physical body: the ragdoll asset and what is built from it.
 //!
 //! A [`CharacterRagdoll`] is driven bone by bone by the character's animation graph: nodes such as [`HoldNode`], [`LimpNode`], [`FlinchNode`],
-//! [`DyingNode`], [`BalanceNode`], [`StaggerNode`], and [`ShotNode`] write a [`PhysicsAmount`] and a [`MotorCommand`] for each
+//! [`DyingNode`], [`BalanceNode`] and [`StaggerNode`] write a [`PhysicsAmount`] and a [`MotorCommand`] for each
 //! bone in the graph's drive pass, and [`drive::drive_from_graph`] applies them each physics step. The graph hears
 //! what happens to the body through the [`messages`] the crate registers.
 
@@ -35,8 +35,6 @@ pub mod resolve;
 pub mod sandbox;
 /// What a character's body senses about itself: its support, centre of mass and coming impacts.
 pub mod sensing;
-/// How a gunshot reaction plays out, for the [`ShotNode`].
-pub mod shot;
 /// How a stumble plays out, for the [`StaggerNode`].
 pub mod stagger;
 #[cfg(feature = "test-support")]
@@ -56,7 +54,7 @@ pub use hit::{BodyHit, HitKind};
 pub use messages::{BodyDead, Death, Hit, PendingImpulses};
 pub use node::{
     BalanceNode, BalanceSettings, BalanceState, DyingNode, DyingState, FlinchNode, FlinchState,
-    Hindrance, HoldNode, HoldState, LimpNode, ShotNode, ShotState, StaggerNode, StaggerState,
+    Hindrance, HoldNode, HoldState, LimpNode, StaggerNode, StaggerState,
 };
 pub use overlap::PartOverlap;
 pub use plugin::RagdollPlugin;
@@ -64,6 +62,5 @@ pub use report::active_states;
 pub use resolve::{Landmarks, Limbs, RagdollError, ResolvedRagdoll};
 pub use sandbox::{Trial, TrialReport};
 pub use sensing::{BodySense, Impact, MassPoint};
-pub use shot::ShotSettings;
 pub use stagger::StaggerSettings;
 pub use view::{BodyInput, BodyView};

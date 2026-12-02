@@ -63,7 +63,7 @@ pub struct Death {
 
 impl AnimationMessage for Death {}
 
-/// Raised by a [`BalanceNode`](crate::node::BalanceNode), a [`StaggerNode`](crate::node::StaggerNode) or a [`ShotNode`](crate::node::ShotNode) once the body has stood still on its feet, and triggered on the character.
+/// Raised by a [`BalanceNode`](crate::node::BalanceNode) or a [`StaggerNode`](crate::node::StaggerNode) once the body has stood still on its feet, and triggered on the character.
 #[derive(Clone, Debug, Default, PartialEq, Reflect)]
 #[reflect(Default)]
 pub struct Steadied;
@@ -74,7 +74,7 @@ impl EntitySignal for Steadied {}
 
 impl AnimationMessage for Steadied {}
 
-/// Raised by a [`BalanceNode`](crate::node::BalanceNode), a [`StaggerNode`](crate::node::StaggerNode) or a [`ShotNode`](crate::node::ShotNode) once it has given up keeping the body on its feet, and triggered on the character.
+/// Raised by a [`BalanceNode`](crate::node::BalanceNode) or a [`StaggerNode`](crate::node::StaggerNode) once it has given up keeping the body on its feet, and triggered on the character.
 #[derive(Clone, Debug, Default, PartialEq, Reflect)]
 #[reflect(Default)]
 pub struct Toppled;

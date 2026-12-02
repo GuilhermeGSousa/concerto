@@ -712,7 +712,7 @@ raise:
 
 | Nodes | Raise |
 |---|---|
-| `BalanceNode`, `StaggerNode`, `ShotNode` | `Steadied` when the body stands still, `Toppled` when it gives up |
+| `BalanceNode`, `StaggerNode` | `Steadied` when the body stands still, `Toppled` when it gives up |
 | `FlinchNode` | `Recovered` once the flinch is over |
 | `DyingNode` | `BodyDead` once nothing is left |
 | `LimpNode` | `Rested` once the body has lain at rest for its `rest_seconds`, when set |
@@ -782,12 +782,7 @@ the behaviours raise:
 ```rust
 let machine = AnimationStateMachine::from_initial_state(name!("walk"), walk, |to| {
     to.to(name!("dying"), AnimationFSMTrigger::on_message::<Death>(), 0.1)
-        .to(name!("shot"), AnimationFSMTrigger::on_message::<Shot>(), 0.1);
-})
-.state(name!("shot"), shot, |to| {
-    to.to(name!("dying"), AnimationFSMTrigger::on_message::<Death>(), 0.0)
-        .to(name!("walk"), AnimationFSMTrigger::on_message::<Steadied>(), 0.4)
-        .to(name!("fall"), AnimationFSMTrigger::on_message::<Toppled>(), 0.0);
+        .to(name!("fall"), AnimationFSMTrigger::on_message::<Shot>(), 0.1);
 })
 .state(name!("fall"), fall, |to| {
     to.to(name!("dying"), AnimationFSMTrigger::on_message::<Death>(), 0.0);
@@ -799,13 +794,12 @@ let machine = AnimationStateMachine::from_initial_state(name!("walk"), walk, |to
 .build();
 ```
 
-where `walk` plays the locomotion, `shot` holds a `ShotNode`, `fall` and
+where `walk` plays the locomotion, `fall` and
 `dead` a `LimpNode`, and `dying` a `DyingNode`, each
 over a standing clip or the locomotion. A machine takes one transition a
 frame, its `OnMessage` transitions first and in order, so `Death` is listed
-before `Shot`: the bullet that kills sends both. For the same reason `Death`
-comes before `Steadied` and `Toppled` in the shot state, so a death sent on
-the frame the shot ends still wins. Transitions between two
+before `Shot`: the bullet that kills sends both. A shot body goes limp at
+once, so `Shot` moves the machine straight to the fall state. Transitions between two
 physical states can be instant, since nothing drawn changes; those to and
 from the walk blend the amount. Getting up is a transition too. A fallen state holds a `LimpNode` with
 `rest_seconds`, which raises `Rested` once the body has lain at rest that long.
@@ -933,27 +927,17 @@ a given severity surviving.
 
 #### Shot
 
-A flinch bends the upper body over legs that never move. `ShotNode` answers a
-gunshot with the whole body: the muscles at the wound give while balance
-catches the push. The game marks the hit:
+A flinch bends the upper body over legs that never move. A gunshot is a hit
+the game marks:
 
 ```rust
 cmd.trigger(BodyHit::new(character, part, point, impulse).shot());
 ```
 
-and the routing sends the graph a `Shot`. The node starts when it receives
-one, so a graph moves into a state holding it `OnMessage` for `Shot`. It
-embeds a balance, its `balance` settings. Its `settings`, a `ShotSettings`,
-say how the wound gives: the muscles of the struck part and the parts joined
-to it drop to `slack` of `stiffness` and `torque`, and are handed back to
-balance and the profile over `recover` seconds. The legs and the pelvis are
-balance's: a shot there slackens nothing, and the bullet's impulse alone moves
-them. Each further `Shot` slackens the muscles at its own wound.
-
-The node does not apply the bullet's impulse; the hit routing does. Nothing it
-does outlasts its state: a game that wants a limp or a guarded arm after the
-shot builds it, with a `HoldNode` for example. It raises `Steadied` when its
-balance settles and `Toppled` when it gives up.
+and the routing sends the graph a `Shot` and applies the bullet's impulse.
+No node answers it: the graph moves from any state on `OnMessage` of `Shot`
+into a state holding a `LimpNode`, and the shot body goes limp at once, as in
+the reaction graph above. Give the node `rest_seconds` to get it up again.
 
 #### Fall
 
