@@ -759,7 +759,11 @@ attribute read on bone 0 of the skeleton's `AnimationPlayer::attributes()`,
 gives `Synchronization` the larger of the two factors, and a missing one reads
 0. A `MotionMatchingNode` in `FromDrawnPose` mode sets it to 1 for as long as it
 plays, so a get-up's root motion moves a character whose own `data_factor` is
-0; transitions blend it, and `Adjustment` and `Clamp` ignore it. Inside a
+0; transitions blend it, and `Adjustment` and `Clamp` ignore it. While the
+capsule is `Carried` the character is put on it whatever its method, facing
+the way `Carried` holds; a `DataFactor` above 0 turns it by the root motion's
+yaw instead, so a get-up that starts while the body is still carried keeps its
+turn. Inside a
 `RetargetNode` it reaches the player because that node carries root bone
 attributes to its output's root bone. The average is of positions, taken once a
 frame, so at 0 and at 1 the character moves at the code's speed or the data's,
