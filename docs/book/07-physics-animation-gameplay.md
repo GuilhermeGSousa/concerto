@@ -2286,6 +2286,17 @@ to the containers above the node. `AnimationPlayer::for_each_state` also visits
 the nodes inside the inner graph, which is how motion matching's gizmos find a
 matcher under a retarget node.
 
+In `update`, `AnimationGraphContext::drawn_pose` gives a node the local pose the
+character's bones were last drawn with, read from their `Transform`s before the
+frame's update, such as the pose a ragdoll left. Inside the inner graph it is
+that pose run through a reverse `PoseRetarget`, from the target rig onto the
+source, which the node builds when it starts. The reverse solve gets none of
+the node's `goals` settings, and scales the root by the two rigs' root heights.
+This is how a motion matcher in `FromDrawnPose` mode, under the retarget node,
+matches a pose drawn on the player's skeleton against a database on the
+source's. Outside `update`, and for a player with no bones to read, there is no
+drawn pose.
+
 Every goal both rigs name is solved at weight 1 and softness 0 unless the
 node's `goals` say otherwise. Each `RetargetGoalSettings` in that list,
 added with `with_goal`, sets one goal's weight and softness, and a later entry

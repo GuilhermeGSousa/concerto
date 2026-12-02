@@ -520,6 +520,7 @@ graph that holds the node.
 | `blend_halflife` | inertialization halflife after a jump | 0.1 s |
 | `play_rate` | how fast the playhead advances, as a multiple of the database `rate` | 1 |
 | `play_rate_param` | the `Name` of a blackboard float param that multiplies `play_rate`; `None` (unset), a missing key or a value that isn't an `f32` leaves `play_rate` alone | `None` |
+| `mode` | a `MatchMode`: `Continuous` searches against the predicted trajectory as the node plays, `FromDrawnPose` matches the drawn pose once and plays one entry to its end | `Continuous` |
 
 `MotionMatchingNode::new(database)` takes the defaults, and every other field
 has a `with_<field>`:
@@ -600,8 +601,8 @@ events to the `AnimationFrame` after copying the state's frame into it.
 `MotionMatchingState` is the node's per-player state. Its fields are
 private: the step that advances it is its own method, which the node's `update`
 calls. Other crates read it
-through `is_initialised()`, `has_failed()`, `frame()`, `pose()`, `query()` and
-`last_query()`.
+through `is_initialised()`, `has_failed()`, `frame()`, `pose()`, `query()`,
+`last_query()`, `drawn_match()` and `is_finished()`.
 
 `MotionMatchingState::last_query()` is a `LastQuery`, kept by each search:
 `features` is the raw query vector, `frame` the database frame it copied its
@@ -634,6 +635,45 @@ pose at the end of its range.
 The root joint is written to the root bone's `Transform` like any other joint,
 relative to the simulation bone. Ground motion and yaw belong to the simulation
 bone, so what shows on the bone is the root's height, lean and offset from it.
+
+### Matching the drawn pose
+
+`MatchMode::FromDrawnPose` plays one match, such as a get-up from however a
+ragdoll lies:
+
+```rust
+let get_up = MotionMatchingNode::new(getup_database).with_mode(MatchMode::FromDrawnPose);
+```
+
+A fresh state, from `create_state` or `reset`, waits to match. On the first
+update with the database baked and its clips loaded, the node reads
+`AnimationGraphContext::drawn_pose`, the local pose the character was last
+drawn in, takes each database bone from it by bone id, builds the query with
+`FeatureQuery::from_pose` at rest, and runs one `search` with no playhead,
+leaving out the last `ignore_range_end` frames of each range. It starts at the
+frame found, with no inertialization, and that update does not advance it.
+Until the database and clips load it stays waiting and outputs nothing, so a
+state entered while they load still matches the pose drawn when they arrive.
+Inside a `RetargetNode` the drawn pose is retargeted onto the source skeleton
+first, so a database on one skeleton matches a character on another.
+
+It then plays that entry at the play rate with no further search, with root
+motion and clip events as in `Continuous`. At the entry's last frame it holds
+the frame and raises `ClipEnded` naming the entry's clip, once, inside the
+graph, so its state leaves on `OnMessage<ClipEnded>` as it does for a one-shot
+clip. With no drawn pose, a pose with a joint count other than the player
+skeleton's bone count, or a `from_pose` error, such as a database with a
+trajectory channel or a window other than 1, it plays the database's first
+frame and logs one warning naming the reason; it still ends with `ClipEnded`.
+A database it cannot play at all stops it, as in `Continuous`, and it raises
+`ClipEnded` naming the first entry's clip. It writes no `LastQuery`, since its
+query is in model space and `LastQuery` is in world space.
+
+`MotionMatchingState::drawn_match()` is a `DrawnMatch`: the `entry` it plays,
+its `clip_time` now and the match's `cost`, `None` when it fell back to the
+first frame; `is_finished()` says it reached the end. `graph_inspect` shows
+them on the node's live line, for example `entry 2 at 0.83 s, matched at cost
+0.412, finished`.
 
 ## Displacement
 

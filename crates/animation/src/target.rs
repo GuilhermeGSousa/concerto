@@ -18,6 +18,7 @@ use concerto_mesh::skeleton::{Skeleton, SkeletonComponent};
 
 use crate::{
     clip::{AnimationClip, ClipEventData},
+    evaluation::DrawnPose,
     event::Fired,
     graph::AnimationGraph,
     node::{CreateNodeInputs, EvaluateNodeInputs, UpdateNodeInputs},
@@ -114,7 +115,7 @@ pub fn update_animation_players(
     mut animation_players: Query<(Entity, &mut AnimationPlayer, Option<&SkeletonComponent>)>,
     mut root_bones: Query<&mut AnimationRootBone>,
     parents: Query<&ChildOf>,
-    transforms: Query<&Transform>,
+    transforms: Query<&'static Transform>,
     globals: Query<&GlobalTransform>,
     animation_graphs: Res<AssetStore<AnimationGraph>>,
     skeletons: Res<AssetStore<Skeleton>>,
@@ -136,6 +137,10 @@ pub fn update_animation_players(
                     &globals,
                 )
             });
+            let drawn = component.map_or(DrawnPose::Unavailable, |component| DrawnPose::Bones {
+                bones: component.bones(),
+                transforms: &transforms,
+            });
             animation_player.update(
                 entity,
                 delta_time,
@@ -143,6 +148,7 @@ pub fn update_animation_players(
                 skeleton,
                 root,
                 &inputs,
+                drawn,
             );
             if let Some(skeleton) = skeleton {
                 root_motion =
