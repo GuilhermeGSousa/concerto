@@ -15,6 +15,7 @@ use uuid::Uuid;
 
 use crate::{
     database::MotionDatabase,
+    displacement::DataFactor,
     simulation::TrajectorySample,
     state::{MotionMatchingState, Sources},
 };
@@ -266,7 +267,10 @@ impl AnimationNode for MotionMatchingNode {
         _pool: &mut FramePool,
         output: &mut AnimationFrame,
     ) {
-        state.write_output(output);
+        if state.write_output(output) && self.mode == MatchMode::FromDrawnPose {
+            let bones = output.len();
+            output.attributes_mut().channel_mut::<DataFactor>(bones)[0] = DataFactor(1.0);
+        }
         for event in state.fired() {
             output.push_event(*event);
         }

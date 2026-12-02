@@ -36,6 +36,8 @@ trait Channel: Send + Sync {
 
     fn freeze(&mut self);
 
+    fn copy_root_from(&mut self, other: &dyn Channel);
+
     fn blend(&mut self, self_weight: f32, other: Option<&dyn Channel>, other_weight: f32);
 
     fn blend_bone(
@@ -84,6 +86,15 @@ impl<A: PoseAttribute> Channel for Values<A> {
     fn copy_from(&mut self, other: &dyn Channel) {
         if let Some(other) = Self::of(Some(other)) {
             self.0.clone_from(&other.0);
+        }
+    }
+
+    fn copy_root_from(&mut self, other: &dyn Channel) {
+        if let (Some(mine), Some(theirs)) = (
+            self.0.first_mut(),
+            Self::of(Some(other)).and_then(|other| other.0.first()),
+        ) {
+            mine.clone_from(theirs);
         }
     }
 
@@ -181,6 +192,19 @@ impl PoseAttributes {
         for theirs in &other.channels {
             let index = self.open_like(theirs.as_ref());
             self.channels[index].copy_from(theirs.as_ref());
+        }
+    }
+
+    /// Sets the root bone's value of every attribute `other` carries to its root bone's value, over `bone_count` bones.
+    ///
+    /// The other bones keep what they hold, neutral for a channel `other` opens here.
+    pub fn copy_root_from(&mut self, other: &PoseAttributes, bone_count: usize) {
+        for theirs in &other.channels {
+            let index = match self.index_of(theirs.key()) {
+                Some(index) => index,
+                None => self.open(theirs.key(), bone_count, || theirs.empty()),
+            };
+            self.channels[index].copy_root_from(theirs.as_ref());
         }
     }
 

@@ -44,7 +44,9 @@ pub use definition::{
     JointAxis, MirrorAxis, MotionEntry, SimulationBoneSettings, SimulationFacing, TimeRange,
     TrajectorySettings,
 };
-pub use displacement::{Adjustment, CharacterDisplacement, CharacterLink, Clamp, Synchronization};
+pub use displacement::{
+    Adjustment, CharacterDisplacement, CharacterLink, Clamp, DataFactor, Synchronization,
+};
 pub use features::{
     reference_channels, BonePositions, BoneVelocities, TrajectoryDirections, TrajectoryPositions,
 };
