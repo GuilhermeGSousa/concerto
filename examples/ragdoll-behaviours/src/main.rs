@@ -63,8 +63,8 @@ const HELP: &str = "\
 1  balance: stand on its own feet
 2  push the chest (70 N.s)
 3  push and stagger
-4  shot: chest        5  shot: left thigh
-6  shot: both thighs  7  shot: left arm (a shot: limp)
+4  shot (limp): chest        5  shot (limp): left thigh
+6  shot (limp): both thighs  7  shot (limp): left arm
 8  hard push (300 N.s): the body falls
 9  die over one second
 0  head shot: dead at once
