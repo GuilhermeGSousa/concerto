@@ -40,8 +40,10 @@ impl Default for CharacterDisplacement {
 /// How far root motion places the character this frame, from 0 to 1, read on the root bone of the skeleton's player attributes.
 ///
 /// A [`Synchronization`] uses the larger of this and its own `data_factor`, so a graph state such as a
-/// get-up can let root motion move a character whose method would otherwise ignore it. A missing
-/// attribute reads 0, and transitions blend it linearly.
+/// get-up can let root motion move a character whose method would otherwise ignore it. While the
+/// character's capsule is `Carried`, any factor above 0 turns the character by the root motion's yaw,
+/// and its position stays on the capsule. A missing attribute reads 0, and transitions blend it
+/// linearly.
 ///
 /// `apply_character_displacement` reads the attributes the player evaluated last frame, so the
 /// factor trails the root motion by one frame.
