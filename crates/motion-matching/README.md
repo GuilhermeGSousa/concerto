@@ -743,7 +743,14 @@ numbers in the old variant.
 | `Adjustment` | The character moves by root motion and is damped towards the capsule. | The capsule stops. The character keeps going on its root motion, pulled back only as far as the ratios allow. |
 | `Clamp` | The character moves by root motion and is kept within reach of the capsule. | The capsule stops, and the character stops within `max_distance` of it. |
 
-`data_factor` is clamped to 0..=1. The average is of positions, taken once a
+`data_factor` is clamped to 0..=1. A graph can raise it: `DataFactor`, a pose
+attribute read on bone 0 of the skeleton's `AnimationPlayer::attributes()`,
+gives `Synchronization` the larger of the two factors, and a missing one reads
+0. A `MotionMatchingNode` in `FromDrawnPose` mode sets it to 1 for as long as it
+plays, so a get-up's root motion moves a character whose own `data_factor` is
+0; transitions blend it, and `Adjustment` and `Clamp` ignore it. Inside a
+`RetargetNode` it reaches the player because that node carries root bone
+attributes to its output's root bone. The average is of positions, taken once a
 frame, so at 0 and at 1 the character moves at the code's speed or the data's,
 and between them its speed depends on the frame rate and is not the same average
 of the two speeds.
