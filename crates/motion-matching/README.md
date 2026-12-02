@@ -762,10 +762,14 @@ gives `Synchronization` the larger of the two factors, and a missing one reads
 0. A `MotionMatchingNode` in `FromDrawnPose` mode sets it to 1 for as long as it
 plays, so a get-up's root motion moves a character whose own `data_factor` is
 0; transitions blend it, and `Adjustment` and `Clamp` ignore it. While the
-capsule is `Carried` the character is put on it whatever its method, facing
-the way `Carried` holds; a `DataFactor` above 0 turns it by the root motion's
-yaw instead, so a get-up that starts while the body is still carried keeps its
-turn. Inside a
+capsule is `Carried`, whatever the method, a `DataFactor` above 0 moves the
+character by the root motion's ground translation and yaw, at the capsule's
+height, so a get-up moves it from the start of its fade while the body is still
+carried; at 0 it is put on the capsule, facing the way `Carried` holds. When
+the carry ends the capsule restarts its springs from the character's yaw and
+stays where it was carried to, and a `Synchronization` at the get-up's factor
+of 1 pulls it to the character; the transition back to the locomotion blends the
+factor to the method's own. Inside a
 `RetargetNode` it reaches the player because that node carries root bone
 attributes to its output's root bone. The average is of positions, taken once a
 frame, so at 0 and at 1 the character moves at the code's speed or the data's,

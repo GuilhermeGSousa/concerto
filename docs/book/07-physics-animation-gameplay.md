@@ -815,13 +815,16 @@ body was drawn in and plays that get-up. A `StandingNode` over it raises `Stood`
 once the get-up has stood up, hips high and trunk upright, and the state leaves on `Stood`, with `ClipEnded`
 for a get-up that never stands; the transition's blend cross-fades the amount
 out.
-The get-up sets `DataFactor` 1 on the root bone. While the pelvis has an
-amount the capsule is carried and the character stays on it, but a
-`DataFactor` above 0 turns the character by the clip's root motion, so the
-get-up's turn is not lost during that blend; a limp body, at 0, faces the way
-`Carried` holds. Once the amount reaches 0 the capsule is let go, and the
-factor lets the root motion move a character whose `Synchronization` would
-otherwise ignore it; the transition out blends it back to 0.
+The get-up sets `DataFactor` 1 on the root bone. A limp body, at 0, sits on its
+carried capsule and faces the way `Carried` holds. A `DataFactor` above 0 moves
+the character by the get-up's root motion, in ground translation and yaw, from
+the start of the fade, while the capsule is still carried. That root motion is
+the simulation bone's own movement: the pose is drawn under it, so a body that
+rolls as it rises turns with the bone rather than spinning in place. Once the
+amount reaches 0 the capsule is let go where the body left it and catches up
+with the character, pulled by a `Synchronization` the factor holds at 1, and
+the transition out to the locomotion blends the factor back to 0, returning the
+character to its own synchronization.
 
 The `ragdoll-behaviours` and `ragdoll-test` examples build such a graph in
 code with every behaviour.
