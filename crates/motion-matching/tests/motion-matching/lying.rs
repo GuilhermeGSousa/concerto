@@ -55,6 +55,25 @@ pub(crate) fn lying_skeleton() -> Skeleton {
     .unwrap()
 }
 
+pub(crate) fn tall_lying_skeleton() -> Skeleton {
+    let short = lying_skeleton();
+    Skeleton::new(
+        short.inverse_bindposes.to_vec(),
+        short.parents.to_vec(),
+        short.names.to_vec(),
+        short
+            .rest_pose
+            .iter()
+            .map(|joint| JointPose {
+                translation: joint.translation * 1.2,
+                ..joint.clone()
+            })
+            .collect(),
+        (11..=15).map(Uuid::from_u128).collect(),
+    )
+    .unwrap()
+}
+
 pub(crate) fn lying_clip() -> AnimationClip {
     let lies = [
         Quat::from_rotation_x(-FRAC_PI_2),

@@ -48,8 +48,8 @@ pub use displacement::{Adjustment, CharacterDisplacement, CharacterLink, Clamp, 
 pub use features::{
     reference_channels, BonePositions, BoneVelocities, TrajectoryDirections, TrajectoryPositions,
 };
-pub use node::MotionMatchingNode;
+pub use node::{MatchMode, MotionMatchingNode};
 pub use plugin::MotionMatchingPlugin;
 pub use query::{FeatureQuery, PoseQuery, PoseSample};
 pub use simulation::{CharacterSimulation, DesiredMotion, TrajectorySample};
-pub use state::{LastQuery, MotionMatchingState};
+pub use state::{DrawnMatch, LastQuery, MotionMatchingState};

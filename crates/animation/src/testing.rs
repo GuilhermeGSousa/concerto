@@ -12,7 +12,7 @@ use glam::Affine3A;
 use crate::{
     blackboard::AnimationBlackboard,
     clip::AnimationClip,
-    evaluation::{AnimationGraphContext, RootBone},
+    evaluation::{AnimationGraphContext, DrawnPose, RootBone},
     graph::AnimationGraph,
     mask::BoneMask,
     node::{CreateNodeInputs, EvaluateNodeInputs, UpdateNodeInputs},
@@ -120,7 +120,15 @@ impl Walks {
         let inputs = state
             .get(&self.world)
             .expect("a test walk fetches its inputs");
-        player.update(self.entity, delta_time, self.graphs(), None, None, &inputs);
+        player.update(
+            self.entity,
+            delta_time,
+            self.graphs(),
+            None,
+            None,
+            &inputs,
+            DrawnPose::Unavailable,
+        );
     }
 
     pub(crate) fn advance_with(
@@ -141,6 +149,7 @@ impl Walks {
             Some(skeleton),
             root,
             &inputs,
+            DrawnPose::Unavailable,
         );
     }
 
@@ -287,6 +296,7 @@ fn walk<K: 'static, R>(
         drive_raised: &[],
         raised: Vec::new(),
         entity,
+        drawn: DrawnPose::Unavailable,
     };
     f(&mut context)
 }

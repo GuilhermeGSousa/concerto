@@ -19,7 +19,7 @@ use glam::{Affine3A, Vec2, Vec3};
 use crate::{
     attribute::PoseAttributes,
     blackboard::AnimationBlackboard,
-    evaluation::{AnimationGraphContext, DriveContext, RaisedMessage, RootBone},
+    evaluation::{AnimationGraphContext, DrawnPose, DriveContext, RaisedMessage, RootBone},
     graph::{AnimationGraph, AnimationGraphState, AnimationNodeIndex, NodeVisit},
     message::{AnimationMessage, is_animation_message},
     node::{AnimationNode, ErasedAnimationNode, NodeState},
@@ -145,6 +145,7 @@ impl AnimationPlayer {
             drive_raised: &[],
             raised: Vec::new(),
             entity,
+            drawn: DrawnPose::Unavailable,
         };
         let bone_ids = skeleton.map_or(&[][..], |skeleton| &skeleton.bone_ids);
         let mut context = DriveContext {
@@ -307,6 +308,7 @@ impl AnimationPlayer {
             drive_raised: &[],
             raised: Vec::new(),
             entity,
+            drawn: DrawnPose::Unavailable,
         };
         self.graph_state
             .initialize(animation_graph, graphs, &context);
@@ -322,6 +324,7 @@ impl AnimationPlayer {
         skeleton: Option<&Skeleton>,
         root: Option<RootBone>,
         inputs: &Inputs<'_, '_>,
+        drawn: DrawnPose<'_>,
     ) {
         self.root = root;
         let mut context = AnimationGraphContext {
@@ -334,6 +337,7 @@ impl AnimationPlayer {
             drive_raised: &self.drive_raised,
             raised: Vec::new(),
             entity,
+            drawn,
         };
         self.graph_state.update(delta_time, graphs, &mut context);
         let mut raised = context.into_raised();
@@ -363,6 +367,7 @@ impl AnimationPlayer {
             drive_raised: &[],
             raised: Vec::new(),
             entity,
+            drawn: DrawnPose::Unavailable,
         };
         self.graph_state
             .root_motion(graphs, &context, &skeleton.bone_ids)
@@ -403,6 +408,7 @@ impl AnimationPlayer {
             drive_raised: &[],
             raised: Vec::new(),
             entity,
+            drawn: DrawnPose::Unavailable,
         };
 
         self.frame_pool.set_rest(rest_pose);
