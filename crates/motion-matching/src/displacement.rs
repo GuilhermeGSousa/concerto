@@ -41,9 +41,11 @@ impl Default for CharacterDisplacement {
 ///
 /// A [`Synchronization`] uses the larger of this and its own `data_factor`, so a graph state such as a
 /// get-up can let root motion move a character whose method would otherwise ignore it. While the
-/// character's capsule is `Carried`, any factor above 0 turns the character by the root motion's yaw,
-/// and its position stays on the capsule. A missing attribute reads 0, and transitions blend it
-/// linearly.
+/// character's capsule is `Carried`, any factor above 0 moves the character by the root motion, in
+/// ground translation and yaw, so a get-up moves it from the start of its fade; at 0 it sits on the
+/// capsule. When the carry ends the capsule catches up with the character, and the transition out of
+/// the get-up blends the factor back to the method's own. A missing attribute reads 0, and
+/// transitions blend it linearly.
 ///
 /// `apply_character_displacement` reads the attributes the player evaluated last frame, so the
 /// factor trails the root motion by one frame.
