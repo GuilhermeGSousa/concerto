@@ -1,7 +1,6 @@
 use concerto_animation::{
     clip::AnimationClip,
     evaluation::AnimationGraphContext,
-    message::AnimationMessage,
     node::{AnimationNode, EditorAnimationNode, ReflectAnimationNode},
     param::Param,
     pose::{AnimationFrame, EvaluatedFrame, FramePool, RootMotion, WeightedMotion},
@@ -76,7 +75,7 @@ pub enum MatchMode {
     #[default]
     Continuous,
     /// On entering its state, matches the drawn pose once, plays that entry to its end and
-    /// raises `ClipEnded`; it raises [`Stood`] on the first frame it plays that stands.
+    /// raises `ClipEnded`.
     ///
     /// The query is built from
     /// [`AnimationGraphContext::drawn_pose`] with [`FeatureQuery::from_pose`](crate::query::FeatureQuery::from_pose),
@@ -90,18 +89,6 @@ pub enum MatchMode {
     /// ends. Inside a `RetargetNode` the inner skeleton always exists.
     FromDrawnPose,
 }
-
-/// Raised by a [`MotionMatchingNode`] in [`MatchMode::FromDrawnPose`] once the pose it plays stands, once per match.
-///
-/// It stands when the database's position joint is at 85 % of its rest height or higher and
-/// rising slower than 0.15 m/s, as [`MotionDatabase::stands_at`](crate::MotionDatabase::stands_at)
-/// says. A get-up in a long take leaves its state on it, where `ClipEnded` would wait for the
-/// take's end.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
-#[reflect(Default)]
-pub struct Stood;
-
-impl AnimationMessage for Stood {}
 
 /// Plays a motion database, jumping to the frame whose features best match the character's predicted trajectory.
 ///

@@ -51,7 +51,7 @@ pub use features::{
     reference_channels, BoneDirections, BonePositions, BoneVelocities, TrajectoryDirections,
     TrajectoryPositions,
 };
-pub use node::{MatchMode, MotionMatchingNode, Stood};
+pub use node::{MatchMode, MotionMatchingNode};
 pub use plugin::MotionMatchingPlugin;
 pub use query::{FeatureQuery, PoseQuery, PoseSample};
 pub use simulation::{CharacterSimulation, DesiredMotion, TrajectorySample};

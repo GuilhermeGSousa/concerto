@@ -527,7 +527,7 @@ graph that holds the node.
 | `blend_halflife` | inertialization halflife after a jump | 0.1 s |
 | `play_rate` | how fast the playhead advances, as a multiple of the database `rate` | 1 |
 | `play_rate_param` | the `Name` of a blackboard float param that multiplies `play_rate`; `None` (unset), a missing key or a value that isn't an `f32` leaves `play_rate` alone | `None` |
-| `mode` | a `MatchMode`: `Continuous` searches against the predicted trajectory as the node plays, `FromDrawnPose` matches the drawn pose once, plays one entry to its end, and raises `Stood` once its pose stands | `Continuous` |
+| `mode` | a `MatchMode`: `Continuous` searches against the predicted trajectory as the node plays, `FromDrawnPose` matches the drawn pose once and plays one entry to its end | `Continuous` |
 
 `MotionMatchingNode::new(database)` takes the defaults, and every other field
 has a `with_<field>`:
@@ -681,15 +681,6 @@ frame and logs one warning naming the reason; it still ends with `ClipEnded`.
 A database it cannot play at all stops it, as in `Continuous`, and it raises
 `ClipEnded` naming the first entry's clip. It writes no `LastQuery`, since its
 query is in model space and `LastQuery` is in world space.
-
-On the first frame it plays that stands, it also raises `Stood`, once per
-match, inside the graph. A frame stands when the database's position joint is
-at 85 % of its rest-pose height or higher, measured above the simulation bone,
-and rising slower than 0.15 m/s (`MotionDatabase::stands_at`). A get-up state
-leaves on `OnMessage<Stood>`, so a database can hold one long take and the
-get-up ends when the body stands rather than at the take's end; `ClipEnded`
-still ends a get-up that never stands. The node checks the frame it plays each
-update, so one update that steps over the whole standing stretch misses it.
 
 `MotionMatchingState::drawn_match()` is a `DrawnMatch`: the `entry` it plays,
 its `clip_time` now and the match's `cost`, `None` when it fell back to the

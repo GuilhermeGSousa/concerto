@@ -20,7 +20,7 @@ use uuid::Uuid;
 use crate::{
     channel::BodyMotion,
     database::{BakeError, MotionDatabase},
-    node::{trajectory_key, MotionMatchingNode, MotionMatchingTrajectory, Stood},
+    node::{trajectory_key, MotionMatchingNode, MotionMatchingTrajectory},
     query::{FeatureQuery, PoseSample},
     simulation::TrajectorySample,
 };
@@ -86,7 +86,6 @@ pub struct MotionMatchingState {
     fired: Vec<FiredEvent>,
     drawn_match: Option<DrawnMatch>,
     finished: bool,
-    stood: bool,
 }
 
 impl MotionMatchingState {
@@ -119,7 +118,6 @@ impl MotionMatchingState {
             fired: Vec::new(),
             drawn_match: None,
             finished: false,
-            stood: false,
         }
     }
 
@@ -606,14 +604,6 @@ impl MotionMatchingState {
             matched.clip_time = clip_time;
         }
         let entry = matched.entry;
-        if !self.stood
-            && database
-                .stands_at(self.frame, sources.skeleton, &sources.clips)
-                .map_err(|error| error.to_string())?
-        {
-            self.stood = true;
-            context.raise_in_graph(Stood);
-        }
         let last = database
             .range_of(self.frame)
             .is_some_and(|range| self.frame + 1 == range.end);

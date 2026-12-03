@@ -97,17 +97,6 @@ pub(crate) fn lying_clip() -> AnimationClip {
     clip.add_channel(
         Uuid::from_u128(2),
         AnimationChannel::new(
-            vec![0.0, 1.0, 1.5, 2.0, 2.5, 3.0],
-            AnimationChanelOutput::Translation(
-                [0.25, 0.25, 0.9, 0.9, 0.25, 0.25]
-                    .map(|height| Vec3::new(0.0, height, 0.0))
-                    .to_vec(),
-            ),
-        ),
-    );
-    clip.add_channel(
-        Uuid::from_u128(2),
-        AnimationChannel::new(
             times,
             AnimationChanelOutput::Rotation(
                 lies.iter()

@@ -265,7 +265,7 @@ fn check_window(name: &'static str, window: usize) -> Result<(), BakeError> {
     Ok(())
 }
 
-pub(crate) fn find_joint(skeleton: &Skeleton, joint: JointName) -> Result<usize, BakeError> {
+fn find_joint(skeleton: &Skeleton, joint: JointName) -> Result<usize, BakeError> {
     skeleton
         .bone_index(joint.0)
         .ok_or_else(|| BakeError::MissingJoint(joint.0.to_string()))

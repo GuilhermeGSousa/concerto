@@ -21,7 +21,7 @@ use crate::{
     features::{
         BoneDirections, BonePositions, BoneVelocities, TrajectoryDirections, TrajectoryPositions,
     },
-    node::{MatchMode, MotionMatchingNode, MotionMatchingTrajectory, Stood},
+    node::{MatchMode, MotionMatchingNode, MotionMatchingTrajectory},
     simulation::{CharacterSimulation, DesiredMotion, TrajectorySample},
     systems::{
         apply_character_displacement, drive_body, publish_trajectory, restart_released_simulation,
@@ -56,7 +56,6 @@ impl Plugin for MotionMatchingPlugin {
             .register_type::<MotionMatchingTrajectory>()
             .register_type::<MatchMode>()
             .register_animation_node::<MotionMatchingNode>()
-            .register_animation_message::<Stood>()
             .add_listener(restart_released_simulation)
             .add_system(FixedUpdate, drive_body)
             .add_system(LateFixedUpdate, publish_trajectory.after(step_simulation))

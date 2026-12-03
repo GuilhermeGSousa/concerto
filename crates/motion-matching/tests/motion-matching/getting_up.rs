@@ -29,7 +29,7 @@ use concerto_foundation::{
 };
 use concerto_mesh::{skeleton::SkeletonComponent, JointPose, Skeleton};
 use concerto_motion_matching::{
-    DataFactor, MatchMode, MotionDatabase, MotionMatchingNode, MotionMatchingPlugin, Stood,
+    DataFactor, MatchMode, MotionDatabase, MotionMatchingNode, MotionMatchingPlugin,
 };
 use concerto_name::{name, Name};
 use glam::{Mat4, Vec3};
@@ -48,10 +48,6 @@ fn idle() -> Name {
 
 fn getting_up() -> Name {
     name!("getting_up")
-}
-
-fn ended() -> Name {
-    name!("ended")
 }
 
 fn rig(skeleton: AssetHandle<Skeleton>) -> RetargetRig {
@@ -171,21 +167,17 @@ impl Stage {
             &mut app,
             AnimationGraph::from_node(AnimationClipNode::new(standing)),
         );
-        let machine =
-            AnimationStateMachine::from_initial_state(idle(), standing.clone(), |transition| {
-                transition.to(
-                    getting_up(),
-                    AnimationFSMTrigger::on_bool(name!("get_up"), true),
-                    0.0,
-                );
-            })
-            .state(getting_up(), retargeted, |transition| {
-                transition
-                    .to(idle(), AnimationFSMTrigger::on_message::<Stood>(), 0.0)
-                    .to(ended(), AnimationFSMTrigger::on_message::<ClipEnded>(), 0.0);
-            })
-            .state(ended(), standing, |_| {})
-            .build();
+        let machine = AnimationStateMachine::from_initial_state(idle(), standing, |transition| {
+            transition.to(
+                getting_up(),
+                AnimationFSMTrigger::on_bool(name!("get_up"), true),
+                0.0,
+            );
+        })
+        .state(getting_up(), retargeted, |transition| {
+            transition.to(idle(), AnimationFSMTrigger::on_message::<ClipEnded>(), 0.0);
+        })
+        .build();
         let machine = graph(&mut app, AnimationGraph::from_node(machine));
         Self {
             app,
@@ -350,7 +342,7 @@ impl Stage {
 }
 
 #[test]
-fn a_drawn_pose_is_matched_once_on_entering_and_plays_until_it_stands_or_its_entry_ends() {
+fn a_drawn_pose_is_matched_once_on_entering_and_its_entry_plays_to_its_end() {
     let mut stage = Stage::new();
     let late = stage.spawn(5);
     let lying = stage.spawn(5);
@@ -380,41 +372,17 @@ fn a_drawn_pose_is_matched_once_on_entering_and_plays_until_it_stands_or_its_ent
     let matched = stage.played(&lying);
     assert!(matched.cost.is_some());
     assert_eq!(stage.data_factor(&lying), 1.0, "it asks for root motion");
-    stage.advance(0.4);
+    let to_end = stage.seconds_to_end(matched.frame);
+    stage.advance(to_end - 0.05);
     assert!(
         stage.in_state(&lying, getting_up()),
-        "the get-up plays while the hips rise"
+        "the get-up plays until its entry's last frame"
     );
-    let travel = stage.simulation_travel(matched.frame, 0.4);
+    let travel = stage.simulation_travel(matched.frame, to_end - 0.05);
     assert!(
         stage.root_motion(&lying).translation.distance(travel) < NEAR,
         "the get-up moves the root as its simulation bone travels, read from the way that bone faces: {:?} for {travel:?}",
         stage.root_motion(&lying).translation
-    );
-    stage.advance(0.2);
-    stage.advance(0.0);
-    assert!(
-        stage.in_state(&lying, idle()),
-        "Stood leaves the state once the hips stand still at standing height, before the entry's end"
-    );
-    assert_eq!(
-        stage.data_factor(&lying),
-        0.0,
-        "back in idle it asks for none"
-    );
-
-    let drawn = stage.lay(&lying, 75);
-    stage.get_up(&lying, true);
-    stage.advance(0.0);
-    stage.get_up(&lying, false);
-    assert!(stage.in_state(&lying, getting_up()));
-    assert_near(stage.played_hips(&lying), drawn, "on entering again");
-    let frame = stage.played(&lying).frame;
-    let to_end = stage.seconds_to_end(frame);
-    stage.advance(to_end - 0.05);
-    assert!(
-        stage.in_state(&lying, getting_up()),
-        "a get-up that never stands plays until its entry's last frame"
     );
     stage.advance(0.1);
     assert_eq!(
@@ -424,9 +392,21 @@ fn a_drawn_pose_is_matched_once_on_entering_and_plays_until_it_stands_or_its_ent
     );
     stage.advance(0.0);
     assert!(
-        stage.in_state(&lying, ended()),
+        stage.in_state(&lying, idle()),
         "ClipEnded at the entry's end leaves the state"
     );
+    assert_eq!(
+        stage.data_factor(&lying),
+        0.0,
+        "back in idle it asks for none"
+    );
+
+    let drawn = stage.lay(&lying, 60);
+    stage.get_up(&lying, true);
+    stage.advance(0.0);
+    stage.get_up(&lying, false);
+    assert!(stage.in_state(&lying, getting_up()));
+    assert_near(stage.played_hips(&lying), drawn, "on entering again");
 
     stage.get_up(&bodiless, true);
     stage.advance(0.0);
@@ -440,5 +420,5 @@ fn a_drawn_pose_is_matched_once_on_entering_and_plays_until_it_stands_or_its_ent
     let to_end = stage.seconds_to_end(0);
     stage.advance(to_end + 0.1);
     stage.advance(0.0);
-    assert!(!stage.in_state(&bodiless, getting_up()), "and still leaves");
+    assert!(stage.in_state(&bodiless, idle()), "and still ends");
 }
