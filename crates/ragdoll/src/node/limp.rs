@@ -1,4 +1,5 @@
 use concerto_animation::{
+    attribute::PoseAttribute,
     evaluation::{AnimationGraphContext, DriveContext},
     node::{AnimationNode, EditorAnimationNode, InputSlots, ReflectAnimationNode},
     pose::{AnimationFrame, EvaluatedFrame, FramePool},
@@ -22,11 +23,19 @@ use crate::{
 /// [`MotorCommand`] that covers it with a torque limit of 0; its evaluate
 /// passes the pose through. With `rest_seconds` set it raises [`Rested`] once
 /// the body has been at rest for that long, counted from the state's entry.
+///
+/// With `fade_seconds` set the motors give out over that long instead of at
+/// once: the limp command's cover rises from 0 to 1 over the seconds from the
+/// state's entry, so the strength that held each part before, the incoming
+/// command's or else the character's strength profile's, falls linearly to
+/// nothing.
 #[derive(Clone, Debug, Default, PartialEq, Reflect, Serialize, Deserialize)]
 #[reflect(AnimationNode, Default)]
 pub struct LimpNode {
     /// The seconds the body stays at rest before the node raises [`Rested`]; never raises it when `None`.
     pub rest_seconds: Option<f32>,
+    /// The seconds over which the motors give out from the state's entry; they are off at once when `None`.
+    pub fade_seconds: Option<f32>,
 }
 
 impl LimpNode {
@@ -35,11 +44,18 @@ impl LimpNode {
         self.rest_seconds = Some(seconds);
         self
     }
+
+    /// This node, letting the motors give out over `seconds` from the state's entry.
+    pub fn with_fade_seconds(mut self, seconds: f32) -> Self {
+        self.fade_seconds = Some(seconds);
+        self
+    }
 }
 
-/// A [`LimpNode`]'s state: the seconds the body has lain at rest and whether it has raised [`Rested`].
+/// A [`LimpNode`]'s state: the seconds since entry and at rest, and whether it has raised [`Rested`].
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct LimpState {
+    elapsed: f32,
     resting: f32,
     raised: bool,
 }
@@ -50,6 +66,14 @@ impl LimpState {
         let reached = !self.raised && self.resting >= rest_seconds;
         self.raised |= reached;
         reached
+    }
+
+    fn limp_share(&mut self, dt: f32, fade_seconds: Option<f32>) -> f32 {
+        self.elapsed += dt;
+        match fade_seconds {
+            Some(seconds) if seconds > 0.0 => (self.elapsed / seconds).min(1.0),
+            _ => 1.0,
+        }
     }
 }
 
@@ -104,6 +128,7 @@ impl AnimationNode for LimpNode {
         {
             context.raise(Rested);
         }
+        let share = state.limp_share(context.delta_time(), self.fade_seconds);
         let bone_count = skeleton.bone_count();
         let attributes = output.attributes_mut();
         let amounts = attributes.channel_mut::<PhysicsAmount>(bone_count);
@@ -122,7 +147,7 @@ impl AnimationNode for LimpNode {
             } else {
                 body.animated_target(part)
             };
-            *command = MotorCommand {
+            let limp = MotorCommand {
                 cover: 1.0,
                 target,
                 stiffness: command.stiffness,
@@ -131,6 +156,11 @@ impl AnimationNode for LimpNode {
                 force: Vec3::ZERO,
                 torque: Vec3::ZERO,
             };
+            if share < 1.0 {
+                command.blend(1.0 - share, &limp, share);
+            } else {
+                *command = limp;
+            }
         }
     }
 

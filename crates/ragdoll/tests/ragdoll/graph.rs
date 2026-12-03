@@ -48,6 +48,8 @@ const STRIDE: f32 = 0.025;
 const FADE: f32 = 0.25;
 const BLEND: f32 = 0.3;
 const LIMP_BLEND: f32 = 0.5;
+const LIMP_FADE: f32 = 2.0;
+const FIXED_STEP: f32 = 1.0 / 30.0;
 const LEFT_LEG: [&str; 3] = ["thigh_l", "calf_l", "foot_l"];
 
 struct Swing {
@@ -165,6 +167,10 @@ impl Stage {
             &clip,
         ));
         let limp = server.add(over_clip(LimpNode::default(), &clip));
+        let fading = server.add(over_clip(
+            LimpNode::default().with_fade_seconds(LIMP_FADE),
+            &clip,
+        ));
         let machine =
             AnimationStateMachine::from_initial_state(name!("walk"), walk.clone(), |to| {
                 to.to(
@@ -175,6 +181,11 @@ impl Stage {
                 .to(
                     name!("limp"),
                     AnimationFSMTrigger::on_bool(name!("limp"), true),
+                    LIMP_BLEND,
+                )
+                .to(
+                    name!("fading"),
+                    AnimationFSMTrigger::on_bool(name!("fade"), true),
                     LIMP_BLEND,
                 );
             })
@@ -189,6 +200,13 @@ impl Stage {
                 to.to(
                     name!("walk"),
                     AnimationFSMTrigger::on_bool(name!("limp"), false),
+                    LIMP_BLEND,
+                );
+            })
+            .state(name!("fading"), fading, |to| {
+                to.to(
+                    name!("walk"),
+                    AnimationFSMTrigger::on_bool(name!("fade"), false),
                     LIMP_BLEND,
                 );
             })
@@ -564,6 +582,40 @@ fn a_graph_holds_and_lets_go_of_the_body_per_limb_and_never_cuts() {
     stage.fade_until(|amounts| amounts.iter().all(|amount| *amount <= 0.0));
     stage.walk(3);
     stage.assert_animated("after the limp body blended back");
+
+    stage.player_mut().set_bool_param(name!("fade"), true);
+    stage.fade_until(|amounts| amounts.iter().all(|amount| *amount >= 1.0));
+    let mut before = stage.command("thigh_l").cover;
+    assert!(
+        before < 0.9,
+        "a limp node with a fade has not let go of the thigh when the cross-fade ends, its cover is {before}"
+    );
+    for _ in 0..300 {
+        if before >= 1.0 {
+            break;
+        }
+        let delta = stage.frame();
+        let command = stage.command("thigh_l");
+        assert!(
+            command.cover >= before
+                && command.cover - before <= (delta + FIXED_STEP) / LIMP_FADE + 0.01,
+            "the limp cover rises over its fade, it went from {before} to {} in {delta} s",
+            command.cover
+        );
+        assert_eq!(
+            command.torque_limit, 0.0,
+            "the share the fading limp covers has its motor off, it asked {command:?}"
+        );
+        before = command.cover;
+    }
+    assert_eq!(
+        before, 1.0,
+        "the faded limp covers the thigh wholly, its cover is {before}"
+    );
+    stage.player_mut().set_bool_param(name!("fade"), false);
+    stage.fade_until(|amounts| amounts.iter().all(|amount| *amount <= 0.0));
+    stage.walk(3);
+    stage.assert_animated("after the faded limp body blended back");
 
     stage.player_mut().set_bool_param(name!("hold"), true);
     stage.walk(20);

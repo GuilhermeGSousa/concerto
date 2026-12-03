@@ -745,7 +745,12 @@ with a torque limit of 0, keeping the stiffness its input asked for so a motor
 taking hold again does not jump. Its `rest_seconds`, `None` by default, is
 the seconds the body must lie at rest, on top of the body's own `at_rest`
 (every part slower than 0.2 m/s for half a second), before it raises `Rested`
-once; each entry into the state counts again. Cross-fading into a state with it and back
+once; each entry into the state counts again. Its `fade_seconds`, `None` by
+default, lets the motors give out over that many seconds from the state's
+entry instead of at once: the limp command's cover rises from 0 to 1, so the
+strength that held each part before (the incoming command's, or else the
+character's strength profile's, holding it to the animation) falls linearly
+to nothing. Cross-fading into a state with it and back
 out blends the body down and up again without a cut.
 
 `FlinchNode` is a flinch: its `profile` (`flinch`), `dip`, `neighbour_dip`,
