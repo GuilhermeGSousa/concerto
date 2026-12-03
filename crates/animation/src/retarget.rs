@@ -1331,6 +1331,7 @@ impl Running {
             raised: Vec::new(),
             entity: context.entity,
             drawn: DrawnPose::Unavailable,
+            weight: context.weight,
         }
     }
 

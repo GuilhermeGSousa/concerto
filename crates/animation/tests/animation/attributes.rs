@@ -95,6 +95,25 @@ impl PoseAttribute for DriveWeight {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+struct UpdateWeight(f32);
+
+impl PoseAttribute for UpdateWeight {
+    fn neutral() -> Self {
+        UpdateWeight(0.0)
+    }
+
+    fn blend(&mut self, _: f32, other: &Self, _: f32) {
+        self.0 = self.0.max(other.0);
+    }
+}
+
+#[derive(Default)]
+struct Played {
+    elapsed: f32,
+    weight: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 struct Push {
     target: f32,
     force: f32,
@@ -171,29 +190,30 @@ impl SetAmount {
 }
 
 impl AnimationNode for SetAmount {
-    type State = f32;
+    type State = Played;
     type CreateInput = ();
     type UpdateInput = ();
     type EvaluateInput = ();
     type DriveInput = ();
 
-    fn create_state(&self, _: &(), _: &AnimationGraphContext<'_>) -> f32 {
-        0.0
+    fn create_state(&self, _: &(), _: &AnimationGraphContext<'_>) -> Played {
+        Played::default()
     }
 
     fn update(
         &self,
-        elapsed: &mut f32,
+        played: &mut Played,
         delta_time: f32,
         _: &(),
-        _: &mut AnimationGraphContext<'_>,
+        context: &mut AnimationGraphContext<'_>,
     ) {
-        *elapsed += delta_time;
+        played.elapsed += delta_time;
+        played.weight = context.weight();
     }
 
     fn evaluate(
         &self,
-        elapsed: &mut f32,
+        played: &mut Played,
         _: &(),
         _: &AnimationGraphContext<'_>,
         _: &[Uuid],
@@ -204,12 +224,12 @@ impl AnimationNode for SetAmount {
         if let Some(input) = evaluated_inputs.first() {
             output.copy_from(&input.frame);
         }
-        self.write(*elapsed, output);
+        self.write(played.elapsed, output);
     }
 
     fn drive(
         &self,
-        elapsed: &mut f32,
+        played: &mut Played,
         _: &(),
         context: &mut DriveContext<'_>,
         bone_ids: &[Uuid],
@@ -220,7 +240,7 @@ impl AnimationNode for SetAmount {
         if let Some(input) = inputs.first() {
             output.attributes_mut().copy_from(input.frame.attributes());
         }
-        self.write(*elapsed, output);
+        self.write(played.elapsed, output);
         let seen = context
             .skeleton()
             .filter(|skeleton| *skeleton.bone_ids == *bone_ids)
@@ -234,11 +254,14 @@ impl AnimationNode for SetAmount {
             output
                 .attributes_mut()
                 .channel_mut::<DriveWeight>(bone_count)[bone] = DriveWeight(context.weight());
+            output
+                .attributes_mut()
+                .channel_mut::<UpdateWeight>(bone_count)[bone] = UpdateWeight(played.weight);
         }
     }
 
-    fn reset(&self, elapsed: &mut f32) {
-        *elapsed = 0.0;
+    fn reset(&self, played: &mut Played) {
+        *played = Played::default();
     }
 }
 
@@ -590,9 +613,19 @@ fn attributes_travel_with_the_pose_through_every_blend() {
         "a node a blend gives a quarter of its frame drives at weight 0.25"
     );
     assert_eq!(
+        stage.drive(blend_player).get::<UpdateWeight>(1),
+        UpdateWeight(0.25),
+        "and updates at that weight"
+    );
+    assert_eq!(
         stage.drive(layer_player).get::<DriveWeight>(2),
         DriveWeight(0.5),
         "a layer's overlay drives at the layer's weight"
+    );
+    assert_eq!(
+        stage.drive(layer_player).get::<UpdateWeight>(2),
+        UpdateWeight(0.5),
+        "and updates at it"
     );
     assert_eq!(
         stage.drive(additive_player).get::<SeenBones>(0),
@@ -625,6 +658,11 @@ fn attributes_travel_with_the_pose_through_every_blend() {
     assert!(
         (fading_out + halfway - 1.0).abs() < 1e-5,
         "the state a cross-fade leaves drives at the weight it has left, {fading_out} with the fade at {halfway}"
+    );
+    let updated = stage.drive(cross_fade).get::<UpdateWeight>(0).0;
+    assert!(
+        (updated - fading_out).abs() < 1e-5,
+        "and updates at it, {updated}"
     );
 
     stage.advance(0.5);

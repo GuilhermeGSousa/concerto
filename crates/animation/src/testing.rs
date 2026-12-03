@@ -297,6 +297,7 @@ fn walk<K: 'static, R>(
         raised: Vec::new(),
         entity,
         drawn: DrawnPose::Unavailable,
+        weight: 1.0,
     };
     f(&mut context)
 }

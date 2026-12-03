@@ -965,6 +965,15 @@ impl AnimationGraphState {
         let Some(graph) = self.get_animation_graph(graphs) else {
             return;
         };
+        let weights = self.drive_weights(
+            graph,
+            &DriveContext {
+                delta_time,
+                weight: context.weight,
+                graph: context,
+                raised: Vec::new(),
+            },
+        );
 
         self.graph_state
             .iter_mut()
@@ -973,7 +982,11 @@ impl AnimationGraphState {
                     return;
                 };
 
-                node_state.update(node, delta_time, context);
+                let mut walk = context.scaled(weights[node_index.index()]);
+                node_state.update(node, delta_time, &mut walk);
+                for message in walk.into_raised() {
+                    context.pass_up(message);
+                }
             });
     }
 

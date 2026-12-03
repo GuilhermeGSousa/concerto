@@ -243,7 +243,12 @@ impl AnimationTransitionBlender for BlendStack {
         graphs: &AssetStore<AnimationGraph>,
         context: &mut AnimationGraphContext<'_>,
     ) -> Vec<RaisedMessage> {
-        let newest = self.entries.len().saturating_sub(1);
+        let Some(top) = self.entries.last_mut() else {
+            return Vec::new();
+        };
+        top.weight = (top.weight + top.fade_speed * delta_time).min(1.0);
+
+        let newest = self.entries.len() - 1;
         let mut raised = Vec::new();
         for (index, entry) in self.entries.iter().enumerate() {
             let Some(graph_state) = entry
@@ -253,23 +258,20 @@ impl AnimationTransitionBlender for BlendStack {
             else {
                 continue;
             };
+            let mut walk = context.scaled(self.share(index));
+            graph_state.update(delta_time, graphs, &mut walk);
             if index == newest {
-                let mut walk = context.child();
-                graph_state.update(delta_time, graphs, &mut walk);
                 raised = walk.into_raised();
             } else {
-                graph_state.update(delta_time, graphs, context);
+                for message in walk.into_raised() {
+                    context.pass_up(message);
+                }
             }
         }
 
-        let Some(top) = self.entries.last_mut() else {
-            return raised;
-        };
-        top.weight = (top.weight + top.fade_speed * delta_time).min(1.0);
-
-        if top.weight >= 1.0 && self.entries.len() > 1 {
-            let last = self.entries.len() - 1;
-            self.entries.drain(..last);
+        let top = self.entries.len() - 1;
+        if self.entries[top].weight >= 1.0 && self.entries.len() > 1 {
+            self.entries.drain(..top);
         }
         raised
     }

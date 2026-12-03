@@ -146,6 +146,7 @@ impl AnimationPlayer {
             raised: Vec::new(),
             entity,
             drawn: DrawnPose::Unavailable,
+            weight: 1.0,
         };
         let bone_ids = skeleton.map_or(&[][..], |skeleton| &skeleton.bone_ids);
         let mut context = DriveContext {
@@ -316,6 +317,7 @@ impl AnimationPlayer {
             raised: Vec::new(),
             entity,
             drawn: DrawnPose::Unavailable,
+            weight: 1.0,
         };
         self.graph_state
             .initialize(animation_graph, graphs, &context);
@@ -345,6 +347,7 @@ impl AnimationPlayer {
             raised: Vec::new(),
             entity,
             drawn,
+            weight: 1.0,
         };
         self.graph_state.update(delta_time, graphs, &mut context);
         let mut raised = context.into_raised();
@@ -375,6 +378,7 @@ impl AnimationPlayer {
             raised: Vec::new(),
             entity,
             drawn: DrawnPose::Unavailable,
+            weight: 1.0,
         };
         self.graph_state
             .root_motion(graphs, &context, &skeleton.bone_ids)
@@ -416,6 +420,7 @@ impl AnimationPlayer {
             raised: Vec::new(),
             entity,
             drawn: DrawnPose::Unavailable,
+            weight: 1.0,
         };
 
         self.frame_pool.set_rest(rest_pose);

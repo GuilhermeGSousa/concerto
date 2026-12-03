@@ -166,9 +166,21 @@ pub struct AnimationGraphContext<'a> {
     pub(crate) raised: Vec<RaisedMessage>,
     pub(crate) entity: Entity,
     pub(crate) drawn: DrawnPose<'a>,
+    pub(crate) weight: f32,
 }
 
 impl<'a> AnimationGraphContext<'a> {
+    /// In `update`, how much of the node's frame reaches the player's this frame, from 0 to 1.
+    ///
+    /// It is the product of the shares every combiner above the node gives it, as
+    /// [`DriveContext::weight`] is: an input's weight among a blend's inputs, a layer's weight for
+    /// its overlay, a slot entry's fade, and a state's weight in a cross-fade, including the
+    /// weight the cross-fade reaches this frame. It is 1 at the root of the player's graph and
+    /// outside `update`. A node reads it to wait until its state is fully blended in.
+    pub fn weight(&self) -> f32 {
+        self.weight
+    }
+
     /// The blackboard of the player being walked.
     pub fn blackboard(&self) -> &AnimationBlackboard {
         self.blackboard
@@ -221,6 +233,13 @@ impl<'a> AnimationGraphContext<'a> {
         self.raised.push(message);
     }
 
+    pub(crate) fn scaled(&self, share: f32) -> AnimationGraphContext<'a> {
+        AnimationGraphContext {
+            weight: self.weight * share,
+            ..self.child()
+        }
+    }
+
     pub(crate) fn child(&self) -> AnimationGraphContext<'a> {
         AnimationGraphContext {
             blackboard: self.blackboard,
@@ -233,6 +252,7 @@ impl<'a> AnimationGraphContext<'a> {
             raised: Vec::new(),
             entity: self.entity,
             drawn: self.drawn,
+            weight: self.weight,
         }
     }
 

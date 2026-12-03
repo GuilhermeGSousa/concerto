@@ -279,7 +279,7 @@ impl AnimationNode for SlotNode {
             else {
                 return false;
             };
-            let mut walk = context.child();
+            let mut walk = context.scaled(entry_state.weight);
             live.update(node_state, delta_time, &mut walk);
             let mut ended = false;
             for message in walk.into_raised() {
