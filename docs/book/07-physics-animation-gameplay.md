@@ -805,11 +805,16 @@ before `Shot`: the bullet that kills sends both. For the same reason `Death`
 comes before `Steadied` and `Toppled` in the shot state, so a death sent on
 the frame the shot ends still wins. Transitions between two
 physical states can be instant, since nothing drawn changes; those to and
-from the walk blend the amount. Getting up is a transition too: from a state
-with a `LimpNode` over the get-up clip held at its first frame, so the blend
-starts from a lying pose, to the clip itself, cross-fading the amount out.
+from the walk blend the amount. Getting up is a transition too. A fallen state holds a `LimpNode` with
+`rest_seconds`, which raises `Rested` once the body has lain at rest that long.
+The machine moves on `Rested` to a state holding a `RetargetNode` over a
+`MotionMatchingNode` in `MatchMode::FromDrawnPose`, which matches the pose the
+body was drawn in and plays that get-up. A `StandingNode` over it raises `Stood`
+once the get-up has stood up, and the state leaves on `Stood`, with `ClipEnded`
+for a get-up that never stands; the transition's blend cross-fades the amount
+out.
 While the pelvis has an amount the capsule is carried and takes no root
-motion, so the clip cannot move the character during that blend.
+motion, so the get-up cannot move the character during that blend.
 
 The `ragdoll-behaviours` and `ragdoll-test` examples build such a graph in
 code with every behaviour.
@@ -1798,6 +1803,15 @@ that matters with `on_message_value(&ClipEnded { clip: attack.clone() })`: a
 state that plays a one-shot attack beside a looping breath then stays through
 every wrap of the breath and leaves when the attack ends. The clip is matched
 by its asset id, so a strong or weak handle to it does the same.
+
+`StandingNode` passes its input's pose through and raises `Stood` once that
+pose stands: its `joint`, usually the hips, at `height_share` (0.85) of its
+rest-pose height or higher, measured in model space, and rising slower than
+`rise_speed` (0.15 m/s). It measures each evaluate and raises from the update
+after, once per entry into its state; `Stood` is also triggered on the
+character. A state over a get-up in a long take leaves on
+`on_message::<Stood>()` when the body has stood up, where `ClipEnded` would wait
+for the take's end.
 
 `AnimationClipNode` also raises each clip event its clock crosses, in key
 order, whatever the clip's weight; the value is the one that later reaches the

@@ -1,4 +1,4 @@
-//! Tests of animation's public behaviour: clip sampling, graph encoding, messages, mirroring,
+//! Tests of animation's public behaviour: clip sampling, graph encoding, messages, mirroring, standing detection,
 //! pose attributes and the plugin's systems.
 
 mod attributes;
@@ -7,3 +7,4 @@ mod graph_serialization;
 mod messages;
 mod mirror;
 mod plugin;
+mod standing;

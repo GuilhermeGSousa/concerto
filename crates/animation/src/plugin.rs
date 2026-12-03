@@ -23,13 +23,14 @@ use crate::{
     graph::{AnimationGraph, AnimationNodeData},
     mask::BoneMask,
     message::{
-        AnimationMessage, ClipEnded, ReflectAnimationMessage, queue_message,
+        AnimationMessage, ClipEnded, ReflectAnimationMessage, Stood, queue_message,
         queue_reflected_message,
     },
     node::{
         AdditiveNode, AimOffsetNode, AnimationClipNode, BlendNode, EditorAnimationNode, IkTarget,
-        LayerNode, PlaceholderNode, PlayInSlot, ResultNode, SlotEntry, SlotNode, TwoBoneIkNode,
-        blend_space::BlendSpace2DNode, register_node_inputs, state_machine::AnimationStateMachine,
+        LayerNode, PlaceholderNode, PlayInSlot, ResultNode, SlotEntry, SlotNode, StandingNode,
+        TwoBoneIkNode, blend_space::BlendSpace2DNode, register_node_inputs,
+        state_machine::AnimationStateMachine,
     },
     param::Param,
     retarget::{RetargetNode, RetargetRig},
@@ -53,12 +54,16 @@ pub fn register_animation_types(registry: &mut TypeRegistry) {
     registry.register::<AnimationStateMachine>();
     registry.register::<RetargetNode>();
     registry.register::<PlaceholderNode>();
+    registry.register::<StandingNode>();
     let mut event = AnimationEvent::get_type_registration();
     event.insert(ReflectAnimationMessage);
     registry.add(event);
     let mut ended = ClipEnded::get_type_registration();
     ended.insert(ReflectAnimationMessage);
     registry.add(ended);
+    let mut stood = Stood::get_type_registration();
+    stood.insert(ReflectAnimationMessage);
+    registry.add(stood);
     let mut play = PlayInSlot::get_type_registration();
     play.insert(ReflectAnimationMessage);
     registry.add(play);
@@ -91,6 +96,7 @@ pub fn register_animation_node_inputs(world: &mut World) {
     register_node_inputs::<AnimationStateMachine>(world);
     register_node_inputs::<RetargetNode>(world);
     register_node_inputs::<PlaceholderNode>(world);
+    register_node_inputs::<StandingNode>(world);
 }
 
 /// Adds an animation node type to an `App`.
@@ -170,6 +176,7 @@ impl Plugin for AnimationPlugin {
         }
         register_animation_node_inputs(app.main_mut().world_mut());
         app.register_animation_message::<ClipEnded>();
+        app.register_animation_message::<Stood>();
         app.register_animation_message::<PlayInSlot>();
         app.register_animation_message::<AnimationEvent>();
         app.add_listener(queue_reflected_message.at_preview_time());
