@@ -17,7 +17,7 @@ use concerto_reflect::TypeRegistry;
 use glam::{Quat, Vec3};
 use serde::{Deserialize, Serialize};
 
-use crate::bake::{model_pose, reexpress_roots, sample_pose};
+use crate::bake::{find_joint, model_pose, reexpress_roots, sample_pose};
 use crate::channel::{BodyMotion, FeatureChannel, FeatureChannelData};
 use crate::definition::{
     JointAxis, MirrorAxis, MotionEntry, SimulationBoneSettings, SimulationFacing,
@@ -164,6 +164,10 @@ pub struct MotionDatabase {
 }
 
 const DEVIATION_FLOOR: f32 = 1e-6;
+
+const STANDING_SHARE: f32 = 0.85;
+
+const STILL_RISE: f32 = 0.15;
 
 impl Default for MotionDatabase {
     fn default() -> Self {
@@ -377,6 +381,46 @@ impl MotionDatabase {
         let model = model_pose(skeleton, &local);
         reexpress_roots(skeleton, &mut local, &model, simulation);
         Ok(local)
+    }
+
+    /// Whether `frame` stands: its position joint is at 85 % of its rest height or higher, and
+    /// rising slower than 0.15 m/s.
+    ///
+    /// The height is the joint's above the simulation bone, against its rest pose's above the
+    /// model origin, so it needs no setting per rig. `clips` holds one clip per entry, in entry
+    /// order.
+    ///
+    /// # Errors
+    ///
+    /// Fails as [`pose`](Self::pose) does, and with [`BakeError::MissingJoint`] when the
+    /// skeleton has no position joint.
+    pub fn stands_at(
+        &self,
+        frame: usize,
+        skeleton: &Skeleton,
+        clips: &[&AnimationClip],
+    ) -> Result<bool, BakeError> {
+        let joint = find_joint(skeleton, self.simulation.position_joint)?;
+        let range = self.range_of(frame).ok_or(BakeError::FrameOutOfRange {
+            frame,
+            frame_count: self.frame_count().unwrap_or(0),
+        })?;
+        let height = |frame: usize| -> Result<f32, BakeError> {
+            let local = self.pose(frame, skeleton, clips)?;
+            Ok(model_pose(skeleton, &local)[joint].translation.y)
+        };
+        let next = (frame + 1).min(range.end - 1);
+        let previous = if next == frame {
+            frame.saturating_sub(1).max(range.start)
+        } else {
+            frame
+        };
+        let now = height(frame)?;
+        let rise = (height(next)? - height(previous)?) * self.rate;
+        let standing = model_pose(skeleton, &skeleton.rest_pose)[joint]
+            .translation
+            .y;
+        Ok(now >= STANDING_SHARE * standing && rise < STILL_RISE)
     }
 
     /// The model-space simulation bone of `frame`.
