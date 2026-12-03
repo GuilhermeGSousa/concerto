@@ -46,7 +46,8 @@ pub use definition::{
 };
 pub use displacement::{Adjustment, CharacterDisplacement, CharacterLink, Clamp, Synchronization};
 pub use features::{
-    reference_channels, BonePositions, BoneVelocities, TrajectoryDirections, TrajectoryPositions,
+    reference_channels, BoneDirections, BonePositions, BoneVelocities, TrajectoryDirections,
+    TrajectoryPositions,
 };
 pub use node::{MatchMode, MotionMatchingNode};
 pub use plugin::MotionMatchingPlugin;

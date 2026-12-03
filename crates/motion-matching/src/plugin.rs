@@ -18,7 +18,9 @@ use crate::{
         MotionEntry, SimulationBoneSettings, SimulationFacing, TimeRange, TrajectorySettings,
     },
     displacement::{CharacterDisplacement, CharacterLink},
-    features::{BonePositions, BoneVelocities, TrajectoryDirections, TrajectoryPositions},
+    features::{
+        BoneDirections, BonePositions, BoneVelocities, TrajectoryDirections, TrajectoryPositions,
+    },
     node::{MatchMode, MotionMatchingNode, MotionMatchingTrajectory},
     simulation::{CharacterSimulation, DesiredMotion, TrajectorySample},
     systems::{
@@ -39,6 +41,7 @@ impl Plugin for MotionMatchingPlugin {
             .register_type::<SimulationBoneSettings>()
             .register_type::<SimulationFacing>()
             .register_type::<TrajectorySettings>()
+            .register_type::<BoneDirections>()
             .register_type::<BonePositions>()
             .register_type::<BoneVelocities>()
             .register_type::<TrajectoryPositions>()
