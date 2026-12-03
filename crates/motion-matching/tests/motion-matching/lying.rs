@@ -4,8 +4,8 @@ use concerto_animation::clip::{AnimationChanelOutput, AnimationChannel, Animatio
 use concerto_mesh::{JointPose, Skeleton};
 use concerto_motion_matching::bake::{model_pose, model_velocities, sample_pose};
 use concerto_motion_matching::{
-    BonePositions, BoneVelocities, FeatureChannelData, FeatureQuery, MotionDatabase, MotionEntry,
-    PoseSample, SimulationBoneSettings, SimulationFacing,
+    BoneDirections, BonePositions, BoneVelocities, FeatureChannelData, FeatureQuery, JointAxis,
+    MotionDatabase, MotionEntry, PoseSample, SimulationBoneSettings, SimulationFacing,
 };
 use glam::{Mat4, Quat, Vec3};
 use proptest::prelude::*;
@@ -129,6 +129,11 @@ pub(crate) fn lying_database() -> MotionDatabase {
             FeatureChannelData::live(BoneVelocities {
                 bones: bones(),
                 weight: 1.0,
+            }),
+            FeatureChannelData::live(BoneDirections {
+                bones: vec!["Hips".into()],
+                axis: JointAxis::Y,
+                weight: 2.0,
             }),
         ],
         ..Default::default()

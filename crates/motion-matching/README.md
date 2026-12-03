@@ -319,6 +319,12 @@ in orangeduck/Motion-Matching.
 | `TrajectoryPositions { samples: [0, 1, 2] }` | 6 (x, z) | 1.0 |
 | `TrajectoryDirections { samples: [0, 1, 2] }` | 6 (x, z) | 1.5 |
 
+`BoneDirections { bones, axis }` is not among them: it stores one axis of each
+bone's own frame (a `JointAxis`), rotated by the bone's model-space rotation into
+the simulation bone's frame, 3 floats per bone. It tells apart poses that put
+the bones in similar places but face differently, such as lying face up and
+face down.
+
 `samples` index the trajectory; 0 is one `sample_dt` ahead. With the default
 `TrajectorySettings` at 60 Hz they sit at +20, +40 and +60 frames. A missing
 bone or an index at or past `sample_count` makes `bake` return `ChannelValue`.
@@ -327,6 +333,7 @@ bone or an index at or past `sample_count` makes `bake` return `ChannelValue`.
 |---|---|
 | `BonePositions` | a `Ring` of radius 0.05 at each stored position |
 | `BoneVelocities` | an `Arrow` from the bone's position in `model_pose` along the stored velocity scaled by 0.1 |
+| `BoneDirections` | an `Arrow` from the bone's position in `model_pose` along the stored direction, 0.3 long |
 | `TrajectoryPositions` | `Line`s from the origin through the stored positions, with a `Ring` of radius 0.12 at each |
 | `TrajectoryDirections` | an `Arrow` 0.3 long from the sample's position in `trajectory` along the stored direction |
 
