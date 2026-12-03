@@ -810,8 +810,10 @@ from the walk blend the amount. Getting up is a transition too. A fallen state h
 `rest_seconds`, which raises `Rested` once the body has lain at rest that long.
 The machine moves on `Rested` to a state holding a `RetargetNode` over a
 `MotionMatchingNode` in `MatchMode::FromDrawnPose`, which matches the pose the
-body was drawn in, plays that get-up and leaves on `ClipEnded`; the
-transition's blend cross-fades the amount out.
+body was drawn in and plays that get-up. A `StandingNode` over it raises `Stood`
+once the get-up has stood up, and the state leaves on `Stood`, with `ClipEnded`
+for a get-up that never stands; the transition's blend cross-fades the amount
+out.
 The get-up sets `DataFactor` 1 on the root bone. A limp body, at 0, sits on its
 carried capsule and faces the way `Carried` holds. A `DataFactor` above 0 moves
 the character by the get-up's root motion, in ground translation and yaw, from
@@ -1802,6 +1804,15 @@ that matters with `on_message_value(&ClipEnded { clip: attack.clone() })`: a
 state that plays a one-shot attack beside a looping breath then stays through
 every wrap of the breath and leaves when the attack ends. The clip is matched
 by its asset id, so a strong or weak handle to it does the same.
+
+`StandingNode` passes its input's pose through and raises `Stood` once that
+pose stands: its `joint`, usually the hips, at `height_share` (0.85) of its
+rest-pose height or higher, measured in model space, and rising slower than
+`rise_speed` (0.15 m/s). It measures each evaluate and raises from the update
+after, once per entry into its state; `Stood` is also triggered on the
+character. A state over a get-up in a long take leaves on
+`on_message::<Stood>()` when the body has stood up, where `ClipEnded` would wait
+for the take's end.
 
 `AnimationClipNode` also raises each clip event its clock crosses, in key
 order, whatever the clip's weight; the value is the one that later reaches the
