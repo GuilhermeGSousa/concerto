@@ -742,7 +742,10 @@ player.set_float_param(name!("leg_hurt"), 0.5);
 
 `LimpNode` lets the whole body go: every part is drawn from physics and held
 with a torque limit of 0, keeping the stiffness its input asked for so a motor
-taking hold again does not jump. Its `rest_seconds`, `None` by default, is
+taking hold again does not jump. Its input is optional and only shapes the bones
+without a part, such as fingers, and the motors' targets. Without one it holds
+the pose the character was drawn in when the state was entered, so those bones
+stay as they were. Its `rest_seconds`, `None` by default, is
 the seconds the body must lie at rest, on top of the body's own `at_rest`
 (every part slower than 0.2 m/s for half a second), before it raises `Rested`
 once; each entry into the state counts again. Its `fade_seconds`, `None` by

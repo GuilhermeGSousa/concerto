@@ -2,7 +2,7 @@ use concerto_animation::{
     attribute::PoseAttribute,
     evaluation::{AnimationGraphContext, DriveContext},
     node::{AnimationNode, EditorAnimationNode, InputSlots, ReflectAnimationNode},
-    pose::{AnimationFrame, EvaluatedFrame, FramePool},
+    pose::{AnimationFrame, EvaluatedFrame, FramePool, JointPose},
 };
 use concerto_ecs::system::input::SystemInputData;
 use concerto_name::name;
@@ -21,7 +21,10 @@ use crate::{
 ///
 /// In its drive it gives every bone with a part a [`PhysicsAmount`] of 1 and a
 /// [`MotorCommand`] that covers it with a torque limit of 0; its evaluate
-/// passes the pose through. With `rest_seconds` set it raises [`Rested`] once
+/// passes its input's pose through. Its input is optional: without one it holds
+/// the pose the character was drawn in when its state was entered, so the bones
+/// without a part, such as fingers, stay as they were, and the skeleton's rest
+/// pose until a drawn pose is available. With `rest_seconds` set it raises [`Rested`] once
 /// the body has been at rest for that long, counted from the state's entry.
 ///
 /// With `fade_seconds` set the motors give out over that long instead of at
@@ -52,9 +55,10 @@ impl LimpNode {
     }
 }
 
-/// A [`LimpNode`]'s state: the seconds since entry and at rest, and whether it has raised [`Rested`].
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+/// A [`LimpNode`]'s state: the pose drawn on entry, the seconds since entry and at rest, and whether it has raised [`Rested`].
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct LimpState {
+    held: Vec<JointPose>,
     elapsed: f32,
     resting: f32,
     raised: bool,
@@ -88,13 +92,23 @@ impl AnimationNode for LimpNode {
         LimpState::default()
     }
 
-    fn update(&self, _: &mut LimpState, _: f32, _: &(), _: &mut AnimationGraphContext<'_>) {}
+    fn update(
+        &self,
+        state: &mut LimpState,
+        _: f32,
+        _: &(),
+        context: &mut AnimationGraphContext<'_>,
+    ) {
+        if state.held.is_empty() {
+            context.drawn_pose(&mut state.held);
+        }
+    }
 
     fn evaluate(
         &self,
-        _: &mut LimpState,
+        state: &mut LimpState,
         _: &SystemInputData<'_, '_, ()>,
-        _: &AnimationGraphContext<'_>,
+        context: &AnimationGraphContext<'_>,
         _: &[Uuid],
         inputs: &[EvaluatedFrame],
         _: &mut FramePool,
@@ -102,6 +116,14 @@ impl AnimationNode for LimpNode {
     ) {
         if let Some(input) = inputs.first() {
             output.copy_from(&input.frame);
+            return;
+        }
+        let rest = context.skeleton().map(|skeleton| &skeleton.rest_pose[..]);
+        let pose = Some(&state.held[..])
+            .filter(|held| held.len() == output.len())
+            .or(rest.filter(|rest| rest.len() == output.len()));
+        if let Some(pose) = pose {
+            output.pose_mut().joints_mut().clone_from_slice(pose);
         }
     }
 

@@ -167,9 +167,8 @@ impl Stage {
             &clip,
         ));
         let limp = server.add(over_clip(LimpNode::default(), &clip));
-        let fading = server.add(over_clip(
+        let fading = server.add(AnimationGraph::from_node(
             LimpNode::default().with_fade_seconds(LIMP_FADE),
-            &clip,
         ));
         let machine =
             AnimationStateMachine::from_initial_state(name!("walk"), walk.clone(), |to| {
@@ -375,6 +374,13 @@ impl Stage {
         let part = self.part(name);
         self.drawn(body.bone(part).unwrap())
             .distance(body.animated_pose()[part].translation)
+    }
+
+    fn animated_turn(&self, parent: &str, child: &str) -> Quat {
+        let animated = self.body().animated_pose();
+        let parent = animated[self.part(parent)].rotation;
+        let child = animated[self.part(child)].rotation;
+        (parent.inverse() * child).normalize()
     }
 
     fn reach(&self, parent: &str, child: &str) -> f32 {
@@ -583,8 +589,15 @@ fn a_graph_holds_and_lets_go_of_the_body_per_limb_and_never_cuts() {
     stage.walk(3);
     stage.assert_animated("after the limp body blended back");
 
+    let entry_turn = stage.animated_turn("pelvis", "thigh_l");
     stage.player_mut().set_bool_param(name!("fade"), true);
     stage.fade_until(|amounts| amounts.iter().all(|amount| *amount >= 1.0));
+    let held = stage.animated_turn("pelvis", "thigh_l");
+    assert!(
+        held.angle_between(entry_turn) < 0.01,
+        "with no input, the limp node holds the pose the character was drawn in on entry, the thigh turned {} rad from it",
+        held.angle_between(entry_turn)
+    );
     let mut before = stage.command("thigh_l").cover;
     assert!(
         before < 0.9,
