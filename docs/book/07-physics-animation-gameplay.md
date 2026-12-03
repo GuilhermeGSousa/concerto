@@ -810,7 +810,9 @@ from the walk blend the amount. Getting up is a transition too. A fallen state h
 `rest_seconds`, which raises `Rested` once the body has lain at rest that long.
 The machine moves on `Rested` to a state holding a `RetargetNode` over a
 `MotionMatchingNode` in `MatchMode::FromDrawnPose`, which matches the pose the
-body was drawn in and plays that get-up. A `StandingNode` over it raises `Stood`
+body was drawn in and plays that get-up. It holds the matched frame while the
+transition fades it in, so the fade closes the gap between the lying body and a
+still pose that lies like it, and the get-up plays from full weight. A `StandingNode` over it raises `Stood`
 once the get-up has stood up, and the state leaves on `Stood`, with `ClipEnded`
 for a get-up that never stands; the transition's blend cross-fades the amount
 out.
@@ -1628,6 +1630,13 @@ over their sum, as the default `drive` blends them, so a node that overrides
 `drive` to compute its own blend, like a blend space or a layer, overrides
 `drive_shares` with it. A retarget node does not drive the graph it
 plays.
+
+`AnimationGraphContext::weight` gives a node the same weight in `update`,
+worked out the same way from the root down before any node updates, with a
+cross-fade's share already advanced to where it stands this frame and a slot
+entry weighted by its fade. It is 1 outside `update`. A node reads it to wait
+for its state to blend in, as a `MotionMatchingNode` in `FromDrawnPose` holds
+its matched frame while its weight rises.
 
 Whatever acts on physics reads `drive_attributes`, written each fixed step,
 and not `attributes`, written by the frame's `evaluate`: the two passes run at

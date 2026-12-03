@@ -670,6 +670,12 @@ always exists.
 Inside a `RetargetNode` the drawn pose is retargeted onto the source skeleton
 first, so a database on one skeleton matches a character on another.
 
+While its weight (`AnimationGraphContext::weight`) rises from one update to the
+next, as while a transition fades its state in, it holds the matched frame, with
+no root motion. A fade into a get-up then only closes the gap between the body
+and a still pose that lies like it. Under a blend that gives it a steady share
+below 1 it plays as usual.
+
 It then plays that entry at the play rate with no further search, with root
 motion and clip events as in `Continuous`. At the entry's last frame it holds
 the frame and raises `ClipEnded` naming the entry's clip, once, inside the

@@ -77,6 +77,9 @@ pub enum MatchMode {
     /// On entering its state, matches the drawn pose once, plays that entry to its end and
     /// raises `ClipEnded`.
     ///
+    /// While its [`AnimationGraphContext::weight`] rises from one update to the next, as while a
+    /// transition fades its state in, it holds the matched frame with no root motion.
+    ///
     /// The query is built from
     /// [`AnimationGraphContext::drawn_pose`] with [`FeatureQuery::from_pose`](crate::query::FeatureQuery::from_pose),
     /// at rest, so the database's windows must be 1 and it must have no trajectory channel. With

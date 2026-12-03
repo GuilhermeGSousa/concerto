@@ -86,6 +86,7 @@ pub struct MotionMatchingState {
     fired: Vec<FiredEvent>,
     drawn_match: Option<DrawnMatch>,
     finished: bool,
+    last_weight: f32,
 }
 
 impl MotionMatchingState {
@@ -118,6 +119,7 @@ impl MotionMatchingState {
             fired: Vec::new(),
             drawn_match: None,
             finished: false,
+            last_weight: 0.0,
         }
     }
 
@@ -591,10 +593,13 @@ impl MotionMatchingState {
         context: &mut AnimationGraphContext<'_>,
         sources: &Sources,
     ) -> Result<(), String> {
-        if self.initialised {
-            self.run(node, None, sources)?;
-        } else {
+        let weight = context.weight();
+        let fading_in = weight > self.last_weight;
+        self.last_weight = weight;
+        if !self.initialised {
             self.start_from_drawn(node, context, sources)?;
+        } else if !fading_in {
+            self.run(node, None, sources)?;
         }
         let database = sources.database;
         let Some(matched) = self.drawn_match.as_mut() else {

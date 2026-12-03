@@ -40,6 +40,8 @@ const LONGEST_FRAME: Duration = Duration::from_millis(250);
 
 const NEAR: f32 = 0.05;
 
+const ENTRY_FADE: f32 = 0.5;
+
 const NEAR_ANGLE: f32 = 5.0 * std::f32::consts::PI / 180.0;
 
 fn idle() -> Name {
@@ -111,6 +113,7 @@ struct Stage {
     database: MotionDatabase,
     clip: AssetHandle<AnimationClip>,
     machine: AssetHandle<AnimationGraph>,
+    faded: AssetHandle<AnimationGraph>,
     target: AssetHandle<Skeleton>,
 }
 
@@ -167,18 +170,21 @@ impl Stage {
             &mut app,
             AnimationGraph::from_node(AnimationClipNode::new(standing)),
         );
-        let machine = AnimationStateMachine::from_initial_state(idle(), standing, |transition| {
-            transition.to(
-                getting_up(),
-                AnimationFSMTrigger::on_bool(name!("get_up"), true),
-                0.0,
-            );
-        })
-        .state(getting_up(), retargeted, |transition| {
-            transition.to(idle(), AnimationFSMTrigger::on_message::<ClipEnded>(), 0.0);
-        })
-        .build();
-        let machine = graph(&mut app, AnimationGraph::from_node(machine));
+        let machine = |fade: f32| {
+            AnimationStateMachine::from_initial_state(idle(), standing.clone(), |transition| {
+                transition.to(
+                    getting_up(),
+                    AnimationFSMTrigger::on_bool(name!("get_up"), true),
+                    fade,
+                );
+            })
+            .state(getting_up(), retargeted.clone(), |transition| {
+                transition.to(idle(), AnimationFSMTrigger::on_message::<ClipEnded>(), 0.0);
+            })
+            .build()
+        };
+        let faded = graph(&mut app, AnimationGraph::from_node(machine(ENTRY_FADE)));
+        let machine = graph(&mut app, AnimationGraph::from_node(machine(0.0)));
         Self {
             app,
             forward,
@@ -186,6 +192,7 @@ impl Stage {
             database,
             clip,
             machine,
+            faded,
             target: target_handle,
         }
     }
@@ -196,6 +203,19 @@ impl Stage {
 
     fn spawn(&mut self, bone_count: usize) -> Character {
         let machine = self.machine.clone();
+        self.spawn_playing(machine, bone_count)
+    }
+
+    fn spawn_faded(&mut self, bone_count: usize) -> Character {
+        let machine = self.faded.clone();
+        self.spawn_playing(machine, bone_count)
+    }
+
+    fn spawn_playing(
+        &mut self,
+        machine: AssetHandle<AnimationGraph>,
+        bone_count: usize,
+    ) -> Character {
         let target = self.target.clone();
         let world = self.world();
         let bones: Vec<Entity> = (0..bone_count)
@@ -347,6 +367,7 @@ fn a_drawn_pose_is_matched_once_on_entering_and_its_entry_plays_to_its_end() {
     let late = stage.spawn(5);
     let lying = stage.spawn(5);
     let bodiless = stage.spawn(0);
+    let faded = stage.spawn_faded(5);
     stage.start();
 
     stage.lay(&late, 30);
@@ -421,4 +442,27 @@ fn a_drawn_pose_is_matched_once_on_entering_and_its_entry_plays_to_its_end() {
     stage.advance(to_end + 0.1);
     stage.advance(0.0);
     assert!(stage.in_state(&bodiless, idle()), "and still ends");
+
+    stage.lay(&faded, 30);
+    stage.get_up(&faded, true);
+    stage.advance(0.0);
+    stage.get_up(&faded, false);
+    let entered = stage.played(&faded).frame;
+    stage.advance(0.3);
+    assert_eq!(
+        stage.played(&faded).frame,
+        entered,
+        "it holds the matched frame while its state fades in"
+    );
+    stage.advance(0.3);
+    assert_eq!(
+        stage.played(&faded).frame,
+        entered,
+        "up to the update its state reaches full weight"
+    );
+    stage.advance(0.2);
+    assert!(
+        stage.played(&faded).frame > entered,
+        "then it plays, from frame {entered}"
+    );
 }
