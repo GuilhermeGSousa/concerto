@@ -11,10 +11,14 @@ use crate::{
         AnimationNode, EditorAnimationNode, InputSlots, ReflectAnimationNode,
         model_space::ModelJoint, pass_through,
     },
-    pose::{AnimationFrame, EvaluatedFrame, FramePool, JointPose},
+    pose::{AnimationFrame, EvaluatedFrame, FramePool, JointPose, RootMotion, WeightedMotion},
 };
 
-/// Passes its input's pose through and raises [`Stood`] once that pose stands: `joint` at `height_share` of its rest height or higher, rising slower than `rise_speed`, and, with an `upper` joint, the line from `joint` up to it within `max_lean` of vertical.
+/// Passes its input's pose through and raises [`Stood`] once that pose stands still: `joint` at `height_share` of its rest height or higher and rising slower than `rise_speed`, its input's root motion slower over the ground than `max_speed`, and, with an `upper` joint, the line from `joint` up to it within `max_lean` of vertical.
+///
+/// The ground speed is read from the input's root motion, since the pose a node sees has the
+/// character's travel taken out of it: a get-up that ends walking off has not stood until it
+/// stops.
 ///
 /// The lean is measured as a body's sense of balance measures it, from the pelvis to the chest,
 /// so a get-up whose hips have reached their height while the trunk still bends forward has not
@@ -37,6 +41,8 @@ pub struct StandingNode {
     pub upper: Option<JointName>,
     /// The most the line from `joint` to `upper` leans from vertical, in radians, for the pose to stand.
     pub max_lean: f32,
+    /// The ground speed of the input's root motion, in metres per second, below which the pose has stopped travelling.
+    pub max_speed: f32,
 }
 
 impl Default for StandingNode {
@@ -54,6 +60,7 @@ impl StandingNode {
             rise_speed: 0.15,
             upper: None,
             max_lean: 0.3,
+            max_speed: 0.3,
         }
     }
 
@@ -66,6 +73,12 @@ impl StandingNode {
     /// Sets `max_lean`.
     pub fn with_max_lean(mut self, max_lean: f32) -> Self {
         self.max_lean = max_lean;
+        self
+    }
+
+    /// Sets `max_speed`.
+    pub fn with_max_speed(mut self, max_speed: f32) -> Self {
+        self.max_speed = max_speed;
         self
     }
 
@@ -104,10 +117,12 @@ impl StandingNode {
     }
 }
 
-/// A [`StandingNode`]'s state: the seconds since the last measure, the joint's last height, whether the pose stands and whether it has raised [`Stood`].
+/// A [`StandingNode`]'s state: the seconds since the last measure and of the last update, the root's ground speed, the joint's last height, whether the pose stands and whether it has raised [`Stood`].
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct StandingState {
     delta: f32,
+    step: f32,
+    speed: f32,
     height: Option<f32>,
     stands: bool,
     raised: bool,
@@ -132,6 +147,7 @@ impl AnimationNode for StandingNode {
         context: &mut AnimationGraphContext<'_>,
     ) {
         state.delta += delta_time;
+        state.step = delta_time;
         if state.stands && !state.raised {
             state.raised = true;
             context.raise(Stood);
@@ -166,6 +182,7 @@ impl AnimationNode for StandingNode {
                 let rise = (height - previous) / state.delta;
                 state.stands = height >= self.height_share * rest
                     && rise < self.rise_speed
+                    && state.speed < self.max_speed
                     && self.upright(skeleton, output.joints(), bone);
             }
             Some(_) => return,
@@ -173,6 +190,23 @@ impl AnimationNode for StandingNode {
         }
         state.height = Some(height);
         state.delta = 0.0;
+    }
+
+    fn root_motion(
+        &self,
+        state: &mut StandingState,
+        _: &(),
+        _: &AnimationGraphContext<'_>,
+        _: &[Uuid],
+        inputs: &[WeightedMotion],
+    ) -> RootMotion {
+        let motion = inputs
+            .first()
+            .map_or(RootMotion::IDENTITY, |input| input.motion);
+        if state.step > 0.0 {
+            state.speed = motion.translation.with_y(0.0).length() / state.step;
+        }
+        motion
     }
 
     fn reset(&self, state: &mut StandingState) {

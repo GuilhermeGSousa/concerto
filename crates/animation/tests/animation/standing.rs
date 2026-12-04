@@ -10,6 +10,7 @@ use concerto_animation::{
     },
     player::{AnimationHandleComponent, AnimationPlayer},
     plugin::AnimationPlugin,
+    root::AnimationRootBone,
 };
 use concerto_app::{App, plugins::AssetManagerPlugin, schedule_groups::LateUpdate};
 use concerto_ecs::{
@@ -71,6 +72,13 @@ fn skeleton() -> Skeleton {
 
 fn get_up_clip() -> AnimationClip {
     let mut clip = AnimationClip::default();
+    clip.add_channel(
+        Uuid::from_u128(1),
+        AnimationChannel::new(
+            vec![0.0, 2.5, 3.0],
+            AnimationChanelOutput::Translation(vec![Vec3::ZERO, Vec3::X * 2.5, Vec3::X * 2.5]),
+        ),
+    );
     clip.add_channel(
         Uuid::from_u128(2),
         AnimationChannel::new(
@@ -143,14 +151,19 @@ impl Stage {
             .build();
         let machine = graph(&mut app, AnimationGraph::from_node(machine));
         let world = app.main_mut().world_mut();
-        let root = world.spawn(Transform::IDENTITY);
+        let root = world.spawn((Transform::IDENTITY, AnimationRootBone::default()));
         let hips = world.spawn(Transform::IDENTITY);
+        let chest = world.spawn(Transform::IDENTITY);
         let character = world.spawn((
             AnimationPlayer::new(1),
             AnimationHandleComponent::new(machine),
             SkeletonComponent::new(
                 skeleton,
-                vec![SceneEntityRef::Entity(root), SceneEntityRef::Entity(hips)],
+                vec![
+                    SceneEntityRef::Entity(root),
+                    SceneEntityRef::Entity(hips),
+                    SceneEntityRef::Entity(chest),
+                ],
                 None,
             ),
             hear_stood.into_listener(),
@@ -247,8 +260,19 @@ fn a_standing_node_passes_its_pose_through_and_raises_stood_once_the_joint_stand
     stage.advance(0.0);
     stage.advance(0.0);
     assert!(
+        stage.in_state(rising()),
+        "a pose standing upright while its root still travels has not stood"
+    );
+    assert_eq!(stage.heard(), 0);
+
+    stage.advance(0.3);
+    stage.advance(0.3);
+    stage.advance(0.2);
+    stage.advance(0.0);
+    stage.advance(0.0);
+    assert!(
         stage.in_state(stood()),
-        "Stood leaves the state once the hips stand still at standing height under an upright trunk"
+        "Stood leaves the state once the pose stands still at standing height under an upright trunk"
     );
     assert_eq!(
         stage.heard(),

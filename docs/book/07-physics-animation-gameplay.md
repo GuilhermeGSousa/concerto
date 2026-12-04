@@ -1825,7 +1825,10 @@ rest-pose height or higher, measured in model space, and rising slower than
 the same pelvis-to-chest lean a body's `BodySense` measures. Without it, a
 get-up whose hips have reached their height while the trunk still bends forward
 counts as standing, and a `BalanceNode` that takes over that body gives up at
-once. It measures each evaluate and raises from the update
+once. The input's root motion must also move slower over the ground than
+`max_speed` (0.3 m/s): the pose a node sees has the character's travel taken
+out of it, so a get-up that ends walking off is caught only by its root motion,
+and a balance handed a body still travelling steps until it gives up. It measures each evaluate and raises from the update
 after, once per entry into its state; `Stood` is also triggered on the
 character. A state over a get-up in a long take leaves on
 `on_message::<Stood>()` when the body has stood up, where `ClipEnded` would wait
