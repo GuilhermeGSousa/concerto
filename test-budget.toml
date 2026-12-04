@@ -12,7 +12,7 @@
 "crates/director" = 4
 "crates/ecs" = 93
 "crates/editor" = 178
-"crates/foundation" = 67
+"crates/foundation" = 68
 "crates/gameplay" = 11
 "crates/gltf" = 7
 "crates/import" = 25
