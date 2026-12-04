@@ -13,7 +13,7 @@ use concerto_ecs::{
 };
 use concerto_editor::{
     asset_editor::{ActiveEditor, EditorDocument},
-    hosted::{EditTarget, EditWorld, EditWorldSignals, Hosted, HostedApp, PlayState},
+    hosted::{EditTarget, EditWorld, EditWorldSignals, Hosted, HostedApp, PausedPlay, PlayState},
     inspector::WriteValue,
     preview::PreviewSignals,
     project::ProjectState,
@@ -1031,6 +1031,7 @@ fn refuse_without_game(
 fn send_to_character(
     mut calls: ToolCalls<SendCharacterMessage>,
     targets: Query<&PlayState, With<EditTarget>>,
+    paused: Query<&PausedPlay, With<EditTarget>>,
     scene: EditWorld<Characters>,
     mut signals: EditWorldSignals,
     mut cmd: CommandQueue,
@@ -1079,6 +1080,13 @@ fn send_to_character(
             type_path: message.r#type.clone(),
             value,
         });
+        if paused.iter().next().is_some() {
+            reply.ok(format!(
+                "Sent {} to the character; the game is paused, so its graph has not run the message yet. Call step to advance it.",
+                short_type(&message.r#type)
+            ));
+            continue;
+        }
         let mut pending = PendingCall::new(reply, "the game to run a frame after the message")
             .timeout(MESSAGE_PATIENCE);
         pending.at_deadline = Some(format!(
