@@ -810,7 +810,7 @@ from the walk blend the amount. Getting up is a transition too. A fallen state h
 The machine moves on `Rested` to a state holding a `RetargetNode` over a
 `MotionMatchingNode` in `MatchMode::FromDrawnPose`, which matches the pose the
 body was drawn in and plays that get-up. A `StandingNode` over it raises `Stood`
-once the get-up has stood up, and the state leaves on `Stood`, with `ClipEnded`
+once the get-up has stood up, hips high and trunk upright, and the state leaves on `Stood`, with `ClipEnded`
 for a get-up that never stands; the transition's blend cross-fades the amount
 out.
 While the pelvis has an amount the capsule is carried and takes no root
@@ -1807,7 +1807,12 @@ by its asset id, so a strong or weak handle to it does the same.
 `StandingNode` passes its input's pose through and raises `Stood` once that
 pose stands: its `joint`, usually the hips, at `height_share` (0.85) of its
 rest-pose height or higher, measured in model space, and rising slower than
-`rise_speed` (0.15 m/s). It measures each evaluate and raises from the update
+`rise_speed` (0.15 m/s). With `upper` set, usually the chest, the line from
+`joint` up to it must also lean no more than `max_lean` (0.3 rad) from vertical,
+the same pelvis-to-chest lean a body's `BodySense` measures. Without it, a
+get-up whose hips have reached their height while the trunk still bends forward
+counts as standing, and a `BalanceNode` that takes over that body gives up at
+once. It measures each evaluate and raises from the update
 after, once per entry into its state; `Stood` is also triggered on the
 character. A state over a get-up in a long take leaves on
 `on_message::<Stood>()` when the body has stood up, where `ClipEnded` would wait

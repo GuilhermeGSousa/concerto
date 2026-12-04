@@ -28,7 +28,7 @@ use concerto_foundation::{
 };
 use concerto_mesh::skeleton::{JointPose, Skeleton, SkeletonComponent};
 use concerto_name::{Name, name};
-use glam::{Mat4, Vec3};
+use glam::{Mat4, Quat, Vec3};
 use uuid::Uuid;
 
 const LONGEST_FRAME: Duration = Duration::from_millis(250);
@@ -50,17 +50,21 @@ fn stood() -> Name {
 
 fn skeleton() -> Skeleton {
     Skeleton::new(
-        vec![Mat4::IDENTITY; 2],
-        vec![None, Some(0)],
-        vec!["root".into(), "Hips".into()],
+        vec![Mat4::IDENTITY; 3],
+        vec![None, Some(0), Some(1)],
+        vec!["root".into(), "Hips".into(), "chest".into()],
         vec![
             JointPose::IDENTITY,
             JointPose {
                 translation: Vec3::Y,
                 ..JointPose::IDENTITY
             },
+            JointPose {
+                translation: Vec3::Y * 0.5,
+                ..JointPose::IDENTITY
+            },
         ],
-        vec![Uuid::from_u128(1), Uuid::from_u128(2)],
+        vec![Uuid::from_u128(1), Uuid::from_u128(2), Uuid::from_u128(3)],
     )
     .unwrap()
 }
@@ -75,6 +79,15 @@ fn get_up_clip() -> AnimationClip {
                 [0.2, 0.2, 1.0, 1.0]
                     .map(|height| Vec3::new(0.0, height, 0.0))
                     .to_vec(),
+            ),
+        ),
+    );
+    clip.add_channel(
+        Uuid::from_u128(2),
+        AnimationChannel::new(
+            vec![0.0, 1.5, 2.0, 3.0],
+            AnimationChanelOutput::Rotation(
+                [0.8, 0.8, 0.0, 0.0].map(Quat::from_rotation_x).to_vec(),
             ),
         ),
     );
@@ -118,7 +131,7 @@ impl Stage {
         let mut getting_up = AnimationGraph::new();
         getting_up
             .result_node()
-            .input(StandingNode::new("Hips"))
+            .input(StandingNode::new("Hips").with_upper("chest"))
             .input(AnimationClipNode::new(clip));
         let getting_up = graph(&mut app, getting_up);
         let standing = graph(&mut app, AnimationGraph::new());
@@ -224,8 +237,18 @@ fn a_standing_node_passes_its_pose_through_and_raises_stood_once_the_joint_stand
     stage.advance(0.0);
     stage.advance(0.0);
     assert!(
+        stage.in_state(rising()),
+        "hips still at standing height under a trunk that leans have not stood"
+    );
+    assert_eq!(stage.heard(), 0);
+
+    stage.advance(0.3);
+    stage.advance(0.3);
+    stage.advance(0.0);
+    stage.advance(0.0);
+    assert!(
         stage.in_state(stood()),
-        "Stood leaves the state once the hips stand still at standing height"
+        "Stood leaves the state once the hips stand still at standing height under an upright trunk"
     );
     assert_eq!(
         stage.heard(),
