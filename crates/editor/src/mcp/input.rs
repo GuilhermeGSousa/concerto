@@ -15,7 +15,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 
 use crate::hosted::{
-    EditTarget, HostedApp, PlayState,
+    EditTarget, HostedApp, PausedPlay, PlayState,
     input::{InViewport, InputOwner, Routing, ViewportShown, ViewportView},
 };
 
@@ -290,6 +290,7 @@ fn send_queued_input(
     input: Res<Input>,
     mut routing: ResMut<Routing>,
     mut sending: Query<(Entity, &PendingCall, &mut Sending)>,
+    paused: Query<&PausedPlay>,
     mut events: EventWriter<WindowEvent>,
     mut cmd: CommandQueue,
 ) {
@@ -297,6 +298,7 @@ fn send_queued_input(
         return;
     };
     let document = sending.document;
+    let paused = paused.get_entity(document).is_some();
     let owner = owners.get_entity(document).copied();
     let shown = routed.get_entity(document).is_some();
     loop {
@@ -304,7 +306,9 @@ fn send_queued_input(
         let Some(event) = sending.events.pop_front() else {
             let held = held(document, owner, &hosted, &input, &routing);
             match sending.held_back {
-                None => pending.reply.ok(sent(document, &sending, owner, &held)),
+                None => pending
+                    .reply
+                    .ok(sent(document, &sending, owner, &held, paused)),
                 Some(why) => pending.reply.err(why.held_back(&sending, &held)),
             }
             cmd.despawn(entity);
@@ -423,7 +427,13 @@ fn held(
     held
 }
 
-fn sent(document: Entity, sending: &Sending, owner: Option<InputOwner>, held: &str) -> String {
+fn sent(
+    document: Entity,
+    sending: &Sending,
+    owner: Option<InputOwner>,
+    held: &str,
+    paused: bool,
+) -> String {
     let total = sending.total;
     let events = if total == 1 { "event" } else { "events" };
     let document = document.to_id_string();
@@ -440,6 +450,11 @@ fn sent(document: Entity, sending: &Sending, owner: Option<InputOwner>, held: &s
         Some(InputOwner::Game) => {}
         Some(InputOwner::Editor) => answer.push_str(" The editor has input now."),
         None => answer.push_str(" The game has stopped."),
+    }
+    if paused && sending.to_game > 0 {
+        answer.push_str(
+            " The game is paused: what it was sent reaches it with the next step, all in that one frame, so send a press and its release in separate calls with a step between.",
+        );
     }
     answer
 }

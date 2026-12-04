@@ -2,9 +2,10 @@ use std::time::Duration;
 
 use concerto_animation::player::AnimationPlayer;
 use concerto_ecs::{
-    Component, Entity, Query, Res, command::CommandQueue, query::change_detection::DetectChanges,
+    Component, Entity, Query, Res, With, command::CommandQueue,
+    query::change_detection::DetectChanges,
 };
-use concerto_editor::hosted::{EditWorld, EditWorldSignals};
+use concerto_editor::hosted::{EditTarget, EditWorld, EditWorldSignals, PausedPlay};
 use concerto_foundation::time::Time;
 use concerto_mcp::{McpTool, Needs, PendingCall, ToolCalls, ToolError};
 use concerto_physics::{physics_state::PhysicsState, ragdoll::RagdollId};
@@ -89,6 +90,7 @@ fn vec3_text(value: Vec3) -> String {
 pub(crate) fn hit_character(
     mut calls: ToolCalls<HitCharacter>,
     scene: EditWorld<(Characters, Option<Res<PhysicsState>>)>,
+    paused: Query<&PausedPlay, With<EditTarget>>,
     mut signals: EditWorldSignals,
     mut cmd: CommandQueue,
 ) {
@@ -171,10 +173,20 @@ pub(crate) fn hit_character(
         } else {
             signals.trigger(hit);
         }
+        if paused.iter().next().is_some() {
+            reply.ok(format!(
+                "Hit {} of {} with impulse {} N·s at {}; the game is paused, so nothing was measured. Call step to advance it, then body_report.",
+                arguments.bone,
+                arguments.entity,
+                vec3_text(impulse),
+                vec3_text(point)
+            ));
+            continue;
+        }
         let mut pending =
             PendingCall::new(reply, "the body to return to its animation").timeout(WALL_LIMIT);
         pending.at_deadline = Some(format!(
-            "Hit {} of {} with impulse {} N·s at {}; the game did not step for {} s of real time, so nothing was measured. Is it paused? Call status, then play.",
+            "Hit {} of {} with impulse {} N·s at {}; the game did not step for {} s of real time, so nothing was measured. Is it paused? Call status, then resume or step.",
             arguments.bone,
             arguments.entity,
             vec3_text(impulse),

@@ -7,12 +7,15 @@ use concerto_ecs::{
     command::CommandQueue,
     entity::hierarchy::ChildOf,
     events::event_reader::EventReader,
-    signal::{On, listener::IntoListener},
+    signal::{
+        On,
+        listener::{IntoListener, Listener},
+    },
 };
 use concerto_ui::{
     elements::prelude::*,
     interaction::HoveredNode,
-    interaction::{Interactable, UIClick, UIInteractionStyle},
+    interaction::{Interactable, UIClick, UIDisabled, UIInteractionStyle},
     material::UIMaterial,
     node::{UIInset, UILayout, UINode, UIRect},
     sets::UiSet,
@@ -32,7 +35,7 @@ use crate::{
     fonts::{
         AssetIcons, ICON_COLUMN, ICON_SIZE, SEMIBOLD, button_icon, draw_row_icon, glyph, icon,
     },
-    hosted::{PlayState, toggle_play},
+    hosted::{PausePlay, PausedPlay, PlayState, ResumePlay, StepPlay, toggle_play},
 };
 use concerto_foundation::assets::Asset;
 use concerto_scene::scene::Scene;
@@ -59,6 +62,20 @@ pub struct EditorTabClose {
 #[derive(Component)]
 pub struct EditorTabPlay {
     /// The Scene document whose game the button starts and stops.
+    pub document: Entity,
+}
+
+/// Pause/Resume button beside the Scene tab's Play button, shown while the game plays.
+#[derive(Component)]
+pub struct EditorTabPause {
+    /// The Scene document whose game the button pauses and resumes.
+    pub document: Entity,
+}
+
+/// Step button beside the Scene tab's Play button, shown while the game plays and enabled while it is paused.
+#[derive(Component)]
+pub struct EditorTabStep {
+    /// The Scene document whose paused game the button advances by one step.
     pub document: Entity,
 }
 
@@ -105,7 +122,7 @@ impl Plugin for TabsPlugin {
             .add_system(LateUpdate, sync_tabs.before(UiSet::Materials))
             .add_system(
                 LateUpdate,
-                sync_play_buttons
+                (sync_play_buttons, sync_pause_buttons)
                     .after(UiSet::Input)
                     .before(UiSet::Materials),
             );
@@ -216,6 +233,83 @@ impl PlayLook {
                     disabled: theme.accent,
                 },
             },
+        }
+    }
+}
+
+fn toggle_pause(document: Entity) -> Listener<UIClick> {
+    (move |on: On<UIClick>, paused: Query<&PausedPlay>, mut cmd: CommandQueue| {
+        if on.signal().button != MouseButton::Left {
+            return;
+        }
+        if paused.get_entity(document).is_some() {
+            cmd.trigger(ResumePlay(document));
+        } else {
+            cmd.trigger(PausePlay(document));
+        }
+    })
+    .into_listener()
+}
+
+fn step_once(document: Entity) -> Listener<UIClick> {
+    (move |on: On<UIClick>, mut cmd: CommandQueue| {
+        if on.signal().button == MouseButton::Left {
+            cmd.trigger(StepPlay { document, steps: 1 });
+        }
+    })
+    .into_listener()
+}
+
+fn sync_pause_buttons(
+    mut pauses: Query<(&EditorTabPause, &mut UINode, &mut UIText)>,
+    mut steps: Query<
+        (
+            Entity,
+            &EditorTabStep,
+            &mut UINode,
+            &mut UIText,
+            Option<&UIDisabled>,
+        ),
+        Without<EditorTabPause>,
+    >,
+    states: Query<&PlayState>,
+    paused: Query<&PausedPlay>,
+    theme: Res<UITheme>,
+    mut cmd: CommandQueue,
+) {
+    let playing = |document: Entity| states.get_entity(document) == Some(&PlayState::Playing);
+    for (pause, mut node, mut text) in pauses.iter_mut() {
+        let shown = playing(pause.document);
+        if node.visible != shown {
+            node.visible = shown;
+        }
+        let label = if paused.get_entity(pause.document).is_some() {
+            "Resume"
+        } else {
+            "Pause"
+        };
+        if text.text != label {
+            text.text = label.into();
+        }
+    }
+    for (button, step, mut node, mut text, disabled) in steps.iter_mut() {
+        let shown = playing(step.document);
+        if node.visible != shown {
+            node.visible = shown;
+        }
+        let enabled = paused.get_entity(step.document).is_some();
+        let ink = if enabled {
+            theme.text
+        } else {
+            theme.text_muted
+        };
+        if text.color != ink {
+            text.color = ink;
+        }
+        match (enabled, disabled.is_some()) {
+            (true, true) => cmd.remove::<UIDisabled>(button),
+            (false, false) => cmd.insert(UIDisabled, button),
+            _ => {}
         }
     }
 }
@@ -462,6 +556,42 @@ fn sync_tabs(
                                         }),
                                     icon(&theme, look.glyph, PLAY_GLYPH).color(look.ink),
                                     PlayGlyph { document: entity },
+                                ))
+                                .add_child((
+                                    theme
+                                        .button("Pause")
+                                        .height(UIValue::Px(PLAY_HEIGHT))
+                                        .padding(UIRect::axes(
+                                            (PLAY_HEIGHT - theme.line_height(theme.font_size_md))
+                                                / 2.0,
+                                            PLAY_INSET,
+                                        ))
+                                        .radius(PLAY_HEIGHT / 2.0)
+                                        .margin(UIRect {
+                                            left: theme.spacing_xs,
+                                            ..UIRect::default()
+                                        })
+                                        .on_click(toggle_pause(entity)),
+                                    EditorTabPause { document: entity },
+                                    WindowChromeControl,
+                                ))
+                                .add_child((
+                                    theme
+                                        .button("Step")
+                                        .height(UIValue::Px(PLAY_HEIGHT))
+                                        .padding(UIRect::axes(
+                                            (PLAY_HEIGHT - theme.line_height(theme.font_size_md))
+                                                / 2.0,
+                                            PLAY_INSET,
+                                        ))
+                                        .radius(PLAY_HEIGHT / 2.0)
+                                        .margin(UIRect {
+                                            left: theme.spacing_xs,
+                                            ..UIRect::default()
+                                        })
+                                        .on_click(step_once(entity)),
+                                    EditorTabStep { document: entity },
+                                    WindowChromeControl,
                                 ));
                             },
                         );

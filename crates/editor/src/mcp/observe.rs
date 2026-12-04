@@ -39,7 +39,7 @@ use super::{
 use crate::{
     asset_editor::{ActiveEditor, EditorDocument, Unsaved},
     entity_ids::{SceneEntities, resolve},
-    hosted::{EditTarget, EditWorld, HostedApp, PlayState},
+    hosted::{EditTarget, EditWorld, HostedApp, PausedPlay, PlayState},
     import_fold::{ImportFolds, is_import_face},
     inspector::{
         InspectedValues, InspectionSource, InspectorRegistry, LIST_LIMIT, ShownPath, cut_note,
@@ -194,6 +194,7 @@ type StatusInputs = (
             &'static EditorDocument,
             Option<&'static Unsaved>,
             Option<&'static PlayState>,
+            Option<&'static PausedPlay>,
         ),
     >,
     BusyInputs,
@@ -208,7 +209,7 @@ fn status(
     let editing = targets.iter().next().is_some();
     for (_, reply) in calls.read() {
         if !editing {
-            reply.ok(describe(&editor, "none", false));
+            reply.ok(describe(&editor, "none", None));
         }
     }
 }
@@ -219,7 +220,12 @@ fn status_of_edit_target(
     selection: EditWorld<Option<Res<Selection>>>,
     names: EditWorld<Query<&Name>>,
     assets: EditWorld<Option<Res<AssetServer>>>,
+    targets: Query<Entity, With<EditTarget>>,
 ) {
+    let loading = targets
+        .iter()
+        .next()
+        .filter(|_| assets.as_deref().is_some_and(AssetServer::is_loading));
     let selected = match selection.as_deref().and_then(Selection::entity) {
         Some(entity) => match names.get_entity(entity) {
             Some(name) => format!("{} {}", entity.to_id_string(), name.as_str()),
@@ -228,15 +234,15 @@ fn status_of_edit_target(
         None => "none".to_owned(),
     };
     for (_, reply) in calls.read() {
-        reply.ok(describe(
-            &editor,
-            &selected,
-            assets.as_deref().is_some_and(AssetServer::is_loading),
-        ));
+        reply.ok(describe(&editor, &selected, loading));
     }
 }
 
-fn describe(editor: &SystemInputData<StatusInputs>, selection: &str, loading: bool) -> String {
+fn describe(
+    editor: &SystemInputData<StatusInputs>,
+    selection: &str,
+    loading: Option<Entity>,
+) -> String {
     let (project, registry, active, layout, documents, busy, values) = editor;
     let mut lines = vec![
         match &project.project {
@@ -246,13 +252,25 @@ fn describe(editor: &SystemInputData<StatusInputs>, selection: &str, loading: bo
         format!("project status: {}", project.line(registry.as_deref())),
     ];
     let mut open: Vec<_> = documents.iter().collect();
-    open.sort_by_key(|(_, document, _, _)| document.order);
+    open.sort_by_key(|(_, document, ..)| document.order);
+    let held = |paused: Option<&PausedPlay>| paused.is_some_and(|paused| paused.holds());
+    let waiting = loading.filter(|target| {
+        documents
+            .get_entity(*target)
+            .is_some_and(|(.., paused)| held(paused))
+    });
     if open.is_empty() {
         lines.push("documents: none".to_owned());
     } else {
         lines.push("documents:".to_owned());
-        for (entity, document, unsaved, play) in open {
-            lines.push(describe_document(entity, document, unsaved.is_some(), play));
+        for (entity, document, unsaved, play, paused) in open {
+            lines.push(describe_document(
+                entity,
+                document,
+                unsaved.is_some(),
+                play,
+                paused.map(|_| waiting == Some(entity)),
+            ));
         }
     }
     lines.push(format!(
@@ -267,7 +285,7 @@ fn describe(editor: &SystemInputData<StatusInputs>, selection: &str, loading: bo
     lines.push(viewport_line(layout));
     lines.push(format!(
         "busy: {}",
-        if loading || is_busy(busy) {
+        if (loading.is_some() && waiting.is_none()) || is_busy(busy) {
             "yes"
         } else {
             "no"
@@ -281,6 +299,7 @@ fn describe_document(
     document: &EditorDocument,
     unsaved: bool,
     play: Option<&PlayState>,
+    paused_with_loads_waiting: Option<bool>,
 ) -> String {
     let mut line = format!(
         "  {} {} {}",
@@ -298,6 +317,11 @@ fn describe_document(
         Some(PlayState::Editing) => line.push_str(" · editing"),
         Some(PlayState::Starting) => line.push_str(" · starting"),
         Some(PlayState::Playing) => line.push_str(" · playing"),
+        None => {}
+    }
+    match paused_with_loads_waiting {
+        Some(true) => line.push_str(" · paused · loads wait for step"),
+        Some(false) => line.push_str(" · paused"),
         None => {}
     }
     if unsaved {

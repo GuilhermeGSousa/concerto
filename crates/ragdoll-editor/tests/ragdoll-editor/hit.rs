@@ -178,6 +178,8 @@ struct Hits {
     inert: String,
     report: String,
     mid_flinch: Option<String>,
+    paused_hit: String,
+    stepped_flinch: Option<String>,
 }
 
 fn amounts(report: &str) -> Vec<f32> {
@@ -237,12 +239,25 @@ async fn hit_characters(client: Client) -> Hits {
         hit(reacting.clone()),
         report_while_reacting(&client, &reacting)
     );
+    ok(&client, "pause", json!({})).await;
+    let paused_hit = hit(reacting.clone()).await;
+    let mut stepped_flinch = None;
+    for _ in 0..30 {
+        ok(&client, "step", json!({})).await;
+        let report = ok(&client, "body_report", json!({ "entity": reacting })).await;
+        if amounts(&report).iter().any(|amount| *amount > 0.0) {
+            stepped_flinch = Some(report);
+            break;
+        }
+    }
     client.cancel().await.unwrap();
     Hits {
         reacted,
         inert,
         report,
         mid_flinch,
+        paused_hit,
+        stepped_flinch,
     }
 }
 
@@ -315,5 +330,15 @@ fn hit_character_waits_for_the_body_to_return_and_body_report_shows_each_limb() 
     assert!(
         hits.mid_flinch.is_some(),
         "no limb was drawn from physics while the character flinched"
+    );
+    assert!(
+        hits.paused_hit
+            .contains("the game is paused, so nothing was measured"),
+        "{}",
+        hits.paused_hit
+    );
+    assert!(
+        hits.stepped_flinch.is_some(),
+        "no limb was drawn from physics in the steps after a hit on the paused game"
     );
 }

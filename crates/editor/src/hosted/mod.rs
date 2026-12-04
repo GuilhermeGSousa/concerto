@@ -28,8 +28,11 @@ use concerto_ecs::{
     signal::{On, Signal},
     system::{NonSendMarker, executor::multi_thread::MainThreadExecutor},
 };
-use concerto_foundation::assets::{
-    AssetId, asset_server::AssetServer, derived::DerivedDataCache, registry::AssetRegistry,
+use concerto_foundation::{
+    assets::{
+        AssetId, asset_server::AssetServer, derived::DerivedDataCache, registry::AssetRegistry,
+    },
+    time::Time,
 };
 use concerto_render::{
     draw_target::{DrawTarget, SharedTexture},
@@ -152,6 +155,12 @@ impl HostedApp {
 
     pub(crate) fn step(&mut self) {
         self.app.update();
+    }
+
+    fn set_frame_delta(&mut self, delta: Option<Duration>) {
+        if let Some(time) = self.app.get_resource_mut::<Time>() {
+            time.set_frame_delta(delta);
+        }
     }
 
     pub(crate) fn trigger<S: Signal>(&mut self, signal: S) {
@@ -672,6 +681,115 @@ impl PlayState {
     }
 }
 
+/// Marks a Scene document whose playing game is paused: its `App` is updated only for the steps asked of it.
+///
+/// The game is still playing, so its [`PlayState`] stays [`PlayState::Playing`].
+/// [`PausePlay`] and [`StepPlay`] insert it; [`ResumePlay`] and [`StopPlay`]
+/// remove it.
+#[derive(Component, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PausedPlay {
+    steps_left: u32,
+}
+
+impl PausedPlay {
+    /// The steps asked for that have not run yet.
+    pub fn steps_left(&self) -> u32 {
+        self.steps_left
+    }
+
+    pub(crate) fn take_step(&mut self) -> bool {
+        let stepping = self.steps_left > 0;
+        self.steps_left = self.steps_left.saturating_sub(1);
+        stepping
+    }
+
+    pub(crate) fn holds(self) -> bool {
+        self.steps_left == 0
+    }
+}
+
+/// Pauses the document's playing game; does nothing when no game plays there or it is paused already.
+#[derive(Clone, Copy, Debug)]
+pub struct PausePlay(pub Entity);
+impl Signal for PausePlay {}
+
+/// Lets the document's paused game run on the wall clock again; does nothing when it is not paused.
+#[derive(Clone, Copy, Debug)]
+pub struct ResumePlay(pub Entity);
+impl Signal for ResumePlay {}
+
+/// Advances the document's playing game by `steps` frames of one fixed step each, pausing it first if it runs.
+///
+/// One step runs per editor frame, while the viewport shows the game. It does
+/// nothing when no game plays in the document.
+#[derive(Clone, Copy, Debug)]
+pub struct StepPlay {
+    /// The Scene document.
+    pub document: Entity,
+    /// How many frames to advance.
+    pub steps: u32,
+}
+impl Signal for StepPlay {}
+
+fn is_playing(states: &Query<&PlayState>, document: Entity) -> bool {
+    states.get_entity(document).copied() == Some(PlayState::Playing)
+}
+
+pub(crate) fn pause_play(
+    on: On<PausePlay>,
+    states: Query<&PlayState>,
+    paused: Query<&PausedPlay>,
+    mut hosted: Query<&mut HostedApp>,
+    mut cmd: CommandQueue,
+) {
+    let document = on.signal().0;
+    if !is_playing(&states, document) || paused.get_entity(document).is_some() {
+        return;
+    }
+    if let Some(mut app) = hosted.get_entity_mut(document) {
+        app.set_frame_delta(Some(Time::fixed_delta_time()));
+    }
+    cmd.insert(PausedPlay::default(), document);
+}
+
+pub(crate) fn resume_play(
+    on: On<ResumePlay>,
+    paused: Query<&PausedPlay>,
+    mut hosted: Query<&mut HostedApp>,
+    mut cmd: CommandQueue,
+) {
+    let document = on.signal().0;
+    if paused.get_entity(document).is_none() {
+        return;
+    }
+    if let Some(mut app) = hosted.get_entity_mut(document) {
+        app.set_frame_delta(None);
+    }
+    cmd.remove::<PausedPlay>(document);
+}
+
+pub(crate) fn step_play(
+    on: On<StepPlay>,
+    states: Query<&PlayState>,
+    mut paused: Query<&mut PausedPlay>,
+    mut hosted: Query<&mut HostedApp>,
+    mut cmd: CommandQueue,
+) {
+    let StepPlay { document, steps } = *on.signal();
+    if !is_playing(&states, document) {
+        return;
+    }
+    match paused.get_entity_mut(document) {
+        Some(mut paused) => paused.steps_left = paused.steps_left.saturating_add(steps),
+        None => {
+            if let Some(mut app) = hosted.get_entity_mut(document) {
+                app.set_frame_delta(Some(Time::fixed_delta_time()));
+            }
+            cmd.insert(PausedPlay { steps_left: steps }, document);
+        }
+    }
+}
+
 /// Triggers `StopPlay` when the document's game is on and `Play` otherwise.
 pub(crate) fn toggle_play(
     document: Entity,
@@ -801,12 +919,16 @@ pub(crate) fn stop_play(
     pending: Query<&PendingPlayApp>,
     mut playing: Query<(&mut HostedApp, &mut ParkedEditApp)>,
     owners: Query<&input::InputOwner>,
+    paused: Query<&PausedPlay>,
     mut failed: EventWriter<PlayFailed>,
     mut stops: EventWriter<PlayStopped>,
     mut cmd: CommandQueue,
 ) {
     let document = on.signal().0;
     let mut stopped = false;
+    if paused.get_entity(document).is_some() {
+        cmd.remove::<PausedPlay>(document);
+    }
     if let Some(pending) = pending.get_entity(document) {
         pending.cancel_loads();
         cmd.remove::<PendingPlayApp>(document);
@@ -839,6 +961,9 @@ pub(crate) fn install_listeners(world: &mut World) {
     world.add_listener(input::focus_new_target);
     world.add_listener(input::blur_old_target);
     world.add_listener(stop_play);
+    world.add_listener(pause_play);
+    world.add_listener(resume_play);
+    world.add_listener(step_play);
     world.add_listener(input::release_input);
 }
 
