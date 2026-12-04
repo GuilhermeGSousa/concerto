@@ -14,11 +14,12 @@ use crate::{
     pose::{AnimationFrame, EvaluatedFrame, FramePool, JointPose, RootMotion, WeightedMotion},
 };
 
-/// Passes its input's pose through and raises [`Stood`] once that pose stands still: `joint` at `height_share` of its rest height or higher and rising slower than `rise_speed`, its input's root motion slower over the ground than `max_speed`, and, with an `upper` joint, the line from `joint` up to it within `max_lean` of vertical.
+/// Passes its input's pose through and raises [`Stood`] once that pose stands: `joint` at `height_share` of its rest height or higher and rising slower than `rise_speed`, with an `upper` joint the line from `joint` up to it within `max_lean` of vertical, and with a `max_speed` its input's root motion slower than that over the ground.
 ///
 /// The ground speed is read from the input's root motion, since the pose a node sees has the
-/// character's travel taken out of it: a get-up that ends walking off has not stood until it
-/// stops.
+/// character's travel taken out of it: with `max_speed`, a get-up that ends walking off has not
+/// stood until it stops. Motion capture rarely stands still after a get-up, so it is off by
+/// default.
 ///
 /// The lean is measured as a body's sense of balance measures it, from the pelvis to the chest,
 /// so a get-up whose hips have reached their height while the trunk still bends forward has not
@@ -41,8 +42,8 @@ pub struct StandingNode {
     pub upper: Option<JointName>,
     /// The most the line from `joint` to `upper` leans from vertical, in radians, for the pose to stand.
     pub max_lean: f32,
-    /// The ground speed of the input's root motion, in metres per second, below which the pose has stopped travelling.
-    pub max_speed: f32,
+    /// The ground speed of the input's root motion, in metres per second, below which the pose has stopped travelling; no speed is checked without one.
+    pub max_speed: Option<f32>,
 }
 
 impl Default for StandingNode {
@@ -52,7 +53,7 @@ impl Default for StandingNode {
 }
 
 impl StandingNode {
-    /// A standing check on `joint`, standing at 85 % of its rest height when rising slower than 0.15 m/s, with no lean checked.
+    /// A standing check on `joint`, standing at 85 % of its rest height when rising slower than 0.15 m/s, with no lean or speed checked.
     pub fn new(joint: impl Into<JointName>) -> Self {
         Self {
             joint: joint.into(),
@@ -60,7 +61,7 @@ impl StandingNode {
             rise_speed: 0.15,
             upper: None,
             max_lean: 0.3,
-            max_speed: 0.3,
+            max_speed: None,
         }
     }
 
@@ -76,9 +77,9 @@ impl StandingNode {
         self
     }
 
-    /// Sets `max_speed`.
+    /// Sets `max_speed`, so the pose stands only once its root moves slower than it over the ground.
     pub fn with_max_speed(mut self, max_speed: f32) -> Self {
-        self.max_speed = max_speed;
+        self.max_speed = Some(max_speed);
         self
     }
 
@@ -182,7 +183,7 @@ impl AnimationNode for StandingNode {
                 let rise = (height - previous) / state.delta;
                 state.stands = height >= self.height_share * rest
                     && rise < self.rise_speed
-                    && state.speed < self.max_speed
+                    && self.max_speed.is_none_or(|max| state.speed < max)
                     && self.upright(skeleton, output.joints(), bone);
             }
             Some(_) => return,

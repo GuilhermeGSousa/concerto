@@ -139,7 +139,11 @@ impl Stage {
         let mut getting_up = AnimationGraph::new();
         getting_up
             .result_node()
-            .input(StandingNode::new("Hips").with_upper("chest"))
+            .input(
+                StandingNode::new("Hips")
+                    .with_upper("chest")
+                    .with_max_speed(0.3),
+            )
             .input(AnimationClipNode::new(clip));
         let getting_up = graph(&mut app, getting_up);
         let standing = graph(&mut app, AnimationGraph::new());
