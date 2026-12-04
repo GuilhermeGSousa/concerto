@@ -12,7 +12,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use concerto_app::{
     App,
     edit_time::AtEditTime,
-    schedule_groups::{LateUpdate, Startup, Update},
+    schedule_groups::{FixedUpdate, LateUpdate, Startup, Update},
 };
 use concerto_ecs::{
     Component, Entity, IntoSystemConfig, Query, Res, ResMut, Resource, With, Without, World,
@@ -46,6 +46,7 @@ use concerto_foundation::{
         handle::AssetHandle,
         registry::AssetRegistry,
     },
+    time::Time,
     transform::{GlobalTransform, Transform, systems::propagate_global_transforms},
 };
 use concerto_import::ImportedSource as Imported;
@@ -242,6 +243,44 @@ fn counting_game(app: &mut App) {
     app.register_type::<Received>()
         .add_system(Startup, spawn_the_counter)
         .add_system(Update, count_input);
+}
+
+#[derive(Component, Reflect, Default)]
+#[reflect(Component, Default)]
+struct Ticks {
+    fixed_steps: u32,
+    frames: u32,
+    delta_ms: f32,
+    fixed_alpha: f32,
+    longest_delta_ms: f32,
+}
+
+fn spawn_the_ticks(mut cmd: CommandQueue) {
+    cmd.spawn((Name::new("Ticks"), Ticks::default()));
+}
+
+fn count_fixed_steps(mut ticks: Query<&mut Ticks>) {
+    for mut ticks in ticks.iter_mut() {
+        ticks.fixed_steps += 1;
+    }
+}
+
+fn count_frames(time: Res<Time>, mut ticks: Query<&mut Ticks>) {
+    let delta_ms = time.delta().as_secs_f32() * 1000.0;
+    for mut ticks in ticks.iter_mut() {
+        ticks.frames += 1;
+        ticks.delta_ms = delta_ms;
+        ticks.fixed_alpha = time.fixed_alpha();
+        ticks.longest_delta_ms = ticks.longest_delta_ms.max(delta_ms);
+    }
+}
+
+fn ticking_game(app: &mut App) {
+    game(app);
+    app.register_type::<Ticks>()
+        .add_system(Startup, spawn_the_ticks)
+        .add_system(FixedUpdate, count_fixed_steps)
+        .add_system(Update, count_frames);
 }
 
 fn game(app: &mut App) {
@@ -3777,6 +3816,9 @@ struct Inputs {
     centre: [f32; 2],
     after_click: Value,
     unknown: Value,
+    sent_paused: String,
+    held_back: Value,
+    after_step: Value,
 }
 
 #[test]
@@ -3842,6 +3884,16 @@ fn send_input_reaches_the_game_as_the_editor_window_would_pass_it_on() {
                 json!({ "events": [{ "key": "KeyW", "pressed": true }, { "key": "Kew", "pressed": true }] }),
             )
             .await;
+            ok(&client, "pause").await;
+            let sent_paused = ok_with(
+                &client,
+                "send_input",
+                json!({ "events": [{ "key": "F1", "pressed": true }] }),
+            )
+            .await;
+            let held_back = read().await;
+            ok(&client, "step").await;
+            let after_step = read().await;
             client.cancel().await.unwrap();
             Inputs {
                 idle,
@@ -3852,6 +3904,9 @@ fn send_input_reaches_the_game_as_the_editor_window_would_pass_it_on() {
                 centre,
                 after_click,
                 unknown,
+                sent_paused,
+                held_back,
+                after_step,
             }
         },
     ) else {
@@ -3867,6 +3922,9 @@ fn send_input_reaches_the_game_as_the_editor_window_would_pass_it_on() {
         centre,
         after_click,
         unknown,
+        sent_paused,
+        held_back,
+        after_step,
     } = served.result;
     assert_eq!(idle["code"], "not_playing", "{idle}");
     assert_eq!(
@@ -3878,6 +3936,12 @@ fn send_input_reaches_the_game_as_the_editor_window_would_pass_it_on() {
     assert_eq!(after_click["clicks"], 1, "{after_click}");
     assert!(near(&after_click["pointer"], centre), "{after_click}");
     assert_eq!(unknown["code"], "invalid_arguments", "{unknown}");
+    assert!(
+        sent_paused.contains("The game is paused: what it was sent reaches it with the next step"),
+        "{sent_paused}"
+    );
+    assert_eq!(held_back["f1_presses"], 0, "{held_back}");
+    assert_eq!(after_step["f1_presses"], 1, "{after_step}");
 }
 
 struct Owners {
@@ -4807,5 +4871,235 @@ fn a_documents_values_are_read_and_written_by_name_with_no_scene_open() {
             "samples true"
         ]
         .map(|report| format!("{} {report}", answers.document))
+    );
+}
+
+struct Steps {
+    idle: Vec<Value>,
+    played: String,
+    paused_status: String,
+    before_rename: Value,
+    renamed_tree: String,
+    after_rename: Value,
+    stepped: String,
+    after_steps: Value,
+    resumed: String,
+    after_wait: Value,
+    stepped_while_running: String,
+    held: Value,
+    still_held: Value,
+    refused: Vec<Value>,
+    stopped_status: String,
+    replayed_status: String,
+}
+
+fn ticks(inspection: &str) -> Value {
+    let inspection: Value = serde_json::from_str(inspection).unwrap();
+    inspected(&inspection, "Ticks")["value"].clone()
+}
+
+fn count(ticks: &Value, field: &str) -> u64 {
+    ticks[field]
+        .as_u64()
+        .unwrap_or_else(|| panic!("no {field} in {ticks}"))
+}
+
+fn milliseconds(ticks: &Value, field: &str) -> f64 {
+    ticks[field]
+        .as_f64()
+        .unwrap_or_else(|| panic!("no {field} in {ticks}"))
+}
+
+async fn game_entity(client: &Client, name: &str) -> String {
+    let ids: Value = serde_json::from_str(&ok(client, "ids").await).unwrap();
+    scene_id(&ids, name)
+}
+
+async fn read_ticks(client: &Client, entity: &str) -> Value {
+    ticks(&ok_with(client, "inspect", json!({ "entity": entity })).await)
+}
+
+async fn until_frames_pass(client: &Client, entity: &str, frames: u64) -> Value {
+    let from = count(&read_ticks(client, entity).await, "frames");
+    let started = Instant::now();
+    loop {
+        let read = read_ticks(client, entity).await;
+        if count(&read, "frames") >= from + frames {
+            return read;
+        }
+        assert!(started.elapsed() < PATIENCE, "the game still shows {read}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+#[test]
+fn pause_holds_the_game_and_step_advances_it_by_whole_fixed_steps() {
+    let fixture = Fixture::new();
+    let Some(served) = serve_with(
+        &fixture,
+        &Log::default(),
+        ticking_game,
+        |_| {},
+        |client| async move {
+            open(&client).await;
+            let idle = vec![
+                error(&client, "pause").await,
+                error(&client, "resume").await,
+                error(&client, "step").await,
+            ];
+            let played = ok_with(&client, "play", json!({ "paused": true })).await;
+            let paused_status =
+                until(&client, "status", |status| status.contains("busy: no")).await;
+            let clock = game_entity(&client, "Ticks").await;
+            let before_rename = read_ticks(&client, &clock).await;
+            ok_with(
+                &client,
+                "rename_entity",
+                json!({ "entity": clock, "name": "Clock" }),
+            )
+            .await;
+            let renamed_tree = ok(&client, "scene_tree").await;
+            let after_rename = read_ticks(&client, &clock).await;
+            let stepped = ok_with(&client, "step", json!({ "steps": 3 })).await;
+            let after_steps = read_ticks(&client, &clock).await;
+            let resumed = ok(&client, "resume").await;
+            until_frames_pass(&client, &clock, 3).await;
+            ok(&client, "pause").await;
+            ok_with(
+                &client,
+                "set_property",
+                json!({ "entity": clock, "component": "Ticks", "path": "longest_delta_ms", "value": 0.0 }),
+            )
+            .await;
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            ok(&client, "resume").await;
+            let after_wait = until_frames_pass(&client, &clock, 3).await;
+            let stepped_while_running = ok(&client, "step").await;
+            let held = read_ticks(&client, &clock).await;
+            ok_with(
+                &client,
+                "rename_entity",
+                json!({ "entity": clock, "name": "Ticks" }),
+            )
+            .await;
+            let still_held = read_ticks(&client, &clock).await;
+            let refused = vec![
+                error_with(&client, "step", json!({ "steps": 0 })).await,
+                error_with(&client, "step", json!({ "steps": 1001 })).await,
+            ];
+            ok(&client, "stop").await;
+            let stopped_status = ok(&client, "status").await;
+            ok(&client, "play").await;
+            let replayed_status = ok(&client, "status").await;
+            let replayed = game_entity(&client, "Ticks").await;
+            until_frames_pass(&client, &replayed, 3).await;
+            client.cancel().await.unwrap();
+            Steps {
+                idle,
+                played,
+                paused_status,
+                before_rename,
+                renamed_tree,
+                after_rename,
+                stepped,
+                after_steps,
+                resumed,
+                after_wait,
+                stepped_while_running,
+                held,
+                still_held,
+                refused,
+                stopped_status,
+                replayed_status,
+            }
+        },
+    ) else {
+        return;
+    };
+
+    let steps = served.result;
+    for idle in &steps.idle {
+        assert_eq!(idle["code"], "not_playing", "{idle}");
+    }
+    assert!(
+        steps
+            .played
+            .ends_with("and is paused. Call step to advance it."),
+        "{}",
+        steps.played
+    );
+    assert!(
+        steps.paused_status.contains("· playing · paused"),
+        "{}",
+        steps.paused_status
+    );
+    assert!(
+        steps.paused_status.contains("busy: no"),
+        "{}",
+        steps.paused_status
+    );
+    assert!(
+        steps.renamed_tree.contains(" Clock "),
+        "{}",
+        steps.renamed_tree
+    );
+    for field in ["fixed_steps", "frames"] {
+        assert_eq!(
+            count(&steps.after_rename, field),
+            count(&steps.before_rename, field),
+            "{field} moved while the game was paused"
+        );
+        assert_eq!(
+            count(&steps.after_steps, field),
+            count(&steps.after_rename, field) + 3,
+            "{field} after three steps"
+        );
+        assert_eq!(
+            count(&steps.still_held, field),
+            count(&steps.held, field),
+            "{field} moved after a step paused the running game"
+        );
+    }
+    assert!(
+        steps
+            .stepped
+            .starts_with("Advanced 3 steps, 0.099 s of game time at time scale 1;"),
+        "{}",
+        steps.stepped
+    );
+    assert!(
+        (milliseconds(&steps.after_steps, "delta_ms") - 33.0).abs() < 0.01,
+        "{}",
+        steps.after_steps
+    );
+    assert_eq!(
+        milliseconds(&steps.after_steps, "fixed_alpha"),
+        0.0,
+        "{}",
+        steps.after_steps
+    );
+    assert!(steps.resumed.contains("runs again"), "{}", steps.resumed);
+    assert!(
+        milliseconds(&steps.after_wait, "longest_delta_ms") < 200.0,
+        "a frame measured across the pause: {}",
+        steps.after_wait
+    );
+    assert!(
+        steps.stepped_while_running.starts_with("Advanced 1 step,"),
+        "{}",
+        steps.stepped_while_running
+    );
+    for refused in &steps.refused {
+        assert_eq!(refused["code"], "invalid_arguments", "{refused}");
+    }
+    assert!(
+        !steps.stopped_status.contains("paused"),
+        "{}",
+        steps.stopped_status
+    );
+    assert!(
+        steps.replayed_status.contains("· playing") && !steps.replayed_status.contains("paused"),
+        "{}",
+        steps.replayed_status
     );
 }

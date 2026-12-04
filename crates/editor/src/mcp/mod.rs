@@ -39,7 +39,8 @@ use crate::{
     graph_canvas::CanvasReadout,
     guard::{GuardChoice, UnsavedGuard},
     hosted::{
-        EditWorld, HostRole, HostedApp, PendingApp, PendingPlayApp, PlayState, ViewportTarget,
+        EditTarget, EditWorld, HostRole, HostedApp, PausedPlay, PendingApp, PendingPlayApp,
+        PlayState, ViewportTarget,
     },
     inspector::WriteRefusal,
     project::ProjectState,
@@ -120,7 +121,7 @@ type BusyInputs = (
     Query<'static, 'static, &'static PendingApp>,
     Query<'static, 'static, &'static PendingPlayApp>,
     Query<'static, 'static, &'static EditorDocument, With<SaveRequested>>,
-    Query<'static, 'static, &'static PlayState>,
+    Query<'static, 'static, (&'static PlayState, Option<&'static PausedPlay>)>,
     Res<'static, PanelTextChanged>,
     Query<'static, 'static, &'static HostedApp, With<ViewportTarget>>,
     Query<'static, 'static, &'static BackgroundWork>,
@@ -139,7 +140,9 @@ fn is_busy(
         || starting.iter().next().is_some()
         || saving.iter().next().is_some()
         || work.iter().next().is_some()
-        || states.iter().any(|state| state.is_on())
+        || states
+            .iter()
+            .any(|(state, paused)| state.is_on() && !paused.is_some_and(|paused| paused.holds()))
         || front_preview_is_loading(previews)
 }
 
@@ -178,8 +181,12 @@ fn demand_frames_while_busy(busy: StaticSystemInput<BusyInputs>, mut demand: Res
 
 fn demand_frames_while_the_scene_loads(
     assets: EditWorld<Option<Res<AssetServer>>>,
+    held: Query<&PausedPlay, With<EditTarget>>,
     mut demand: ResMut<FrameDemand>,
 ) {
+    if held.iter().any(|paused| paused.holds()) {
+        return;
+    }
     if assets.as_deref().is_some_and(AssetServer::is_loading) {
         demand.request();
     }
@@ -188,8 +195,12 @@ fn demand_frames_while_the_scene_loads(
 fn demand_frames_while_links_wait(
     links: EditWorld<Query<(&SceneLink, &SceneLinkState)>>,
     scenes: EditWorld<Option<Res<AssetStore<Scene>>>>,
+    held: Query<&PausedPlay, With<EditTarget>>,
     mut demand: ResMut<FrameDemand>,
 ) {
+    if held.iter().any(|paused| paused.holds()) {
+        return;
+    }
     let Some(scenes) = scenes.as_deref() else {
         return;
     };

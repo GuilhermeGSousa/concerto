@@ -131,7 +131,8 @@ they are listed and called like these.
 
 Frames run on demand, only while a call needs one or the editor is busy: a
 project or scene opening, the assets of the edited scene or the preview in
-front still loading, a game starting or playing, a save under way, a document
+front still loading, a game starting or running, a paused game with steps
+left to run, a save under way, a document
 holding `BackgroundWork`, or text in the panels changed in the last frame and
 may not be drawn yet. A timeline's
 readout and the badges and subtitles of a graph canvas do not count, so a clip
@@ -441,7 +442,9 @@ parameters are the value `Parameters`, one field per parameter; neither is
 saved. `send_animation_message` sends a typed message, `type` and `value`, to
 the character `entity` of the playing game, or without it to the characters the
 preview plays, and answers with the states the graphs are in; a type that is
-not a registered animation message is refused with the registered ones. An
+not a registered animation message is refused with the registered ones. Sent
+to a character of a paused game, it answers at once that the message is sent
+and that the graph has not run it yet, without states. An
 edit the tab refuses, such as a connection that would close a cycle or opening
 a node whose graph is not set, answers `refused` with the reason and what to
 do.
@@ -472,6 +475,27 @@ start, a save before it that fails, or a `play` while the game is on answers
 playing, and answers once the edited scene is back as it was before play;
 edits made to the running game are gone. `save` and `play` need an open scene,
 and `stop` a game starting or playing.
+
+`play` with `paused: true` pauses the game at the moment it would answer, once
+it has loaded, and its answer ends `… and is paused. Call step to advance it.`
+Until then the game runs on the wall clock, because it loads by running. When
+the 30 second wait runs out with the game still loading, it is not paused and
+the answer says to call `pause` once `status` reports `busy: no`. `pause`
+pauses the playing game and `resume` lets it run again; both answer at once,
+and say so when there was nothing to do. `step` advances the game by `steps`
+frames of one fixed step each, 1 without it and at most 1000, pausing it first
+if it runs, and answers once the last frame is drawn: `Advanced 3 steps, 0.099
+s of game time at time scale 1; the game is paused.` A `steps` of 0 or above
+1000 answers `invalid_arguments`. `step` answers `refused` when the viewport
+does not show the game, since only the game it shows is advanced. When the
+pause ends during the call, because the game is stopped, resumed or closes
+itself, it answers how many of the steps ran; so it does when no step has run
+for 30 seconds. All three need a game playing, and answer `refused` while it
+is still starting. [Pausing and stepping](#pausing-and-stepping) says what a
+paused game does. `status` shows a paused game's document as `· playing ·
+paused`, followed by `· loads wait for step` while the game has asset loads in
+flight, which finish only when it is stepped; a paused game with no steps left
+does not make the editor busy.
 
 `send_input` sends `events` to the game playing in the viewport as the editor
 window passes on a person's input, one window event per frame in order, and
@@ -513,7 +537,10 @@ more than one, of `connect`, `button` and `axis`, or a button or axis without
 `value`, showing the three shapes. The events then take the path real input
 takes: Ctrl+P stops the game, and Shift+F1 or a press off the viewport's picture gives input to the
 editor. A key left pressed stays held in the game, across calls, until a later
-call releases it. `send_input` needs a game playing. While the editor has
+call releases it. `send_input` needs a game playing. Sent to a paused game,
+the events wait for the next step and all arrive in that one frame, and the
+answer says so: send a press and its release in separate calls with a `step`
+between them. While the editor has
 input, a list that starts with a press `at` a point on the picture goes
 through: that press gives the game input back, as a person's click on the
 viewport does, without reaching the game as a click, and the rest of the list
@@ -634,6 +661,8 @@ the status line have no fill of their own. A tab's hosts are cards too, and
 two cards in one side region stand 8 px apart. The Play button on the Scene
 tab is a pill filled with the accent that shows `play` and "Play"; while the
 game runs it is outlined in the error colour and shows `stop` and "Stop".
+Beside it, while the game plays, stand a "Pause" button, which reads "Resume"
+while the game is paused, and a "Step" button, enabled while it is paused.
 
 Four splitters resize the panels: between `Left` and `Centre`, between
 `Centre` and `Right`, above the `Bottom` strip, and, on a tab with a bottom
@@ -923,6 +952,39 @@ refused while the game starts or plays, with "Stop to save". Opening another
 scene, opening another project, and quitting stop the game first, before any
 question about unsaved changes. Play is refused while that question is open.
 A game that asks to quit is stopped.
+
+### Pausing and stepping
+
+While the game plays, the Scene tab shows a Pause button and a Step button
+beside Stop. Pause stops the game completely: the editor no longer updates its
+`App`, so no system of the game runs and the viewport keeps its last picture.
+The game is still playing: the hierarchy and the inspector show it and edit
+it, and an edit changes the game's world at once but shows in the picture only
+after the next step. The button then reads Resume, which lets the game run on
+the wall clock again from that moment, with no frame measured across the
+pause.
+
+Step, enabled while the game is paused, advances it by one frame that lasts
+exactly one fixed step, 33 ms, whatever the machine's speed. At the game's
+time scale of 1 that frame holds one fixed step; at another scale the game's
+delta is 33 ms times the scale, as in any frame. Pausing empties the
+fixed-step accumulator, so in a stepped frame `Time::fixed_alpha` is 0, and
+whatever is drawn between two fixed steps, such as a ragdoll's pose, shows the
+earlier one: the picture is one step behind the physics, in every stepped
+frame alike.
+
+Input sent to a paused game waits and reaches it with the next step, all of
+it in that one frame, pointer motion over the picture included. Who has input
+does not change with pause. A paused game is advanced only while the viewport
+shows it, and it is not updated when it leaves the viewport; it hears that it
+lost focus with its next step. Ctrl+P stops a paused game.
+
+The buttons trigger the signals `PausePlay(document)`, `ResumePlay(document)`
+and `StepPlay { document, steps }`, which the `pause`, `resume` and `step`
+tools trigger too. A paused game's document carries `PausedPlay` beside
+`PlayState::Playing`, with the steps still to run; code that needs to know
+reads it with change detection, and an extension's tool that would wait for
+the game to run reads it on the edit target and answers at once.
 
 Code learns how a Play ended from events in the editor's world. It ends in
 `PlayStarted { document }` once the game plays, or in `PlayFailed { document,
@@ -1883,7 +1945,9 @@ watches the body and answers when the graph draws no bone from physics again:
 the bone, how far the hit part got from its animated place at most, in metres,
 and the seconds until the body was back on its animation. The waits are
 measured in the played game's time, with a 30 s wall-clock guard against a game
-that never steps. When no bone is drawn from physics within one second it
+that never steps. On a paused game it sends the hit and answers at once that
+nothing was measured; `step`, then `body_report`, show what the hit does. When
+no bone is drawn from physics within one second it
 answers that the graph did not react, and says to add a flinch or shot entry
 to a slot of its graph. When the body never returns, as one that is down or
 dead does, it answers after eight seconds of game time with the graph's states.

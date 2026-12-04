@@ -23,7 +23,7 @@ use concerto_window::{
 };
 use glam::Vec2;
 
-use super::{HostedApp, ParkedEditApp, StopPlay, target::ViewportTarget};
+use super::{HostedApp, ParkedEditApp, PausedPlay, StopPlay, target::ViewportTarget};
 
 /// Where a hosted `App` is told the pointer is once it has left the viewport.
 pub const POINTER_GONE: Vec2 = Vec2::splat(-1.0);
@@ -137,15 +137,18 @@ pub(crate) fn blur_hidden_app(
     on: On<Remove<InViewport>>,
     mut hosted: Query<&mut HostedApp>,
     parked: Query<&ParkedEditApp>,
+    paused: Query<&PausedPlay>,
     mut routing: ResMut<Routing>,
     mut cmd: CommandQueue,
 ) {
     let document = on.signal().entity;
     if let Some(mut app) = hosted.get_entity_mut(document) {
         app.push(WindowEvent::Focused(false));
-        app.step();
-        if app.drop_window_commands() && parked.get_entity(document).is_some() {
-            cmd.trigger(StopPlay(document));
+        if paused.get_entity(document).is_none() {
+            app.step();
+            if app.drop_window_commands() && parked.get_entity(document).is_some() {
+                cmd.trigger(StopPlay(document));
+            }
         }
     }
     routing.forget_routing();
@@ -542,7 +545,7 @@ pub(crate) fn step_viewport_target(
     targets: Query<Entity, (With<ViewportTarget>, With<InViewport>)>,
     shown: Res<ViewportShown>,
     mut events: EventReader<WindowEvent>,
-    mut hosted: Query<&mut HostedApp>,
+    mut hosted: Query<(&mut HostedApp, Option<&mut PausedPlay>)>,
     parked: Query<&ParkedEditApp>,
     owners: Query<&InputOwner>,
     mut routing: ResMut<Routing>,
@@ -558,9 +561,9 @@ pub(crate) fn step_viewport_target(
         .and_then(|(document, view)| {
             hosted
                 .get_entity_mut(document)
-                .map(|app| (document, view, app))
+                .map(|(app, paused)| (document, view, app, paused))
         });
-    let Some((document, view, mut app)) = target else {
+    let Some((document, view, mut app, paused)) = target else {
         events.clear();
         if cursor.copied {
             cursor.copied = false;
@@ -569,16 +572,19 @@ pub(crate) fn step_viewport_target(
         return;
     };
 
-    if let Some(rescale) = app.window().and_then(|hosted_window| {
-        scale_correction(window.scale_factor(), hosted_window.scale_factor())
-    }) {
-        app.push(rescale);
-    }
-    if let Some(resize) = app
-        .window()
-        .and_then(|hosted_window| view.size_correction(hosted_window.size()))
-    {
-        app.push(resize);
+    let stepping = paused.is_none_or(|mut paused| paused.steps_left() > 0 && paused.take_step());
+    if stepping {
+        if let Some(rescale) = app.window().and_then(|hosted_window| {
+            scale_correction(window.scale_factor(), hosted_window.scale_factor())
+        }) {
+            app.push(rescale);
+        }
+        if let Some(resize) = app
+            .window()
+            .and_then(|hosted_window| view.size_correction(hosted_window.size()))
+        {
+            app.push(resize);
+        }
     }
     let owner = owners.get_entity(document).copied();
     if routing.playing || owner.is_some() {
@@ -586,10 +592,12 @@ pub(crate) fn step_viewport_target(
     } else {
         route_editing(&mut events, &view, &mut routing, &input, &mut app);
     }
-    app.step();
-    let closing = app.drop_window_commands();
-    if closing && parked.get_entity(document).is_some() {
-        cmd.trigger(StopPlay(document));
+    if stepping {
+        app.step();
+        let closing = app.drop_window_commands();
+        if closing && parked.get_entity(document).is_some() {
+            cmd.trigger(StopPlay(document));
+        }
     }
 
     let grab = match owner {

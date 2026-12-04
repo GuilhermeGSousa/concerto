@@ -40,6 +40,10 @@ the sub-pixels that differ by more than a small threshold. A static pose
 differs by noise only; an advancing clip changes thousands of sub-pixels,
 concentrated on the character.
 
+A game playing in the editor under `--mcp` can be stepped instead: `play` with
+`paused: true`, then `step` and `screenshot` in turn. Each step is one frame of
+one fixed step, so two runs give the same frames whatever the machine's speed.
+
 ## Stale frames
 
 A capture can return a frame from several seconds earlier when the window is
