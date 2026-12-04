@@ -263,11 +263,18 @@ fn step_once(document: Entity) -> Listener<UIClick> {
 fn sync_pause_buttons(
     mut pauses: Query<(&EditorTabPause, &mut UINode, &mut UIText)>,
     mut steps: Query<
-        (Entity, &EditorTabStep, &mut UINode, Option<&UIDisabled>),
+        (
+            Entity,
+            &EditorTabStep,
+            &mut UINode,
+            &mut UIText,
+            Option<&UIDisabled>,
+        ),
         Without<EditorTabPause>,
     >,
     states: Query<&PlayState>,
     paused: Query<&PausedPlay>,
+    theme: Res<UITheme>,
     mut cmd: CommandQueue,
 ) {
     let playing = |document: Entity| states.get_entity(document) == Some(&PlayState::Playing);
@@ -285,12 +292,20 @@ fn sync_pause_buttons(
             text.text = label.into();
         }
     }
-    for (button, step, mut node, disabled) in steps.iter_mut() {
+    for (button, step, mut node, mut text, disabled) in steps.iter_mut() {
         let shown = playing(step.document);
         if node.visible != shown {
             node.visible = shown;
         }
         let enabled = paused.get_entity(step.document).is_some();
+        let ink = if enabled {
+            theme.text
+        } else {
+            theme.text_muted
+        };
+        if text.color != ink {
+            text.color = ink;
+        }
         match (enabled, disabled.is_some()) {
             (true, true) => cmd.remove::<UIDisabled>(button),
             (false, false) => cmd.insert(UIDisabled, button),
