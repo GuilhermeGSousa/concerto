@@ -816,7 +816,7 @@ The machine moves on `Rested` to a state holding a `RetargetNode` over a
 body was drawn in and plays that get-up. It holds the matched frame while the
 transition fades it in, so the fade closes the gap between the lying body and a
 still pose that lies like it, and the get-up plays from full weight. A `StandingNode` over it raises `Stood`
-once the get-up has stood up, and the state leaves on `Stood`, with `ClipEnded`
+once the get-up has stood up, hips high and trunk upright, and the state leaves on `Stood`, with `ClipEnded`
 for a get-up that never stands; the transition's blend cross-fades the amount
 out.
 The get-up sets `DataFactor` 1 on the root bone. A limp body, at 0, sits on its
@@ -1820,7 +1820,12 @@ by its asset id, so a strong or weak handle to it does the same.
 `StandingNode` passes its input's pose through and raises `Stood` once that
 pose stands: its `joint`, usually the hips, at `height_share` (0.85) of its
 rest-pose height or higher, measured in model space, and rising slower than
-`rise_speed` (0.15 m/s). It measures each evaluate and raises from the update
+`rise_speed` (0.15 m/s). With `upper` set, usually the chest, the line from
+`joint` up to it must also lean no more than `max_lean` (0.3 rad) from vertical,
+the same pelvis-to-chest lean a body's `BodySense` measures. Without it, a
+get-up whose hips have reached their height while the trunk still bends forward
+counts as standing, and a `BalanceNode` that takes over that body gives up at
+once. It measures each evaluate and raises from the update
 after, once per entry into its state; `Stood` is also triggered on the
 character. A state over a get-up in a long take leaves on
 `on_message::<Stood>()` when the body has stood up, where `ClipEnded` would wait

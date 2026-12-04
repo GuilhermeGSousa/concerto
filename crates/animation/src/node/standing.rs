@@ -1,6 +1,7 @@
 use concerto_mesh::{JointName, Skeleton};
 use concerto_name::name;
 use concerto_reflect::{Reflect, ReflectDefault};
+use glam::Vec3;
 use uuid::Uuid;
 
 use crate::{
@@ -13,8 +14,11 @@ use crate::{
     pose::{AnimationFrame, EvaluatedFrame, FramePool, JointPose},
 };
 
-/// Passes its input's pose through and raises [`Stood`] once that pose stands: `joint` at `height_share` of its rest height or higher, and rising slower than `rise_speed`.
+/// Passes its input's pose through and raises [`Stood`] once that pose stands: `joint` at `height_share` of its rest height or higher, rising slower than `rise_speed`, and, with an `upper` joint, the line from `joint` up to it within `max_lean` of vertical.
 ///
+/// The lean is measured as a body's sense of balance measures it, from the pelvis to the chest,
+/// so a get-up whose hips have reached their height while the trunk still bends forward has not
+/// stood: a balance that took over that body would give up.
 /// Heights are the joint's model-space height in the pose and in the skeleton's rest pose, so a
 /// rig needs no setting beyond the joint. It raises `Stood` from its update after the evaluate
 /// that saw the pose stand, once per entry into its state. Put it over a get-up, so the state
@@ -29,6 +33,10 @@ pub struct StandingNode {
     pub height_share: f32,
     /// The upward speed, in metres per second, below which a joint high enough has stopped rising.
     pub rise_speed: f32,
+    /// The joint above `joint`, usually the chest, whose line from `joint` must be upright; no lean is checked without one.
+    pub upper: Option<JointName>,
+    /// The most the line from `joint` to `upper` leans from vertical, in radians, for the pose to stand.
+    pub max_lean: f32,
 }
 
 impl Default for StandingNode {
@@ -38,13 +46,27 @@ impl Default for StandingNode {
 }
 
 impl StandingNode {
-    /// A standing check on `joint`, standing at 85 % of its rest height when rising slower than 0.15 m/s.
+    /// A standing check on `joint`, standing at 85 % of its rest height when rising slower than 0.15 m/s, with no lean checked.
     pub fn new(joint: impl Into<JointName>) -> Self {
         Self {
             joint: joint.into(),
             height_share: 0.85,
             rise_speed: 0.15,
+            upper: None,
+            max_lean: 0.3,
         }
+    }
+
+    /// Sets `upper`, so the line from `joint` up to it must lean no more than `max_lean`.
+    pub fn with_upper(mut self, upper: impl Into<JointName>) -> Self {
+        self.upper = Some(upper.into());
+        self
+    }
+
+    /// Sets `max_lean`.
+    pub fn with_max_lean(mut self, max_lean: f32) -> Self {
+        self.max_lean = max_lean;
+        self
     }
 
     /// Sets `height_share`.
@@ -61,6 +83,24 @@ impl StandingNode {
 
     fn height(skeleton: &Skeleton, joints: &[JointPose], bone: usize) -> Option<f32> {
         ModelJoint::of(skeleton, joints, bone).map(|joint| joint.transform.translation.y)
+    }
+
+    fn upright(&self, skeleton: &Skeleton, joints: &[JointPose], bone: usize) -> bool {
+        let Some(upper) = self.upper else {
+            return true;
+        };
+        let place = |bone: usize| {
+            ModelJoint::of(skeleton, joints, bone)
+                .map(|joint| Vec3::from(joint.transform.translation))
+        };
+        let trunk = skeleton
+            .bone_index(upper.0)
+            .and_then(place)
+            .zip(place(bone))
+            .map(|(top, bottom)| top - bottom);
+        trunk.is_some_and(|trunk| {
+            trunk.length_squared() > 1e-8 && trunk.angle_between(Vec3::Y) <= self.max_lean
+        })
     }
 }
 
@@ -124,7 +164,9 @@ impl AnimationNode for StandingNode {
         match state.height {
             Some(previous) if state.delta > 0.0 => {
                 let rise = (height - previous) / state.delta;
-                state.stands = height >= self.height_share * rest && rise < self.rise_speed;
+                state.stands = height >= self.height_share * rest
+                    && rise < self.rise_speed
+                    && self.upright(skeleton, output.joints(), bone);
             }
             Some(_) => return,
             None => {}
