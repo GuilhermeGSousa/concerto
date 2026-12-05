@@ -1070,7 +1070,9 @@ loads; if the replacement then fails to load, the old scene stays on screen
 with the discarded edits, marked clean.
 
 The scene root shown in the hierarchy is the editor's wrapper around the scene,
-not part of it, so the inspector shows nothing for it.
+not part of it, so the inspector shows nothing for it. Its row starts expanded,
+so a scene opens showing its top-level entities; every other row starts
+collapsed.
 
 The scene hierarchy is a `UITree` with one item per listed entity, nested as the
 scene is. It supports selection, filtering, expansion, and keyboard navigation.

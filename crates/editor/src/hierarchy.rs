@@ -333,6 +333,7 @@ fn spawn_item(
     theme: &UITheme,
     scene_entity: Entity,
     parent: Entity,
+    expanded: bool,
 ) -> Entity {
     let mark = cmd.spawn(row_icon(theme, glyph::CIRCLE)).entity();
     let label = cmd
@@ -367,7 +368,7 @@ fn spawn_item(
     let item = cmd
         .spawn((
             theme.canvas().fill(Color::TRANSPARENT).radius_sm(),
-            UITreeElement::default(),
+            UITreeElement { expanded },
             HierarchyItem {
                 scene_entity,
                 mark,
@@ -624,6 +625,7 @@ pub(crate) fn reconcile_structure(
             ),
             view,
             &mut state,
+            roots,
             &parents,
             &theme,
             &mut cmd,
@@ -646,6 +648,7 @@ fn reconcile_items(
     listed: &[ListedEntity],
     view: Entity,
     state: &mut HierarchyState,
+    roots: &Query<(Entity, &SceneRoot)>,
     parents: &Query<&ChildOf>,
     theme: &UITheme,
     cmd: &mut CommandQueue,
@@ -666,7 +669,13 @@ fn reconcile_items(
                 item
             }
             None => {
-                let item = spawn_item(cmd, theme, scene_entity, parent);
+                let item = spawn_item(
+                    cmd,
+                    theme,
+                    scene_entity,
+                    parent,
+                    roots.contains_entity(scene_entity),
+                );
                 state.items.insert(scene_entity, item);
                 item
             }
@@ -1146,7 +1155,8 @@ mod tests {
         let b = f.spawn_under(f.root, "b");
         let leaf = f.spawn_under(f.node, "leaf");
         f.refresh();
-        f.expand(f.root);
+        assert!(f.expanded(f.root), "the scene root starts expanded");
+        assert!(!f.expanded(f.node), "any other row starts collapsed");
         f.expand(f.node);
         let root_item = f.item_of(f.root);
         assert_eq!(f.item_children(root_item), [f.node, a, b]);
