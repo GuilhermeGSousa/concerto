@@ -26,7 +26,7 @@ use concerto_ecs::{
 use concerto_foundation::assets::handle::ReflectAssetHandle;
 use concerto_reflect::{
     PathSegment, PropertyPath, PropertyVisitor, Reflect, ReflectDefault, ReflectEnumInfo,
-    ReflectList, ReflectOption, ReflectRef, TypeRegistry,
+    ReflectInternal, ReflectList, ReflectOption, ReflectRef, TypeRegistry,
 };
 use concerto_ui::{node::UINode, theme::UITheme};
 
@@ -305,12 +305,23 @@ impl InspectionSource<'_> {
                 .filter(|registration| {
                     registration.data::<ReflectComponent>().is_some()
                         && registration.data::<ReflectDefault>().is_some()
+                        && registration.data::<ReflectInternal>().is_none()
                 })
                 .map(|registration| ((*registration).type_id(), registration.short_name()))
         };
         let missing = addable().filter(|(id, _)| !present.contains(id)).collect();
         (missing, addable().count())
     }
+    /// The components of `entity` an inspector lists: [`Self::visible_components`] without those marked `Internal`.
+    pub fn shown_components(&self, entity: Entity) -> Vec<(TypeId, &'static str)> {
+        let carried = self.visible_components(entity);
+        let table = self.table.read();
+        carried
+            .into_iter()
+            .filter(|(id, _)| table.get_type_data::<ReflectInternal>(*id).is_none())
+            .collect()
+    }
+    /// Every reflected component `entity` carries, those marked `Internal` included.
     pub fn visible_components(&self, entity: Entity) -> Vec<(TypeId, &'static str)> {
         let table = self.table.read();
         self.components

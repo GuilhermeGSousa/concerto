@@ -182,6 +182,40 @@ impl<T: Reflect + Default> FromType<T> for ReflectDefault {
     }
 }
 
+/// Marks a type as bookkeeping that code maintains and nobody authors.
+///
+/// Tools that list a value's parts for a person may leave it out.
+///
+/// # Examples
+///
+/// ```
+/// use concerto_reflect::{GetTypeRegistration, Reflect, ReflectInternal, TypeRegistry};
+///
+/// #[derive(Reflect)]
+/// #[reflect(Internal)]
+/// struct Bookkeeping;
+///
+/// #[derive(Reflect)]
+/// struct Authored;
+///
+/// let mut types = TypeRegistry::default();
+/// types.register::<Bookkeeping>();
+/// types.register::<Authored>();
+/// let internal = |id| types.get_type_data::<ReflectInternal>(id).is_some();
+/// assert!(internal(std::any::TypeId::of::<Bookkeeping>()));
+/// assert!(!internal(std::any::TypeId::of::<Authored>()));
+/// ```
+#[derive(Clone, Copy)]
+pub struct ReflectInternal;
+
+impl TypeData for ReflectInternal {}
+
+impl<T> FromType<T> for ReflectInternal {
+    fn from_type() -> Self {
+        Self
+    }
+}
+
 /// An enum's variant names, in declaration order; the derive registers it for every non-opaque enum.
 pub struct ReflectEnumInfo {
     /// The variant names, in declaration order.

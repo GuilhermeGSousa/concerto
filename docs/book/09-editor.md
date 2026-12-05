@@ -121,6 +121,10 @@ pub struct Door {
 app.register_type::<Door>();
 ```
 
+A component that code maintains and nobody authors adds `Internal` to its
+`#[reflect(..)]` list, importing `concerto::reflect::ReflectInternal`. It is
+saved as before, and the inspector gives it no card.
+
 `bool`, `f32`, `f64`, `Vec3`, `Quat` and asset handles get editors out of the
 box, and a `Vec` shows its elements with buttons to add and remove them. A
 field whose type has no editor shows its own fields when it is a reflected

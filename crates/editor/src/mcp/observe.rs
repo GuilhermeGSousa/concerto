@@ -18,7 +18,7 @@ use concerto_mcp::{
     AppMcpExt, McpRead, McpServe, McpTool, Needs, Reply, ToolCalls, ToolError, answer_unanswered,
     host::HostPicture, receive_read_only_calls,
 };
-use concerto_reflect::{Reflect, TypeRegistry, to_json};
+use concerto_reflect::{Reflect, ReflectInternal, TypeRegistry, to_json};
 use concerto_render::{gpu::Gpu, render_asset::render_texture::RenderTexture};
 use concerto_scene::{
     link::{SceneLink, SceneLinkState},
@@ -106,7 +106,7 @@ pub struct Inspect {
     pub target: Option<String>,
     /// The entity, such as 42v3, as scene_tree shows it; needed unless target is given.
     pub entity: Option<String>,
-    /// The components to show, by short name such as Transform or by full type path; all of them when absent.
+    /// The components to show, by short name such as Transform or by full type path; all but the internal ones when absent, which `"internal"` in the answer names.
     pub components: Option<Vec<String>>,
 }
 
@@ -937,6 +937,15 @@ fn inspection(
         .filter_map(|(id, short)| Some((short, source.types().get(id)?.type_path(), id)))
         .collect();
     carried.sort_unstable();
+    let mut internal = Vec::new();
+    if arguments.components.is_none() {
+        let types = source.types();
+        let (hidden, shown): (Vec<_>, Vec<_>) = carried
+            .into_iter()
+            .partition(|(_, _, id)| types.get_type_data::<ReflectInternal>(*id).is_some());
+        internal = hidden.into_iter().map(|(short, _, _)| short).collect();
+        carried = shown;
+    }
     if let Some(requested) = &arguments.components {
         let missing: Vec<&str> = requested
             .iter()
@@ -981,6 +990,9 @@ fn inspection(
         answer.insert("name".into(), name.as_str().into());
     }
     answer.insert("components".into(), components.into());
+    if !internal.is_empty() {
+        answer.insert("internal".into(), internal.into());
+    }
     if let Some(link) = link {
         answer.insert("state".into(), link.state.into());
         answer.insert("changes".into(), link.changes.into());

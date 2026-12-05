@@ -33,8 +33,8 @@ pub use kinds::{
 };
 pub use property::{PathError, PathSegment, PropertyPath};
 pub use registry::{
-    FromType, GetTypeRegistration, ReflectDefault, ReflectEnumInfo, ReflectList, ReflectOption,
-    TypeData, TypeRegistration, TypeRegistry,
+    FromType, GetTypeRegistration, ReflectDefault, ReflectEnumInfo, ReflectInternal, ReflectList,
+    ReflectOption, TypeData, TypeRegistration, TypeRegistry,
 };
 pub use value::{EncodeError, LeafHook, ReflectedValue, ValueWarning};
 
