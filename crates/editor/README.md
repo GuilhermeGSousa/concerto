@@ -1652,16 +1652,22 @@ unless it says otherwise, also gets `EditorHosts::bottom`: a panel in the
 `Bottom` strip, to the right of the Asset Browser, shown while its document is
 active. It is as high as the strip, and a splitter between it and the Asset
 Browser sets the browser's width, `EditorLayout::browser`; on a tab with no
-bottom host the Asset Browser takes the whole strip. The `left` host stands in
+bottom host the Asset Browser takes the whole strip, and so it does while the
+document carries `BottomHostUnused`, which hides its bottom host. The `left` host stands in
 `Left` in place of the hierarchy, `inspector` in `Right` above the inspector
 panel, and `canvas` in `Centre`. Chatter stays visible on every tab. A Scene
 document gets no `bottom` host.
 
-An editor that returns `false` from `AssetEditor::left_host`, which is `true`
-unless it says otherwise, gets no `left` host. On its tabs `Left` collapses, so
-`status` reports `left hidden` and `set_panel_size` refuses it. An animation
-graph's tab does this, since everything it would hold is a card in the
-inspector.
+An editor with a preview that returns `true` from `AssetEditor::centre_host`,
+which is `false` unless it says otherwise, works on a surface of its own in the
+centre and shows its preview beside it. Its documents get a `canvas` host in
+`Centre`, where the viewport stands on other preview tabs, and a `left` host. While such a tab is in front the viewport panel is
+a child of its `left` host, so `status` reports `left` with a size and
+`viewport:` reports the preview's size there. There is one viewport panel and
+it is moved, not copied: it goes back under its own `Centre` parent, which its
+`ViewportHome` names, when another tab or none comes forward, and before the
+tab's hosts are despawned when the tab closes. An animation graph's tab does
+this, with the graph canvas in the centre.
 
 An editor that returns `true` from `AssetEditor::form`, which is `false` unless
 it says otherwise, shows its `InspectedValues` as the tab's main content. Its
@@ -1838,7 +1844,9 @@ None of the scene tools are added.
 
 The preview shows in the shared viewport, which stands in for the document's
 `canvas` host: a previewing document gets `left` and `inspector` hosts and no
-`canvas`. Build the editor's own controls in those two hosts, and in `bottom`
+`canvas`, unless its editor says `AssetEditor::centre_host`, which gives it a
+`canvas` and moves the viewport into its `left` host. The viewport is at least
+160 by 120, which fits `Left` at its narrowest. Build the editor's own controls in those two hosts, and in `bottom`
 when the editor asks for it; the hierarchy panel is hidden on a preview tab, as
 on any custom editor's tab, and so is the inspector panel unless the document
 has `InspectedValues`. A preview carries only `ViewportTarget`, which the viewport shows, routes input

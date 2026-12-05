@@ -1,14 +1,16 @@
 use super::*;
 use crate::{
     preview::{ClipPlayback, ClipPreviewProgress},
-    transport::{TransportRow, spawn_transport},
+    transport::TransportRow,
 };
 use concerto_animation::clip::{AnimationChanelOutput, AnimationChannel};
 use concerto_ecs::{
-    IntoSystem, System, component::name::Name as EntityName, events::event_channel::EventChannel,
+    IntoSystem, component::name::Name as EntityName, events::event_channel::EventChannel,
 };
 use concerto_editor::{
-    asset_editor::{ActiveEditor, AssetEditorRegistry, SaveRequested},
+    asset_editor::{
+        ActiveEditor, AssetEditorRegistry, BottomHostUnused, EditorHosts, SaveRequested,
+    },
     guard::DiscardEdits,
     hosted::{
         Hosted, HostedApp,
@@ -24,7 +26,7 @@ use concerto_foundation::{
     transform::Transform,
 };
 use concerto_mesh::skeleton::JointPose;
-use concerto_ui::{interaction::UIClick, node::UINode, theme::UITheme};
+use concerto_ui::{interaction::UIClick, node::UINode};
 use concerto_window::input::MouseButton;
 use glam::{Mat4, Quat, Vec3};
 use serde_json::{Value, json};
@@ -120,6 +122,7 @@ pub(super) fn rig_fixture() -> SceneFixture {
     for system in inspected_asset_systems() {
         f.add_delivery(system);
     }
+    f.add_delivery(build_rig_panels.into_boxed_system());
     f.add_delivery(sync_rig_transport.into_boxed_system());
     f.add_delivery(follow_rig.into_boxed_system());
     f
@@ -163,6 +166,17 @@ pub(super) fn rig_tab() -> RigTab {
                 .get_component_for_entity::<HostedApp>(document)
                 .is_some()
     });
+    let [left, inspector, bottom] = [(); 3].map(|_| f.world.spawn(UINode::default()));
+    f.world.insert(
+        EditorHosts {
+            canvas: None,
+            left: Some(left),
+            inspector: Some(inspector),
+            bottom: Some(bottom),
+        },
+        document,
+    );
+    f.frame();
     RigTab {
         f,
         document,
@@ -261,14 +275,6 @@ impl RigTab {
     }
 
     fn play_button(&mut self) -> Entity {
-        let document = self.document;
-        let host = self.f.world.spawn(UINode::default());
-        let mut spawn = (move |theme: Res<UITheme>, mut cmd: CommandQueue| {
-            spawn_transport(&mut cmd.entity(host), document, &theme);
-        })
-        .into_system();
-        spawn.initialize(&mut self.f.world);
-        spawn.run_and_apply((), &mut self.f.world);
         let world = &mut self.f.world;
         world
             .query::<&TransportRow, ()>()
@@ -276,6 +282,13 @@ impl RigTab {
             .next()
             .unwrap()
             .play
+    }
+
+    fn bottom_unused(&self) -> bool {
+        self.f
+            .world
+            .get_component_for_entity::<BottomHostUnused>(self.document)
+            .is_some()
     }
 
     fn edit_every_frame(&mut self, edit: usize) {
@@ -399,7 +412,17 @@ fn the_preview_value_plays_the_clip_through_the_retarget_and_pauses_where_told()
 
 #[test]
 fn a_pause_from_the_transport_holds_while_the_rig_is_edited_every_frame_and_play_clears_it() {
-    let mut tab = rig_tab().playing_the_walk();
+    let tab = rig_tab();
+    assert!(tab.bottom_unused());
+    let mut tab = tab.playing_the_walk();
+    let document = tab.document;
+    tab.f
+        .frames_until("the bottom host never came into use", |f| {
+            f.world
+                .get_component_for_entity::<BottomHostUnused>(document)
+                .is_none()
+        });
+    assert!(!tab.bottom_unused());
     let play = tab.play_button();
     for edit in 0..5 {
         tab.write_rig(

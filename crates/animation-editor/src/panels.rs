@@ -275,7 +275,6 @@ fn build_inspector(
 ) -> InspectorPanel {
     let mut panel = host.spawn_child(theme.column().gap(theme.spacing_sm));
     panel.add_child(title(theme, "Clip"));
-    spawn_transport(&mut panel, document, theme);
     let root_motion = check_row(
         &mut panel,
         "Root motion",
@@ -295,26 +294,29 @@ fn build_inspector(
 }
 
 fn build_bottom(host: &mut EntityCommandQueue, document: Entity, theme: &UITheme) -> Entity {
-    host.spawn_child((
-        UINode::default()
-            .with_flex_grow(1.0)
-            .with_padding(UIRect::all(theme.spacing_sm)),
-        Timeline {
-            duration: 0.0,
-            rate: None,
-            time: 0.0,
-            selection: None,
-            selectable: false,
-            markers: Vec::new(),
-            selected_marker: None,
-            tracks: Vec::new(),
-        },
-        TransportTimeline { document },
-        scrub_transport(document),
-        select_event(document),
-        move_event(document),
-    ))
-    .entity()
+    let mut column = host.spawn_child(theme.column().grow());
+    spawn_transport(&mut column, document, theme);
+    column
+        .spawn_child((
+            UINode::default()
+                .with_flex_grow(1.0)
+                .with_padding(UIRect::all(theme.spacing_sm)),
+            Timeline {
+                duration: 0.0,
+                rate: None,
+                time: 0.0,
+                selection: None,
+                selectable: false,
+                markers: Vec::new(),
+                selected_marker: None,
+                tracks: Vec::new(),
+            },
+            TransportTimeline { document },
+            scrub_transport(document),
+            select_event(document),
+            move_event(document),
+        ))
+        .entity()
 }
 
 pub(crate) fn build_clip_panels(

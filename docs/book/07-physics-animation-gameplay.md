@@ -513,13 +513,13 @@ bones that have none, and **Remove part** drops the selected one. The preview
 stands the skeleton's character, with its skinned mesh when the skeleton's
 folder has a `scene`, on a floor, with `concerto-physics-gizmos` drawing each
 part and each joint's limits over it, and the buttons **Drop**, **Poke**,
-**Play** and **Reset** act on it: Drop lifts the body to `drop_height` and lets
+**Play** and **Reset**, under **Add part** and **Remove part** in the inspector, act on it: Drop lifts the body to `drop_height` and lets
 it go limp, Poke hits the part on `poke_bone` with `poke_impulse` (making the
 body limp first), Play plays the `clip` of the **Preview** value with the
 ragdoll following it kinematically, and Reset stands it in its rest pose again.
 Powered playback, where the body pulls itself toward the clip, does not exist
 yet. Drop and Poke also run the headless trial `ResolvedRagdoll::run_trial` on the tab's current
-value and print its report under the buttons.
+value and print its report under the buttons, which leave the Asset Browser the whole bottom strip.
 
 The tools do the same without a screenshot. `ragdoll_parts` lists the parts:
 bone, parent part, shape and sizes, mass, and the joint's limits. `set_ragdoll_part`

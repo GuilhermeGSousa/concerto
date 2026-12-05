@@ -988,11 +988,7 @@ impl AssetEditor for AnimationGraphEditor {
         })
     }
 
-    fn left_host(&self) -> bool {
-        false
-    }
-
-    fn bottom_host(&self) -> bool {
+    fn centre_host(&self) -> bool {
         true
     }
 }

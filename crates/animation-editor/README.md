@@ -69,12 +69,11 @@ any tab whose preview plays a clip with `clip_playback`:
   timeline's duration, rate and time from `ClipTransport`, and
   `scrub_transport(document)` is its scrub listener, which pauses and seeks. The
   owner keeps the timeline's markers and tracks;
-- `TransportDisabled` on the document disables every button;
 - `TransportPlugin` copies each preview's `ClipPreviewProgress` into its
   document's `ClipTransport`, and keeps the buttons in step with it: the play
   glyph, Loop, and the speed button equal to `speed` selected, or none when
   `speed` is another value; the steps disabled without a rate, and every button
-  disabled with no duration or under `TransportDisabled`.
+  disabled with no duration.
 
 ## The tab
 
@@ -98,12 +97,6 @@ stage when there is none. The tab's `left` host, titled Preview, has:
 
 The `inspector` host, titled Clip, has:
 
-- the transport: step back, play/pause, step forward, Loop. A step pauses, then
-  moves one frame from the frame at the current time, and stops at either end
-  of the clip. Play at the end of a clip that does not loop starts again from
-  0. Without a frame rate the step buttons are disabled, and a clip with no
-  duration disables the whole transport;
-- the rate, 0.25×, 0.5×, 1× or 2×, with the active one selected;
 - the Root motion checkbox, off by default. On, the root bone's movement moves
   the character and the orbit camera follows. Off, the character stays over one
   spot and keeps its height;
@@ -119,9 +112,16 @@ The `inspector` host, titled Clip, has:
 None of the transport, rate, toggle, scene or scrub controls marks the tab
 `Unsaved`; only an event edit does.
 
-### The timeline
+### The transport and timeline
 
-The `bottom` host holds a timeline. Scrubbing it pauses the clip, which stays
+The `bottom` host is a column: the transport above the timeline. The transport
+has step back, play/pause, step forward, Loop, and the rate, 0.25×, 0.5×, 1× or
+2×, with the active one selected. A step pauses, then moves one frame from the
+frame at the current time, and stops at either end of the clip. Play at the end
+of a clip that does not loop starts again from 0. Without a frame rate the step
+buttons are disabled, and a clip with no duration disables the whole transport.
+
+Scrubbing the timeline pauses the clip, and it stays
 paused after release. It has no range selection: a drag on its track selects
 no frames. Opening another clip reuses the document, so it resets the time and
 starts playing, and keeps the scene pick, the rate, the toggles, the loop flag
@@ -232,16 +232,17 @@ The `inspector` host has, above the inspector's `RetargetRig` and `Preview`
 cards:
 
 - the title, Retarget;
-- the transport, as in the clip tab. It is disabled in Reference mode or with
-  no clip;
 - the facts: Scale, the retarget's scale from source to target (`0.93×`);
   Chains, the target chains with a source match (`5 of 6 shared`); and Driven,
   the source bones the clip drives (`60 of 65`). A fact that can't be worked
   out reads `None`;
 - the status on a line of its own when it is not empty.
 
-The `bottom` host holds a timeline that follows the transport and pauses and
-seeks when scrubbed. It has no markers and no rows.
+The `bottom` host is a column: the transport, as in the clip tab, above a
+timeline that follows it and pauses and seeks when scrubbed. The timeline has
+no markers and no rows. In Reference mode or with no clip to play the document
+carries `BottomHostUnused`, so the column is hidden and the Asset Browser has
+the whole bottom strip; picking a clip shows the column.
 
 ### The preview
 
@@ -356,8 +357,8 @@ tab clean, and it lasts while the tab is open:
   to none and the status says why. Going up or down a level, loading and
   Discard set it back to none.
 
-The tab has no `left` host: `Preview` is edited in its card in the inspector,
-and the `Left` region is hidden. The error of a scene that failed to load shows
+The tab's `left` host holds only the preview's picture: `Preview` is edited in
+its card in the inspector. The error of a scene that failed to load shows
 in the `inspector` host, under the tab's status. Right-clicking a node of a
 pose graph offers Preview from here, which sets `from`; the row over the canvas
 then reads `Previewing node 3, a LayerNode` beside a Whole graph button that
@@ -478,8 +479,10 @@ takes one away, so a `BlendSpace2DNode` keeps a point per input.
 
 ### The panels
 
-The `bottom` host holds a row with the breadcrumb and, under it, the canvas, in
-`Flow` mode for a pose graph. A node's title is the last segment of its type name. Its
+The `canvas` host, in the centre, holds a row with the breadcrumb and, under
+it, the canvas, in `Flow` mode for a pose graph. The editor says
+`AssetEditor::centre_host`, so the preview shows in the tab's `left` host and
+the Asset Browser has the whole bottom strip. A node's title is the last segment of its type name. Its
 subtitle is the name of the asset its first handle field names, when the
 project has that asset. Its pins come from `EditorAnimationNode::input_slots()`: none, one per named
 slot, or for a node that takes any number of inputs one per input and an empty

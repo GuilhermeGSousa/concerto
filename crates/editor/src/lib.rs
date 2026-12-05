@@ -123,6 +123,7 @@ impl Plugin for EditorPlugin {
             concerto_app::schedule_groups::Update,
             workspace::reset_workspace_input,
         );
+        app.track_removals::<asset_editor::BottomHostUnused>();
         app.add_listener(workspace::reset_input_for_viewport_target);
         app.register_plugin(viewport::ViewportPlugin);
         app.register_plugin(viewport_shading::ViewportShadingPlugin);

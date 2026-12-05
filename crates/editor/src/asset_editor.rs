@@ -6,6 +6,7 @@ use concerto_ecs::events::{event_reader::EventReader, event_writer::EventWriter}
 use concerto_ecs::{
     Component, Entity, Query, Resource,
     command::{CommandQueue, EntityCommandQueue},
+    entity::hierarchy::ChildOf,
     resource::{Res, ResMut},
 };
 use concerto_foundation::assets::content::save_content_asset_into;
@@ -20,6 +21,7 @@ use concerto_foundation::assets::registry::{AssetEntry, AssetRegistry};
 use crate::inspected_asset::InspectedAssetEditor;
 use crate::project::AssetsWritten;
 use crate::scene::{SaveFailed, SceneSaved};
+use crate::viewport::ViewportHome;
 
 /// Installs an editor's components when its document is created.
 pub trait AssetEditor: Send + Sync + 'static {
@@ -33,9 +35,11 @@ pub trait AssetEditor: Send + Sync + 'static {
     fn preview(&self) -> Option<PreviewSpec> {
         None
     }
-    /// Whether this editor's documents get a host in the left panel's region, in place of the hierarchy.
-    fn left_host(&self) -> bool {
-        true
+    /// Whether this editor's documents, when it has a [`preview`](Self::preview), get a `canvas` host in the centre and show the preview in their `left` host.
+    ///
+    /// Such a document gets a `left` host. An editor without a preview has a `canvas` host already.
+    fn centre_host(&self) -> bool {
+        false
     }
     /// Whether this editor's documents get a host in the bottom strip, beside the Asset Browser.
     fn bottom_host(&self) -> bool {
@@ -210,11 +214,13 @@ impl AssetEditorRegistry {
         self.editors.get(kind).and_then(|editor| editor.preview())
     }
 
-    /// Whether a document of `kind` gets a `left` host; a kind with no editor does.
-    pub fn left_host(&self, kind: &str) -> bool {
+    /// Whether a document of `kind` has its `canvas` host in the centre and its preview in its `left` host.
+    ///
+    /// True when its editor says [`AssetEditor::centre_host`] and hosts a preview.
+    pub fn centre_host(&self, kind: &str) -> bool {
         self.editors
             .get(kind)
-            .is_none_or(|editor| editor.left_host())
+            .is_some_and(|editor| editor.centre_host() && editor.preview().is_some())
     }
 
     /// Whether a document of `kind` gets a `bottom` host; a kind with no editor does not.
@@ -431,9 +437,12 @@ pub struct EditorOwned(pub Entity);
 /// the document is active.
 #[derive(Component, Default, Clone, Copy)]
 pub struct EditorHosts {
-    /// In the viewport's region, or `None` for an editor with a preview or a form.
+    /// In the viewport's region, or `None` for a form and for an editor with a preview whose
+    /// [`AssetEditor::centre_host`] is `false`.
     pub canvas: Option<Entity>,
-    /// In the left panel's region, or `None` for a form editor and for one whose [`AssetEditor::left_host`] is `false`.
+    /// In the left panel's region, or `None` for a form editor. An editor with a preview whose
+    /// [`AssetEditor::centre_host`] is `true` always has one, which holds the viewport panel
+    /// while the document is active.
     pub left: Option<Entity>,
     /// In the inspector's region.
     pub inspector: Option<Entity>,
@@ -441,6 +450,11 @@ pub struct EditorHosts {
     /// [`AssetEditor::bottom_host`] is `true`.
     pub bottom: Option<Entity>,
 }
+
+/// On a document, says its [`EditorHosts::bottom`] host is not in use: it is hidden, and the Asset
+/// Browser has the whole bottom strip, while the component is on the document.
+#[derive(Component, Default, Clone, Copy)]
+pub struct BottomHostUnused;
 
 /// A request to open, activate or close documents, queued on [`AssetEditorCommands`].
 pub enum AssetEditorCommand {
@@ -467,6 +481,7 @@ pub fn process_editor_commands(
     documents: Query<(Entity, &EditorDocument)>,
     unsaved: Query<&Unsaved>,
     owned: Query<(Entity, &EditorOwned)>,
+    viewports: Query<(Entity, &ViewportHome, &ChildOf)>,
     states: Query<&crate::hosted::PlayState>,
     mut commands: CommandQueue,
 ) {
@@ -582,6 +597,14 @@ pub fn process_editor_commands(
         }
         if changed.contains(&entity) {
             commands.insert(doc, entity);
+        }
+    }
+    for (panel, home, parent) in viewports.iter() {
+        if owned
+            .get_entity(parent.parent())
+            .is_some_and(|(_, owner)| closed.contains(&owner.0))
+        {
+            commands.add_child(home.0, panel);
         }
     }
     for (entity, owner) in owned.iter() {

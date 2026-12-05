@@ -19,7 +19,7 @@ use concerto_ecs::{
     reflect::AppTypeRegistry,
 };
 use concerto_editor::{
-    asset_editor::{AssetEditor, AssetEditorAppExt, EditorDocument, PreviewSpec},
+    asset_editor::{AssetEditor, AssetEditorAppExt, BottomHostUnused, EditorDocument, PreviewSpec},
     fonts::{AssetIconsAppExt, glyph},
     hosted::Hosted,
     inspected_asset::{InspectedAssetEditor, InspectedAssetSystems, InspectedDocument},
@@ -51,8 +51,7 @@ use crate::{
     ClipFacts, default_scene,
     preview::{ClearClip, SeekClip, SetClipTransport, ShowClip},
     transport::{
-        ClipTransport, TransportDisabled, follow_transport_progress, sync_transport_rows,
-        sync_transport_timelines,
+        ClipTransport, follow_transport_progress, sync_transport_rows, sync_transport_timelines,
     },
 };
 
@@ -379,7 +378,7 @@ impl AssetEditor for RetargetRigEditor {
             RigReads::default(),
             SentStages::default(),
             ClipTransport::default(),
-            TransportDisabled,
+            BottomHostUnused,
         ));
     }
 
@@ -921,7 +920,7 @@ pub(crate) fn follow_rig(
         &mut RigReads,
         &mut SentStages,
         &mut ClipTransport,
-        Option<&TransportDisabled>,
+        Option<&BottomHostUnused>,
     )>,
     mut written: EventReader<AssetsWritten>,
     mut committed: EventReader<Hosted<PropertyCommitted>>,
@@ -946,16 +945,8 @@ pub(crate) fn follow_rig(
         root,
         assets: &assets,
     };
-    for (
-        document,
-        mut editor,
-        inspected,
-        mut state,
-        mut reads,
-        mut sent,
-        mut transport,
-        disabled,
-    ) in documents.iter_mut()
+    for (document, mut editor, inspected, mut state, mut reads, mut sent, mut transport, unused) in
+        documents.iter_mut()
     {
         let edited = previewed.iter().any(|edit| edit.document == document);
         let forgot = reads.holds_any(&written);
@@ -1043,9 +1034,9 @@ pub(crate) fn follow_rig(
         }
 
         let off = state.preview.mode == RigPreviewMode::Reference || followed.clip.is_none();
-        match (off, disabled.is_some()) {
-            (true, false) => cmd.insert(TransportDisabled, document),
-            (false, true) => cmd.remove::<TransportDisabled>(document),
+        match (off, unused.is_some()) {
+            (true, false) => cmd.insert(BottomHostUnused, document),
+            (false, true) => cmd.remove::<BottomHostUnused>(document),
             _ => {}
         }
 

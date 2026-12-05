@@ -52,6 +52,7 @@ async fn tune(client: Client) {
         status.contains("values: Part, Preview, Profiles"),
         "{status}"
     );
+    assert!(status.contains("browser fill"), "{status}");
     let fat = ok(
         &client,
         "set_ragdoll_part",

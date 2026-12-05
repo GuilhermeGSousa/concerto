@@ -642,7 +642,7 @@ fn build_inspector(host: &mut EntityCommandQueue, theme: &UITheme) -> InspectorP
     }
 }
 
-struct BottomPanel {
+struct CanvasPanel {
     breadcrumb: Entity,
     name: Entity,
     target: Entity,
@@ -650,7 +650,7 @@ struct BottomPanel {
     canvas: Entity,
 }
 
-fn build_bottom(host: &mut EntityCommandQueue, document: Entity, theme: &UITheme) -> BottomPanel {
+fn build_canvas(host: &mut EntityCommandQueue, document: Entity, theme: &UITheme) -> CanvasPanel {
     let mut panel = host.spawn_child(
         theme
             .column()
@@ -692,7 +692,7 @@ fn build_bottom(host: &mut EntityCommandQueue, document: Entity, theme: &UITheme
             add_parent_on_drop(document),
         ))
         .entity();
-    BottomPanel {
+    CanvasPanel {
         breadcrumb,
         name,
         target,
@@ -707,18 +707,18 @@ pub(crate) fn build_graph_panels(
     mut cmd: CommandQueue,
 ) {
     for (document, hosts) in documents.iter() {
-        let (Some(inspector), Some(bottom)) = (hosts.inspector, hosts.bottom) else {
+        let (Some(inspector), Some(canvas)) = (hosts.inspector, hosts.canvas) else {
             continue;
         };
         let inspector = build_inspector(&mut cmd.entity(inspector), &theme);
-        let bottom = build_bottom(&mut cmd.entity(bottom), document, &theme);
+        let canvas = build_canvas(&mut cmd.entity(canvas), document, &theme);
         cmd.insert(
             GraphPanels {
-                breadcrumb: bottom.breadcrumb,
-                name: bottom.name,
-                target: bottom.target,
-                reset: bottom.reset,
-                canvas: bottom.canvas,
+                breadcrumb: canvas.breadcrumb,
+                name: canvas.name,
+                target: canvas.target,
+                reset: canvas.reset,
+                canvas: canvas.canvas,
                 status: inspector.status,
                 scene_error: inspector.scene_error,
                 crumbs: Vec::new(),
