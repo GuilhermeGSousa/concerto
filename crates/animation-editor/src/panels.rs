@@ -303,7 +303,7 @@ fn build_bottom(host: &mut EntityCommandQueue, document: Entity, theme: &UITheme
             duration: 0.0,
             rate: None,
             time: 0.0,
-            selection: None,
+            spans: Vec::new(),
             selectable: false,
             markers: Vec::new(),
             selected_marker: None,
@@ -411,8 +411,8 @@ pub(crate) fn sync_clip_panels(
         let inspector = &panels.inspector;
 
         if let Some(mut timeline) = timelines.get_entity_mut(panels.timeline) {
-            if timeline.selection.is_some() {
-                timeline.selection = None;
+            if !timeline.spans.is_empty() {
+                timeline.spans.clear();
             }
             if timeline.selectable {
                 timeline.selectable = false;

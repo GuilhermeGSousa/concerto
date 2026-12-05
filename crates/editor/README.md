@@ -1988,26 +1988,29 @@ texture has no editor, so opening one opens no tab.
 `TimelinePlugin` turns into a readout over a ruler, a track, a marker lane and
 track rows.
 The node's owner sizes it and writes its `duration`, `rate`, `time`,
-`selection`, `selectable`, `markers`, `selected_marker` and `tracks`; the
+`spans`, `selectable`, `markers`, `selected_marker` and `tracks`; the
 widget never writes them. `Timeline` has no builders: an owner compares what it
 wants with what is shown each frame and writes only what differs, field by
 field when a field such as `tracks` is costly to clone.
 
 - Pressing or dragging on the ruler sends `TimelineScrubbed { time }` to the
   `Timeline` entity. The time snaps to a frame when there is a rate.
-- With `selectable` set, a drag on the track sends
-  `TimelineSelected { range: Some((first, last)) }`, in frames, inclusive,
-  either way round, and a click sends `range: None`. Without a rate there are
-  no frames, so the track selects nothing. With `selectable` false the track
-  never sends `TimelineSelected` and the selection band stays hidden.
+- `spans` is a list of `FrameSpan { first, last }`, in frames, inclusive, each
+  drawn as a band on the track. With `selectable` set, a drag on the track
+  draws the dragged span itself, without writing `spans`, and sends
+  `TimelineSelected { span }` once, when the button is released: ordered
+  `first <= last`, and clamped to the clip when the pointer is released
+  outside the track. A press and release without a move, and a click, send
+  nothing; the owner appends the span to `spans` if it keeps it. Without a rate
+  there are no frames, so the track selects nothing. With `selectable` false
+  the track never sends `TimelineSelected` and the bands stay hidden.
 - The marker lane sits under the track and is hidden while `markers` is
   empty. Each `TimelineMarker { time, label, locked }` is a line with its label
   beside it, in the accent colour, the muted text colour when `locked`, and the
   selection colour when its index is `selected_marker`. Markers at the same
   time stack one row each, and the lane grows to the most rows.
 - Pressing a marker sends `TimelineMarkerSelected { index: Some(index) }`. A
-  click on the track or on the lane outside a marker sends `index: None`, along
-  with `TimelineSelected { range: None }` when the track would send it.
+  click on the track or on the lane outside a marker sends `index: None`.
 - Dragging an unlocked marker sends `TimelineMarkerMoved { index, time }`, the
   time under the pointer snapped to a frame when there is a rate. A locked
   marker sends nothing when dragged.

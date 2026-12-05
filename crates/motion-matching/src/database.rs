@@ -19,7 +19,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::bake::{model_pose, reexpress_roots, sample_pose};
 use crate::channel::{BodyMotion, FeatureChannel, FeatureChannelData};
-use crate::definition::{MirrorAxis, MotionEntry, SimulationBoneSettings, TrajectorySettings};
+use crate::definition::{
+    MirrorAxis, MotionEntry, SimulationBoneSettings, SpanSource, TrajectorySettings,
+};
 use crate::features::reference_channels;
 use crate::simulation::TrajectorySample;
 
@@ -45,8 +47,8 @@ impl Span {
 
 /// What a bake computes from a motion database's inputs.
 ///
-/// It holds the per-frame features and simulation bone, where each entry's
-/// frames sit, and the normalization.
+/// It holds the per-frame features and simulation bone, where each span's
+/// frames sit and which entry and range it came from, and the normalization.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BakedDatabase {
     bone_count: usize,
@@ -54,6 +56,7 @@ pub struct BakedDatabase {
     range_starts: Vec<usize>,
     range_stops: Vec<usize>,
     clip_starts: Vec<f32>,
+    sources: Vec<SpanSource>,
     simulation: Vec<(Vec3, Quat)>,
     features: Vec<f32>,
     feature_dims: usize,
@@ -70,6 +73,7 @@ impl BakedDatabase {
         range_starts: Vec<usize>,
         range_stops: Vec<usize>,
         clip_starts: Vec<f32>,
+        sources: Vec<SpanSource>,
         simulation: Vec<(Vec3, Quat)>,
         features: Vec<f32>,
         feature_dims: usize,
@@ -83,6 +87,7 @@ impl BakedDatabase {
             range_starts,
             range_stops,
             clip_starts,
+            sources,
             simulation,
             features,
             feature_dims,
@@ -100,27 +105,27 @@ impl BakedDatabase {
             database.channels.len()
         );
         anyhow::ensure!(
-            self.range_starts.len() == database.entries.len(),
-            "the blob has {} entries, the database {}",
+            self.range_starts.len() == database.planned_spans(),
+            "the blob has {} spans, the database {}",
             self.range_starts.len(),
-            database.entries.len()
+            database.planned_spans()
         );
         Ok(())
     }
 
-    fn ranges(&self) -> impl Iterator<Item = Range<usize>> + '_ {
+    fn span_frames(&self) -> impl Iterator<Item = Range<usize>> + '_ {
         self.range_starts
             .iter()
             .zip(&self.range_stops)
             .map(|(start, stop)| *start..*stop)
     }
 
-    fn entry_of(&self, frame: usize) -> Option<usize> {
-        self.ranges().position(|range| range.contains(&frame))
+    fn span_of(&self, frame: usize) -> Option<usize> {
+        self.span_frames().position(|range| range.contains(&frame))
     }
 
     fn range_of(&self, frame: usize) -> Option<Range<usize>> {
-        self.ranges().nth(self.entry_of(frame)?)
+        self.span_frames().nth(self.span_of(frame)?)
     }
 
     fn simulation(&self, frame: usize) -> Option<Transform> {
@@ -132,10 +137,23 @@ impl BakedDatabase {
     }
 }
 
+/// The baked span a database frame sits in and the clip time the frame plays.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ClipTime {
+    /// The index of the baked span.
+    pub span: usize,
+    /// The time the frame plays, in seconds from the clip's start.
+    pub seconds: f32,
+}
+
 /// A motion database.
 ///
 /// It holds the clips, sampling, simulation bone, trajectory and feature
 /// channels it is built from, and once derived, the baked frames.
+///
+/// The bake lays the frames out in spans, one per range of each entry in
+/// order, and one for an entry with no range. A span is a continuous run of
+/// frames of one clip.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct MotionDatabase {
     /// The skeleton the clips animate.
@@ -253,22 +271,51 @@ impl MotionDatabase {
         Some(self.baked.as_ref()?.spans.get(channel)?.range())
     }
 
-    /// The database frames of every entry, in entry order.
-    pub fn ranges(&self) -> Option<impl Iterator<Item = Range<usize>> + '_> {
-        Some(self.baked.as_ref()?.ranges())
+    /// The number of spans the definition asks a bake for: one per range, and one for an entry
+    /// with no range.
+    pub fn planned_spans(&self) -> usize {
+        self.entries
+            .iter()
+            .map(|entry| entry.ranges.len().max(1))
+            .sum()
     }
 
-    /// The number of frames entry `index` baked.
-    pub fn frames_of_entry(&self, index: usize) -> Option<usize> {
-        self.ranges()?.nth(index).map(|range| range.len())
+    /// The number of baked spans.
+    pub fn span_count(&self) -> Option<usize> {
+        Some(self.baked.as_ref()?.range_starts.len())
     }
 
-    /// The index of the entry whose range contains `frame`.
-    pub fn entry_of(&self, frame: usize) -> Option<usize> {
-        self.baked.as_ref()?.entry_of(frame)
+    /// The database frames of every span, in span order.
+    pub fn spans(&self) -> Option<impl Iterator<Item = Range<usize>> + '_> {
+        Some(self.baked.as_ref()?.span_frames())
     }
 
-    /// The database frames of the entry that contains `frame`.
+    /// The number of frames span `span` baked.
+    pub fn frames_of_span(&self, span: usize) -> Option<usize> {
+        self.spans()?.nth(span).map(|range| range.len())
+    }
+
+    /// The index of the span that contains `frame`.
+    pub fn span_of(&self, frame: usize) -> Option<usize> {
+        self.baked.as_ref()?.span_of(frame)
+    }
+
+    /// The entry and the range that span `span` was baked from.
+    pub fn span_source(&self, span: usize) -> Option<SpanSource> {
+        self.baked.as_ref()?.sources.get(span).copied()
+    }
+
+    /// The baked spans of entry `entry`, in the order of its ranges; none before the database is
+    /// derived.
+    pub fn spans_of_entry(&self, entry: usize) -> impl Iterator<Item = usize> + '_ {
+        self.baked
+            .iter()
+            .flat_map(|baked| baked.sources.iter().enumerate())
+            .filter(move |(_, source)| source.entry == entry)
+            .map(|(span, _)| span)
+    }
+
+    /// The database frames of the span that contains `frame`.
     pub fn range_of(&self, frame: usize) -> Option<Range<usize>> {
         self.baked.as_ref()?.range_of(frame)
     }
@@ -319,12 +366,15 @@ impl MotionDatabase {
             .collect()
     }
 
-    /// The entry of `frame` and the clip time in seconds that the frame plays.
-    pub fn clip_time(&self, frame: usize) -> Option<(usize, f32)> {
+    /// The span of `frame` and the clip time in seconds that the frame plays.
+    pub fn clip_time(&self, frame: usize) -> Option<ClipTime> {
         let baked = self.baked.as_ref()?;
-        let entry = baked.entry_of(frame)?;
-        let offset = (frame - baked.range_starts[entry]) as f32 * self.speed / self.rate;
-        Some((entry, baked.clip_starts[entry] + offset))
+        let span = baked.span_of(frame)?;
+        let offset = (frame - baked.range_starts[span]) as f32 * self.speed / self.rate;
+        Some(ClipTime {
+            span,
+            seconds: baked.clip_starts[span] + offset,
+        })
     }
 
     /// The local pose of `frame`, sampled from its clip with each parentless bone re-expressed under the simulation bone.
@@ -361,10 +411,15 @@ impl MotionDatabase {
             frame,
             frame_count: baked.frame_count,
         };
-        let (entry, time) = self.clip_time(frame).ok_or(out_of_range.clone())?;
+        let time = self.clip_time(frame).ok_or(out_of_range.clone())?;
+        let entry = baked
+            .sources
+            .get(time.span)
+            .ok_or(out_of_range.clone())?
+            .entry;
         let clip = clips.get(entry).ok_or(out_of_range.clone())?;
         let simulation = baked.simulation(frame).ok_or(out_of_range)?;
-        let mut local = sample_pose(skeleton, clip, time);
+        let mut local = sample_pose(skeleton, clip, time.seconds);
         if self.entries.get(entry).is_some_and(|entry| entry.mirrored) {
             let sampled = local.clone();
             PoseMirror::new(skeleton, self.mirror_axis.normal())
@@ -398,7 +453,7 @@ impl MotionDatabase {
         Some(&self.baked.as_ref()?.deviations)
     }
 
-    /// The bytes held by the feature, simulation and range arrays.
+    /// The bytes held by the feature, simulation and span arrays.
     pub fn size_in_bytes(&self) -> Option<usize> {
         let baked = self.baked.as_ref()?;
         Some(
@@ -406,7 +461,8 @@ impl MotionDatabase {
                 + size_of_val(baked.simulation.as_slice())
                 + size_of_val(baked.range_starts.as_slice())
                 + size_of_val(baked.range_stops.as_slice())
-                + size_of_val(baked.clip_starts.as_slice()),
+                + size_of_val(baked.clip_starts.as_slice())
+                + size_of_val(baked.sources.as_slice()),
         )
     }
 
@@ -485,16 +541,80 @@ impl MotionDatabase {
 }
 
 impl Asset for MotionDatabase {
-    const FORMAT_VERSION: u32 = 3;
+    const FORMAT_VERSION: u32 = 4;
 
     fn name() -> &'static str {
         "MotionDatabase"
     }
 
-    fn migrate(version: u32, _payload: &[u8]) -> anyhow::Result<Self> {
-        anyhow::bail!(
-            "MotionDatabase version {version} is a bake; a baked motion database is now derived from its definition; delete this file"
-        )
+    fn migrate(version: u32, payload: &[u8]) -> anyhow::Result<Self> {
+        match version {
+            3 => {
+                let old: legacy::MotionDatabaseV3 = bincode::deserialize(payload)?;
+                Ok(old.into())
+            }
+            _ => anyhow::bail!(
+                "MotionDatabase version {version} is a bake; a baked motion database is now derived from its definition; delete this file"
+            ),
+        }
+    }
+}
+
+mod legacy {
+    use concerto_animation::clip::AnimationClip;
+    use concerto_foundation::assets::handle::AssetHandle;
+    use concerto_mesh::Skeleton;
+    use serde::Deserialize;
+
+    use super::MotionDatabase;
+    use crate::channel::FeatureChannelData;
+    use crate::definition::{
+        MirrorAxis, MotionEntry, SimulationBoneSettings, TimeRange, TrajectorySettings,
+    };
+
+    #[derive(Deserialize)]
+    struct MotionEntryV3 {
+        clip: AssetHandle<AnimationClip>,
+        range: Option<TimeRange>,
+        mirrored: bool,
+    }
+
+    impl From<MotionEntryV3> for MotionEntry {
+        fn from(old: MotionEntryV3) -> Self {
+            Self {
+                clip: old.clip,
+                ranges: old.range.into_iter().collect(),
+                mirrored: old.mirrored,
+            }
+        }
+    }
+
+    #[derive(Deserialize)]
+    pub(super) struct MotionDatabaseV3 {
+        skeleton: AssetHandle<Skeleton>,
+        entries: Vec<MotionEntryV3>,
+        rate: f32,
+        speed: f32,
+        simulation: SimulationBoneSettings,
+        trajectory: TrajectorySettings,
+        channels: Vec<FeatureChannelData>,
+        mirror_axis: MirrorAxis,
+    }
+
+    impl From<MotionDatabaseV3> for MotionDatabase {
+        fn from(old: MotionDatabaseV3) -> Self {
+            Self {
+                skeleton: old.skeleton,
+                entries: old.entries.into_iter().map(MotionEntry::from).collect(),
+                rate: old.rate,
+                speed: old.speed,
+                simulation: old.simulation,
+                trajectory: old.trajectory,
+                channels: old.channels,
+                mirror_axis: old.mirror_axis,
+                baked: None,
+            }
+        }
     }
 }
 
@@ -528,7 +648,7 @@ impl LoadableAsset for MotionDatabase {
 }
 
 impl DerivedData for MotionDatabase {
-    const DERIVED_VERSION: u32 = 2;
+    const DERIVED_VERSION: u32 = 3;
 
     fn derived_inputs(&self) -> Vec<AssetId> {
         std::iter::once(self.skeleton.id())
@@ -611,17 +731,22 @@ pub enum BakeError {
         /// Why it failed.
         reason: String,
     },
-    /// An entry bakes fewer than 2 frames.
+    /// A range of an entry, or its whole clip, bakes fewer than 2 frames.
     RangeTooShort {
         /// The entry's index.
         entry: usize,
+        /// The index of the range in the entry; `None` for a whole clip.
+        range: Option<usize>,
         /// The frames it would bake.
         frames: usize,
     },
-    /// An entry's range is outside its clip or does not start before it ends.
+    /// A range of an entry is outside its clip or does not start before it ends, or a whole clip
+    /// has no length.
     InvalidRange {
         /// The entry's index.
         entry: usize,
+        /// The index of the range in the entry; `None` for a whole clip.
+        range: Option<usize>,
     },
     /// A smoothing window is even or not greater than 3.
     InvalidWindow {
@@ -689,16 +814,25 @@ impl fmt::Display for BakeError {
             BakeError::ChannelValue { type_name, reason } => {
                 write!(f, "feature channel `{type_name}` cannot be built: {reason}")
             }
-            BakeError::RangeTooShort { entry, frames } => {
-                write!(
-                    f,
-                    "entry {entry} bakes {frames} frames, at least 2 are needed"
-                )
+            BakeError::RangeTooShort {
+                entry,
+                range,
+                frames,
+            } => {
+                let source = SpanSource {
+                    entry: *entry,
+                    range: *range,
+                };
+                write!(f, "{source}: bakes {frames} frames, at least 2 are needed")
             }
-            BakeError::InvalidRange { entry } => {
+            BakeError::InvalidRange { entry, range } => {
+                let source = SpanSource {
+                    entry: *entry,
+                    range: *range,
+                };
                 write!(
                     f,
-                    "entry {entry} has a range outside its clip or with start at or after end"
+                    "{source}: the range is outside its clip or starts at or after its end"
                 )
             }
             BakeError::InvalidWindow { name, window } => {

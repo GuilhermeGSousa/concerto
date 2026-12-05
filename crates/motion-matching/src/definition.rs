@@ -1,3 +1,5 @@
+use std::fmt;
+
 use concerto_animation::clip::AnimationClip;
 use concerto_foundation::assets::handle::AssetHandle;
 use concerto_mesh::JointName;
@@ -14,17 +16,36 @@ pub struct TimeRange {
     pub end: f32,
 }
 
-/// One clip of a motion database, the part of it to bake, and whether it plays mirrored.
+/// One clip of a motion database, the parts of it to bake, and whether it plays mirrored.
 ///
-/// No range means the whole clip.
+/// Each range bakes one span of frames, in order, and no range means the
+/// whole clip. Ranges may overlap; each is checked on its own.
 #[derive(Reflect, Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct MotionEntry {
     /// The clip to bake.
     pub clip: AssetHandle<AnimationClip>,
-    /// The span of the clip to bake; the whole clip when absent.
-    pub range: Option<TimeRange>,
+    /// The spans of the clip to bake; the whole clip when empty.
+    pub ranges: Vec<TimeRange>,
     /// Whether the entry is baked mirrored across the database's mirror plane.
     pub mirrored: bool,
+}
+
+/// The definition entry a baked span came from, and which of its ranges.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpanSource {
+    /// The index of the entry in [`MotionDatabase::entries`](crate::MotionDatabase::entries).
+    pub entry: usize,
+    /// The index of the range in [`MotionEntry::ranges`]; `None` for a whole clip.
+    pub range: Option<usize>,
+}
+
+impl fmt::Display for SpanSource {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.range {
+            Some(range) => write!(f, "entry {}, range {range}", self.entry),
+            None => write!(f, "entry {}", self.entry),
+        }
+    }
 }
 
 /// A signed axis of a joint's local space.

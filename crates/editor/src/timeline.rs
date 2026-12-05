@@ -16,7 +16,7 @@ use concerto_ecs::{
 };
 use concerto_ui::elements::prelude::*;
 use concerto_ui::{
-    interaction::{Interactable, UIClick, UIDrag, UIPointerDown},
+    interaction::{Interactable, UIClick, UIDrag, UIPointerDown, UIPointerUp},
     material::UIMaterial,
     node::{FlexDirection, Position, UIBox, UIInset, UILayout, UINode, UIRect},
     scroll::{SCROLLBAR_WIDTH, UIScrollArea},
@@ -52,9 +52,9 @@ pub struct Timeline {
     pub rate: Option<f32>,
     /// The time the head is drawn at and the readout shows, in seconds.
     pub time: f32,
-    /// The first and last selected frames, inclusive, drawn as a band on the track.
-    pub selection: Option<(u32, u32)>,
-    /// Whether a drag on the track selects frames; without it the band stays hidden.
+    /// The spans drawn as bands on the track; the owner writes them, the timeline never does.
+    pub spans: Vec<FrameSpan>,
+    /// Whether a drag on the track selects frames; without it the bands stay hidden.
     pub selectable: bool,
     /// The marks on the marker lane, which is hidden while this is empty.
     pub markers: Vec<TimelineMarker>,
@@ -62,6 +62,29 @@ pub struct Timeline {
     pub selected_marker: Option<usize>,
     /// The read-only rows under the marker lane.
     pub tracks: Vec<TimelineTrack>,
+}
+
+/// A run of frames, inclusive at both ends, with `first <= last`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FrameSpan {
+    /// The first frame.
+    pub first: u32,
+    /// The last frame.
+    pub last: u32,
+}
+
+impl FrameSpan {
+    fn between(a: u32, b: u32) -> Self {
+        Self {
+            first: a.min(b),
+            last: a.max(b),
+        }
+    }
+}
+
+struct Band {
+    left: f32,
+    width: f32,
 }
 
 /// A labelled mark at a time on a timeline's marker lane.
@@ -95,24 +118,26 @@ impl Timeline {
         }
     }
 
-    fn selection_span(&self) -> Option<(f32, f32)> {
+    fn band(&self, span: FrameSpan) -> Option<Band> {
         if !self.selectable {
             return None;
         }
         let rate = self.rate?;
-        let (first, last) = self.selection?;
-        let left = fraction(time_of_frame(first, rate), self.duration);
-        let right = fraction(time_of_frame(last, rate), self.duration);
-        Some((left, right - left))
+        let left = fraction(time_of_frame(span.first, rate), self.duration);
+        let right = fraction(time_of_frame(span.last, rate), self.duration);
+        Some(Band {
+            left,
+            width: right - left,
+        })
     }
 
     fn readout(&self) -> String {
         match self.rate {
             Some(rate) => format!(
-                "Frame {} / {}   {:.2} s",
+                "{:.2} s · f{} / {}",
+                self.time,
                 frame_at(self.time, rate),
-                frame_count(self.duration, rate),
-                self.time
+                frame_count(self.duration, rate)
             ),
             None => format!("{:.2} s", self.time),
         }
@@ -128,10 +153,11 @@ pub struct TimelineScrubbed {
 impl Signal for TimelineScrubbed {}
 impl EntitySignal for TimelineScrubbed {}
 
-/// Sent to a [`Timeline`] when a drag on the track selects frames, inclusive, or a click clears them.
+/// Sent to a [`Timeline`] once, when the button is released after a drag on the track that covered
+/// at least one frame; a click on the track sends nothing.
 pub struct TimelineSelected {
-    /// The first and last frames dragged over, inclusive, or `None` for a click.
-    pub range: Option<(u32, u32)>,
+    /// The frames from the press to the release, inclusive and ordered, clamped to the clip.
+    pub span: FrameSpan,
 }
 
 impl Signal for TimelineSelected {}
@@ -227,8 +253,16 @@ struct TimelineRows {
     tracks: Vec<TimelineTrack>,
 }
 
-#[derive(Component)]
-struct TimelineSelectionStart(u32);
+#[derive(Component, Default)]
+struct TimelineDrag {
+    start: Option<u32>,
+    span: Option<FrameSpan>,
+}
+
+#[derive(Component, Default)]
+struct TimelineSpanBars {
+    bars: Vec<Entity>,
+}
 
 #[derive(Debug, PartialEq)]
 struct KeySpan {
@@ -423,15 +457,19 @@ fn press_track(timeline: Entity) -> Listener<UIPointerDown> {
     (move |on: On<UIPointerDown>,
            timelines: Query<&Timeline>,
            layouts: Query<&UILayout>,
-           mut cmd: CommandQueue| {
+           mut drags: Query<&mut TimelineDrag>| {
         let signal = on.signal();
         if signal.button != MouseButton::Left {
             return;
         }
         if let Some(frame) =
             frame_under(timeline, on.entity(), signal.position, &timelines, &layouts)
+            && let Some(mut drag) = drags.get_entity_mut(timeline)
         {
-            cmd.insert(TimelineSelectionStart(frame), on.entity());
+            **drag = TimelineDrag {
+                start: Some(frame),
+                span: None,
+            };
         }
     })
     .into_listener()
@@ -441,38 +479,67 @@ fn drag_track(timeline: Entity) -> Listener<UIDrag> {
     (move |on: On<UIDrag>,
            timelines: Query<&Timeline>,
            layouts: Query<&UILayout>,
-           starts: Query<&TimelineSelectionStart>,
-           mut cmd: CommandQueue| {
+           mut drags: Query<&mut TimelineDrag>| {
         let signal = on.signal();
         if signal.button != MouseButton::Left || signal.delta == Vec2::ZERO {
             return;
         }
-        let Some(start) = starts.get_entity(on.entity()) else {
+        let Some(mut drag) = drags.get_entity_mut(timeline) else {
+            return;
+        };
+        let Some(start) = drag.start else {
             return;
         };
         let Some(frame) = frame_under(timeline, on.entity(), signal.position, &timelines, &layouts)
         else {
             return;
         };
-        cmd.entity(timeline).trigger(TimelineSelected {
-            range: Some((start.0.min(frame), start.0.max(frame))),
-        });
+        let span = Some(FrameSpan::between(start, frame));
+        if drag.span != span {
+            drag.span = span;
+        }
+    })
+    .into_listener()
+}
+
+fn release_track(timeline: Entity) -> Listener<UIPointerUp> {
+    (move |on: On<UIPointerUp>,
+           timelines: Query<&Timeline>,
+           layouts: Query<&UILayout>,
+           mut drags: Query<&mut TimelineDrag>,
+           mut cmd: CommandQueue| {
+        let signal = on.signal();
+        if signal.button != MouseButton::Left {
+            return;
+        }
+        let Some(mut drag) = drags.get_entity_mut(timeline) else {
+            return;
+        };
+        let (Some(start), Some(dragged)) = (drag.start, drag.span) else {
+            if drag.start.is_some() {
+                **drag = TimelineDrag::default();
+            }
+            return;
+        };
+        let selectable = timelines
+            .get_entity(timeline)
+            .is_some_and(|view| view.selectable);
+        let span = frame_under(timeline, on.entity(), signal.position, &timelines, &layouts)
+            .map_or(dragged, |frame| FrameSpan::between(start, frame));
+        **drag = TimelineDrag::default();
+        if !selectable {
+            return;
+        }
+        cmd.entity(timeline).trigger(TimelineSelected { span });
     })
     .into_listener()
 }
 
 fn click_track(timeline: Entity) -> Listener<UIClick> {
-    (move |on: On<UIClick>, timelines: Query<&Timeline>, mut cmd: CommandQueue| {
-        if on.signal().button != MouseButton::Left {
-            return;
-        }
-        let selects = timelines
-            .get_entity(timeline)
-            .is_some_and(|view| view.selectable && view.rate.is_some());
-        let mut target = cmd.entity(timeline);
-        target.trigger(TimelineMarkerSelected { index: None });
-        if selects {
-            target.trigger(TimelineSelected { range: None });
+    (move |on: On<UIClick>, mut cmd: CommandQueue| {
+        if on.signal().button == MouseButton::Left {
+            cmd.entity(timeline)
+                .trigger(TimelineMarkerSelected { index: None });
         }
     })
     .into_listener()
@@ -600,6 +667,7 @@ fn setup_timeline(
             Interactable,
             press_track(timeline),
             drag_track(timeline),
+            release_track(timeline),
             click_track(timeline),
         ));
         let selection = track
@@ -695,16 +763,25 @@ fn setup_timeline(
             TimelineTicks::default(),
             TimelineMarkersBuilt::default(),
             TimelineRows::default(),
+            TimelineDrag::default(),
+            TimelineSpanBars::default(),
         ));
     }
 }
 
 fn sync_timeline_parts(
-    timelines: Query<(&Timeline, &TimelineParts), Or<(Changed<Timeline>, Changed<TimelineParts>)>>,
+    timelines: Query<
+        (&Timeline, &TimelineParts, &TimelineDrag),
+        Or<(
+            Changed<Timeline>,
+            Changed<TimelineParts>,
+            Changed<TimelineDrag>,
+        )>,
+    >,
     mut nodes: Query<&mut UINode>,
     mut texts: Query<&mut UIText>,
 ) {
-    for (timeline, parts) in timelines.iter() {
+    for (timeline, parts, drag) in timelines.iter() {
         if let Some(mut text) = texts.get_entity_mut(parts.readout) {
             let readout = timeline.readout();
             if text.text != readout {
@@ -743,11 +820,11 @@ fn sync_timeline_parts(
             }
         }
         if let Some(mut selection) = nodes.get_entity_mut(parts.selection) {
-            let span = timeline.selection_span();
-            if selection.visible != span.is_some() {
-                selection.visible = span.is_some();
+            let band = drag.span.and_then(|span| timeline.band(span));
+            if selection.visible != band.is_some() {
+                selection.visible = band.is_some();
             }
-            if let Some((left, width)) = span {
+            if let Some(Band { left, width }) = band {
                 let left = UIValue::Percent(left * 100.0);
                 let width = UIValue::Percent(width * 100.0);
                 if selection.inset.left != left {
@@ -757,6 +834,56 @@ fn sync_timeline_parts(
                     selection.width = width;
                 }
             }
+        }
+    }
+}
+
+fn sync_timeline_spans(
+    mut timelines: Query<
+        (&Timeline, &TimelineParts, &mut TimelineSpanBars),
+        Or<(Changed<Timeline>, Changed<TimelineParts>)>,
+    >,
+    mut nodes: Query<&mut UINode>,
+    theme: Res<UITheme>,
+    mut cmd: CommandQueue,
+) {
+    for (timeline, parts, mut built) in timelines.iter_mut() {
+        let bands: Vec<Band> = timeline
+            .spans
+            .iter()
+            .filter_map(|&span| timeline.band(span))
+            .collect();
+        for &stale in built.bars.iter().skip(bands.len()) {
+            cmd.despawn(stale);
+        }
+        built.bars.truncate(bands.len());
+        for (&bar, band) in built.bars.iter().zip(&bands) {
+            if let Some(mut node) = nodes.get_entity_mut(bar) {
+                let left = UIValue::Percent(band.left * 100.0);
+                let width = UIValue::Percent(band.width * 100.0);
+                if node.inset.left != left {
+                    node.inset.left = left;
+                }
+                if node.width != width {
+                    node.width = width;
+                }
+            }
+        }
+        for band in bands.iter().skip(built.bars.len()) {
+            let mut inset = across_the_band();
+            inset.left = UIValue::Percent(band.left * 100.0);
+            let bar = cmd
+                .entity(parts.track)
+                .spawn_child((
+                    UINode::default()
+                        .with_position(Position::Absolute)
+                        .with_inset(inset)
+                        .with_width(UIValue::Percent(band.width * 100.0))
+                        .with_min_width(UIValue::Px(SELECTION_MIN_WIDTH)),
+                    UIMaterial::flat(theme.selection()),
+                ))
+                .entity();
+            built.bars.push(bar);
         }
     }
 }
@@ -1007,6 +1134,7 @@ impl Plugin for TimelinePlugin {
                 LateUpdate,
                 (
                     sync_timeline_parts,
+                    sync_timeline_spans,
                     sync_timeline_markers,
                     sync_timeline_ticks,
                     sync_timeline_rows,
@@ -1032,7 +1160,7 @@ mod tests {
     #[derive(Resource, Default)]
     struct Heard {
         scrubbed: Vec<f32>,
-        selected: Vec<Option<(u32, u32)>>,
+        selected: Vec<FrameSpan>,
         picked: Vec<Option<usize>>,
         moved: Vec<TimelineMarkerMoved>,
     }
@@ -1042,7 +1170,7 @@ mod tests {
             duration: 10.0,
             rate: Some(30.0),
             time: 0.0,
-            selection: None,
+            spans: Vec::new(),
             selectable: true,
             markers: Vec::new(),
             selected_marker: None,
@@ -1081,7 +1209,7 @@ mod tests {
                 })
                 .into_listener(),
                 (|on: On<TimelineSelected>, mut heard: ResMut<Heard>| {
-                    heard.selected.push(on.signal().range);
+                    heard.selected.push(on.signal().span);
                 })
                 .into_listener(),
                 (|on: On<TimelineMarkerSelected>, mut heard: ResMut<Heard>| {
@@ -1180,6 +1308,16 @@ mod tests {
             );
         }
 
+        fn release(&mut self, target: Entity, x: f32) {
+            self.world.trigger_on(
+                target,
+                UIPointerUp {
+                    position: Vec2::new(x, 0.0),
+                    button: MouseButton::Left,
+                },
+            );
+        }
+
         fn click(&mut self, target: Entity, x: f32) {
             self.world.trigger_on(
                 target,
@@ -1243,19 +1381,70 @@ mod tests {
     }
 
     #[test]
-    fn a_drag_on_the_track_selects_the_frames_it_crossed_and_a_click_clears_them() {
+    fn a_drag_on_the_track_reports_its_frames_once_on_release_and_a_click_reports_nothing() {
         let mut f = Fixture::laid_out(at_30_fps());
-        let track = f.track();
+        let (track, bar) = (f.track(), f.parts().selection);
 
         f.press(track, frame_x(20));
         f.drag(track, frame_x(20), 0.0);
-        assert!(f.heard().selected.is_empty());
-
         f.drag(track, frame_x(30), 10.0);
         f.drag(track, frame_x(5), -25.0);
-        f.click(track, frame_x(5));
+        f.drag(track, frame_x(8), 3.0);
+        f.frame();
+        let node = f.world.get_component_for_entity::<UINode>(bar).unwrap();
+        assert!(node.visible);
+        let UIValue::Percent(width) = node.width else {
+            panic!("{:?}", node.width);
+        };
+        assert!((width - 4.0).abs() < NEAR, "{width}");
+        assert!(f.heard().selected.is_empty());
+        assert!(
+            f.world
+                .get_component_for_entity::<Timeline>(f.timeline)
+                .unwrap()
+                .spans
+                .is_empty()
+        );
 
-        assert_eq!(f.heard().selected, [Some((20, 30)), Some((5, 20)), None]);
+        f.release(track, frame_x(8));
+        f.frame();
+        assert_eq!(f.heard().selected, [FrameSpan { first: 8, last: 20 }]);
+        assert!(
+            !f.world
+                .get_component_for_entity::<UINode>(bar)
+                .unwrap()
+                .visible
+        );
+
+        f.press(track, frame_x(40));
+        f.drag(track, frame_x(60), 20.0);
+        f.release(track, LEFT + WIDTH + 80.0);
+        f.press(track, frame_x(50));
+        f.release(track, frame_x(50));
+        f.click(track, frame_x(50));
+
+        assert_eq!(
+            f.heard().selected[1..],
+            [FrameSpan {
+                first: 40,
+                last: 300
+            }]
+        );
+
+        f.press(track, frame_x(10));
+        f.drag(track, frame_x(20), 10.0);
+        f.world
+            .get_component_for_entity_mut::<Timeline>(f.timeline)
+            .unwrap()
+            .selectable = false;
+        f.release(track, frame_x(20));
+        assert_eq!(f.heard().selected.len(), 2);
+        f.world
+            .get_component_for_entity_mut::<Timeline>(f.timeline)
+            .unwrap()
+            .selectable = true;
+        f.release(track, frame_x(20));
+        assert_eq!(f.heard().selected.len(), 2);
     }
 
     #[test]

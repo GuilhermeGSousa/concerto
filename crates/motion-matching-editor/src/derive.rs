@@ -19,21 +19,23 @@ use concerto_foundation::assets::{
     registry::{AssetEntry, AssetRegistry},
 };
 use concerto_mesh::Skeleton;
-use concerto_motion_matching::{FeatureChannel, MotionDatabase};
+use concerto_motion_matching::{FeatureChannel, MotionDatabase, TimeRange};
 
 use crate::{
     document::DefinitionDocument,
     playback::{BakedPlayback, ShowDatabase},
 };
 
-/// How many frames a baked entry holds, and whether it is shorter than the trajectory looks ahead.
+/// How many frames a baked span holds, and whether it is shorter than the trajectory looks ahead.
 #[derive(Clone, Debug, PartialEq)]
-pub struct EntryStats {
-    /// The entry's clip.
+pub struct SpanStats {
+    /// The clip of the entry the span was baked from.
     pub clip: AssetId,
-    /// The frames baked from the entry.
+    /// The range of the clip the span covers, or `None` for the whole clip.
+    pub range: Option<TimeRange>,
+    /// The frames baked into the span.
     pub frames: usize,
-    /// Whether the entry holds fewer frames than the trajectory's horizon spans.
+    /// Whether the span holds fewer frames than the trajectory's horizon spans.
     pub short: bool,
 }
 
@@ -51,9 +53,9 @@ pub struct ChannelStats {
 /// What the panel shows of a baked database.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BakedStats {
-    /// One per entry, in the definition's order.
-    pub entries: Vec<EntryStats>,
-    /// The frames baked from every entry.
+    /// One per baked span, in span order: each range of each entry, in the definition's order.
+    pub spans: Vec<SpanStats>,
+    /// The frames baked into every span.
     pub frames: usize,
     /// The baked data's size in bytes.
     pub bytes: usize,
@@ -68,16 +70,22 @@ impl BakedStats {
     pub fn of(database: &MotionDatabase) -> Self {
         let trajectory = &database.trajectory;
         let horizon = trajectory.sample_dt * trajectory.sample_count as f32;
-        let entries = database
-            .clips()
+        let spans = database
+            .spans()
+            .into_iter()
+            .flatten()
             .enumerate()
-            .map(|(index, clip)| {
-                let frames = database.frames_of_entry(index).unwrap_or(0);
-                EntryStats {
-                    clip: clip.id(),
-                    frames,
-                    short: (frames as f32) < horizon * database.rate,
-                }
+            .filter_map(|(span, frames)| {
+                let source = database.span_source(span)?;
+                let entry = database.entries.get(source.entry)?;
+                Some(SpanStats {
+                    clip: entry.clip.id(),
+                    range: source
+                        .range
+                        .and_then(|range| entry.ranges.get(range).copied()),
+                    frames: frames.len(),
+                    short: (frames.len() as f32) < horizon * database.rate,
+                })
             })
             .collect();
         let channels = database
@@ -96,7 +104,7 @@ impl BakedStats {
             })
             .collect();
         Self {
-            entries,
+            spans,
             frames: database.frame_count().unwrap_or(0),
             bytes: database.size_in_bytes().unwrap_or(0),
             horizon,
@@ -128,7 +136,10 @@ impl DeriveJob {
 const PROGRESS_PREFIX: &str = "Deriving ";
 
 pub(crate) fn progress_line(finished: usize, total: usize) -> String {
-    format!("{PROGRESS_PREFIX}{} of {total}", (finished + 1).min(total))
+    format!(
+        "{PROGRESS_PREFIX}{} of {total} ranges",
+        (finished + 1).min(total)
+    )
 }
 
 fn is_progress_line(line: &str) -> bool {
@@ -154,7 +165,7 @@ impl DeriveInput {
                 Err(error) => log::warn!("discarding the cached {name} blob {key:016x}: {error:#}"),
             }
         }
-        *self.progress.lock().unwrap() = Some((0, database.entries.len()));
+        *self.progress.lock().unwrap() = Some((0, database.planned_spans()));
         let blob = database.derive(inputs, &mut |finished, total| {
             *self.progress.lock().unwrap() = Some((finished, total));
         })?;
@@ -164,6 +175,10 @@ impl DeriveInput {
     }
 
     fn run_derive(self) -> anyhow::Result<Derived> {
+        let entries = &self.definition.entries;
+        if let Some(entry) = entries.iter().position(|entry| entry.clip.id().is_nil()) {
+            anyhow::bail!("entry {entry} has no clip");
+        }
         let root = ContentAssetRoot::Directory(self.root.clone());
         let ids = self.definition.derived_inputs();
         let inputs = pollster::block_on(DerivedInputs::read(&root, &self.assets, &ids))?;
@@ -248,8 +263,7 @@ fn finish_derive(
                 editor.status.clear();
             }
             state.stats = Some(derived.stats);
-            state.playback = Some(derived.playback.clone());
-            previews.trigger(document, ShowDatabase(Some(derived.playback)));
+            state.show_rederived(document, derived.playback, previews);
         }
         Err(error) => {
             show_derive_line(editor, &mut job_line, format!("Derive failed: {error:#}"));
