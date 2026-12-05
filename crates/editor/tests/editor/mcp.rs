@@ -3107,6 +3107,8 @@ struct Links {
     own: String,
     copied: String,
     refused: Vec<Value>,
+    switched: Vec<String>,
+    not_a_link: Value,
     saved: String,
     saved_file: Vec<u8>,
     removed: String,
@@ -3209,9 +3211,41 @@ fn links_are_placed_edited_saved_and_followed_over_mcp() {
             )
             .await;
             ok_with(&client, "delete_entity", json!({ "entity": at("Helper") })).await;
+            let mut switched = Vec::new();
+            for shown in [true, false] {
+                switched.push(
+                    ok_with(
+                        &client,
+                        "show_linked_nodes",
+                        json!({ "entity": link, "shown": shown }),
+                    )
+                    .await,
+                );
+                let nodes = until_with(&client, "inspect", json!({ "entity": link }), |text| {
+                    text.contains(if shown { "\"shown\"" } else { "\"hidden\"" })
+                })
+                .await;
+                switched.push(serde_json::from_str::<Value>(&nodes).unwrap()["nodes"].to_string());
+            }
             let own = second_word(
                 &ok_with(&client, "create_entity", json!({ "parent": at("Anchor") })).await,
             );
+            let held = until_with(
+                &client,
+                "show_linked_nodes",
+                json!({ "entity": link, "shown": false }),
+                |reply| reply.contains("stays open"),
+            )
+            .await;
+            switched.push(held);
+            let held_nodes = ok_with(&client, "inspect", json!({ "entity": link })).await;
+            switched.push(serde_json::from_str::<Value>(&held_nodes).unwrap()["nodes"].to_string());
+            let not_a_link = error_with(
+                &client,
+                "show_linked_nodes",
+                json!({ "entity": at("Anchor"), "shown": true }),
+            )
+            .await;
             let duplicated = ok_with(&client, "duplicate_entity", json!({ "entity": own })).await;
             let copy = duplicated
                 .rsplit(" as ")
@@ -3353,6 +3387,8 @@ fn links_are_placed_edited_saved_and_followed_over_mcp() {
                 own,
                 copied,
                 refused,
+                switched,
+                not_a_link,
                 saved,
                 saved_file,
                 removed,
@@ -3383,6 +3419,8 @@ fn links_are_placed_edited_saved_and_followed_over_mcp() {
         own,
         copied,
         refused,
+        switched,
+        not_a_link,
         saved,
         saved_file,
         removed,
@@ -3402,6 +3440,25 @@ fn links_are_placed_edited_saved_and_followed_over_mcp() {
     } = served.result;
     assert!(placed.starts_with("placed props as entity "), "{placed}");
     assert_eq!(spawned_at, "5.00");
+    let link_id = placed.rsplit(' ').next().unwrap();
+    assert_eq!(
+        switched,
+        [
+            format!("Showing the nodes of {link_id} props."),
+            "\"shown\"".to_owned(),
+            format!("Hiding the nodes of {link_id} props."),
+            "\"hidden\"".to_owned(),
+            format!(
+                "{link_id} props stays open: an entity of your own sits under one of its nodes."
+            ),
+            "\"shown\"".to_owned(),
+        ]
+    );
+    assert_eq!(not_a_link["code"], "not_a_link", "{not_a_link}");
+    assert!(
+        not_a_link["message"].as_str().unwrap().contains("[link → "),
+        "{not_a_link}"
+    );
     let link_rows: Vec<&str> = top
         .lines()
         .filter(|line| line.contains("[link → "))

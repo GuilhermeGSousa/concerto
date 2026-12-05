@@ -13,9 +13,12 @@ use concerto_render::components::camera::Camera;
 use concerto_window::input::{Input, MouseButton};
 use glam::{Mat4, Vec2, Vec3};
 
+use concerto_scene::link::LinkedNode;
+
 use crate::tools::{
     camera::{EditorCamera, FlyCamera, ViewportPointer, fill_pointer_from_window, subtree},
     gizmo::GizmoState,
+    links::OpenLinks,
     scene::{RevealEntity, SceneRoot},
     selection::Select,
 };
@@ -130,9 +133,9 @@ pub(crate) fn pick_on_click(
     fly: Res<FlyCamera>,
     gizmo: Res<GizmoState>,
     cameras: Query<(&EditorCamera, &Camera, &Transform)>,
-    roots: Query<(Entity, &SceneRoot)>,
-    children: Query<&Children>,
+    (roots, children): (Query<(Entity, &SceneRoot)>, Query<&Children>),
     nodes: Query<(Entity, &MeshComponent, &Aabb, &GlobalTransform)>,
+    (linked, open): (Query<&LinkedNode>, Option<Res<OpenLinks>>),
     meshes: Res<AssetStore<Mesh>>,
     mut press: ResMut<PickPress>,
     mut reveal: EventWriter<RevealEntity>,
@@ -173,16 +176,21 @@ pub(crate) fn pick_on_click(
         return;
     };
 
-    let mut scene = std::collections::HashSet::new();
+    let mut in_scene = std::collections::HashSet::new();
     for (root, _) in roots.iter() {
-        scene.extend(subtree(root, &children));
+        in_scene.extend(subtree(root, &children));
     }
     match pick(
         &ray,
         &meshes,
-        nodes.iter().filter(|(entity, ..)| scene.contains(entity)),
+        nodes
+            .iter()
+            .filter(|(entity, ..)| in_scene.contains(entity)),
     ) {
-        Some(entity) => {
+        Some(hit) => {
+            let entity = open.as_ref().map_or(hit, |open| {
+                open.selected_for(hit, |entity| linked.get_entity(entity))
+            });
             cmd.trigger(Select(Some(entity)));
             reveal.write(RevealEntity(entity));
         }
@@ -201,6 +209,7 @@ mod tests {
     };
     use concerto_foundation::assets::{AssetId, handle::AssetHandle};
     use concerto_mesh::Vertex;
+    use concerto_scene::node_id::NodeId;
     use glam::Quat;
 
     fn cube_mesh() -> Mesh {
@@ -453,5 +462,30 @@ mod tests {
             None,
             "a press on a gizmo handle is not a pick"
         );
+
+        f.world
+            .get_resource_mut::<GizmoState>()
+            .unwrap()
+            .set_captured(false);
+        let link = f.world.spawn(());
+        f.world.insert(
+            LinkedNode {
+                link,
+                node: NodeId(1),
+            },
+            cube,
+        );
+        f.world.insert_resource(OpenLinks::default());
+        f.click(CENTRE, CENTRE);
+        assert_eq!(f.selected(), Some(link), "a closed link is picked whole");
+        assert_eq!(f.revealed(), [cube, link]);
+
+        f.world
+            .get_resource_mut::<OpenLinks>()
+            .unwrap()
+            .shown
+            .insert(link);
+        f.click(CENTRE, CENTRE);
+        assert_eq!(f.selected(), Some(cube), "an open link's nodes are picked");
     }
 }
