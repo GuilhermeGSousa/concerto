@@ -335,7 +335,9 @@ name is refused. `add_component` adds `component` at its default value and
 answers it in `inspect`'s form; `remove_component` removes it. A component is
 named by its short name, ignoring case, or by its full path when the short name
 is ambiguous; `add_component` looks among the components registered in the
-scene's `App`, the others among those the entity carries. `set_property` writes
+scene's `App`, the others among those the entity carries. `inspect` of an entity
+leaves out internal components unless `components` names them, and lists their
+names under `"internal"`. `set_property` writes
 `value`, JSON in `inspect`'s form, into the property at `path`, one of the
 paths `inspect` lists for `component`, and answers the component in `inspect`'s
 form. A struct value may leave fields out to keep them. Where `inspect` says an
@@ -1146,7 +1148,10 @@ The inspector uses typed property adapters. Its "add component" row
 adds any registered type declaring `#[reflect(Component, Default)]` that the
 entity lacks, at its `Default` value; a card's ⋯ menu removes one. A type that
 declares `Component` without `Default`, such as `Camera`, is edited and removed
-but never offered.
+but never offered. A component declared `#[reflect(Internal)]` is bookkeeping
+that code maintains: it gets no card and Add Component never offers it, though
+`scene_tree`, `set_property` and `remove_component` still reach it. The engine
+marks two, `SyncWithRenderWorld` and `SkeletonComponent`.
 
 Left-clicking a mesh in the viewport selects its entity, scrolls the hierarchy
 to it, and shows its component gizmos, among them a box around its bounds;
