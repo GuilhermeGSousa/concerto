@@ -52,7 +52,7 @@ use concerto_foundation::{
 use concerto_import::ImportedSource as Imported;
 use concerto_mcp::{AppMcpExt, McpTool, Needs, ToolCalls, host::run_with};
 use concerto_mesh::Aabb;
-use concerto_reflect::{Reflect, ReflectDefault};
+use concerto_reflect::{Reflect, ReflectDefault, ReflectInternal};
 use concerto_render::{
     assets::texture::{Compression, MaxSize, Texture, TextureSettings},
     components::{camera::Camera, light::Light},
@@ -114,11 +114,24 @@ struct Samples {
     gain: f32,
 }
 
+#[derive(Component, Reflect, Default)]
+#[reflect(Component, Default, SceneComponent, Internal)]
+struct Bookkeeping {
+    count: u32,
+}
+
 fn sample_the_sword(named: Query<(Entity, &Name), Without<Samples>>, mut cmd: CommandQueue) {
     for (entity, name) in named.iter() {
         if name.as_str() == "Sword" {
             let values = (0..100).map(|value| value as f32).collect();
-            cmd.insert((Samples { values, gain: 0.5 }, Unreadable), entity);
+            cmd.insert(
+                (
+                    Samples { values, gain: 0.5 },
+                    Unreadable,
+                    Bookkeeping::default(),
+                ),
+                entity,
+            );
         }
     }
 }
@@ -287,6 +300,7 @@ fn game(app: &mut App) {
     app.register_plugin(concerto::DefaultPlugins)
         .register_type::<Unreadable>()
         .register_type::<Samples>()
+        .register_type::<Bookkeeping>()
         .register_type::<other::Samples>()
         .register_type::<Gait>()
         .insert_resource(EditFrames::default())
@@ -1388,6 +1402,7 @@ fn component_names(inspection: &Value) -> Vec<&str> {
 struct Inspections {
     closed: Value,
     hero: String,
+    sword: String,
     tree: String,
     inspections: Vec<Value>,
     errors: Vec<Value>,
@@ -1418,7 +1433,7 @@ fn inspect_reads_components_as_json_with_their_paths_and_adapters() {
                 serde_json::from_str::<Value>(&ok_with(client, "inspect", arguments).await).unwrap()
             }
         };
-        let inspections = vec![
+        let mut inspections = vec![
             read(json!({ "entity": hero })).await,
             read(json!({ "entity": bulb, "components": ["light"] })).await,
             read(json!({
@@ -1427,7 +1442,31 @@ fn inspect_reads_components_as_json_with_their_paths_and_adapters() {
             }))
             .await,
             read(json!({ "entity": sword, "components": ["Samples", "Unreadable"] })).await,
+            read(json!({ "entity": sword })).await,
+            read(json!({ "entity": sword, "components": ["Bookkeeping"] })).await,
         ];
+        ok_with(
+            &client,
+            "set_property",
+            json!({ "entity": sword, "component": "Bookkeeping", "path": "count", "value": 3 }),
+        )
+        .await;
+        inspections.push(read(json!({ "entity": sword, "components": ["Bookkeeping"] })).await);
+        let lone = second_word(&ok(&client, "create_entity").await);
+        ok_with(
+            &client,
+            "add_component",
+            json!({ "entity": lone, "component": "Bookkeeping" }),
+        )
+        .await;
+        ok_with(
+            &client,
+            "remove_component",
+            json!({ "entity": lone, "component": "Transform" }),
+        )
+        .await;
+        inspections.push(read(json!({ "entity": lone })).await);
+        inspections.push(read(json!({ "entity": lone, "components": ["Bookkeeping"] })).await);
         let errors = vec![
             error_with(&client, "inspect", json!({ "entity": "999999v1" })).await,
             error_with(
@@ -1441,6 +1480,7 @@ fn inspect_reads_components_as_json_with_their_paths_and_adapters() {
         Inspections {
             closed,
             hero,
+            sword,
             tree,
             inspections,
             errors,
@@ -1452,6 +1492,7 @@ fn inspect_reads_components_as_json_with_their_paths_and_adapters() {
     let Inspections {
         closed,
         hero,
+        sword,
         tree,
         inspections,
         errors,
@@ -1518,6 +1559,31 @@ fn inspect_reads_components_as_json_with_their_paths_and_adapters() {
     assert_eq!(unreadable["value"], Value::Null);
     assert_eq!(unreadable["unavailable"], true);
     assert!(unreadable.get("paths").is_none(), "{unreadable}");
+
+    let sword_whole = &inspections[4];
+    assert!(!component_names(sword_whole).contains(&"Bookkeeping"));
+    assert!(
+        sword_whole["internal"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("Bookkeeping"))
+    );
+    assert!(components(&tree, &sword).contains(&"Bookkeeping"));
+    assert_eq!(
+        inspected(&inspections[5], "Bookkeeping")["value"]["count"],
+        0
+    );
+    assert_eq!(
+        inspected(&inspections[6], "Bookkeeping")["value"]["count"],
+        3
+    );
+    assert!(component_names(&inspections[7]).is_empty());
+    assert_eq!(
+        inspections[7]["internal"],
+        json!(["Bookkeeping", "SyncWithRenderWorld"])
+    );
+    assert_eq!(component_names(&inspections[8]), ["Bookkeeping"]);
+    assert!(inspections[0].get("internal").is_none());
 
     assert_eq!(errors[0]["code"], "unknown_entity");
     assert_eq!(errors[1]["code"], "unknown_component");

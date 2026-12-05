@@ -131,7 +131,7 @@ pub(super) fn sync_inspected_components(
                 scene_entity: target,
             },
         ));
-        let mut components = source.visible_components(target);
+        let mut components = source.shown_components(target);
         components.sort_by(|(a_id, a), (b_id, b)| a.cmp(b).then(a_id.cmp(b_id)));
         for (type_id, name) in components {
             let menu = source.is_registered(type_id).then_some((target, type_id));
