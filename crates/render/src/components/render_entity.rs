@@ -5,13 +5,13 @@ use concerto_ecs::{
     component::Component, entity::EntityHash, reflect::ReflectSceneComponent, Entity, With,
     Without, World,
 };
-use concerto_reflect::Reflect;
+use concerto_reflect::{Reflect, ReflectInternal};
 use derive_more::Deref;
 
 /// Marks a main-world entity as needing a mirror entity in the render world.
 #[doc(hidden)]
 #[derive(Component, Reflect, Default)]
-#[reflect(SceneComponent)]
+#[reflect(SceneComponent, Internal)]
 pub struct SyncWithRenderWorld;
 
 /// On a main-world entity: the id of its mirror entity in the render world.
