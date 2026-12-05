@@ -42,6 +42,10 @@ use crate::tools::{
 #[derive(Component)]
 pub struct ViewportRegion;
 
+/// The parent a viewport was spawned under, which it goes back to when the front tab does not show it in its `left` host.
+#[derive(Component)]
+pub struct ViewportHome(pub Entity);
+
 /// The row on a viewport's top-right corner that viewport features put their buttons in.
 #[derive(Component)]
 pub struct ViewportToolbar;
@@ -99,13 +103,17 @@ fn build_panel(mut cmd: CommandQueue, registry: Res<PanelRegistry>, theme: Res<U
 }
 
 /// Spawns the viewport under `parent`: the picture of the front tab's `App`, cut to a card's corners, with a [`ViewportToolbar`].
+///
+/// `parent` is the viewport's home: the workspace moves the viewport under the front tab's `left`
+/// host while that tab's editor says [`AssetEditor::centre_host`](crate::asset_editor::AssetEditor::centre_host),
+/// and back under `parent` otherwise.
 pub fn spawn_panel(cmd: &mut CommandQueue, parent: Entity, theme: &UITheme) -> Entity {
     let viewport = cmd
         .entity(parent)
         .spawn_child((
             UINode::default()
                 .with_flex_grow(1.0)
-                .with_min_size(UIValue::Px(320.0), UIValue::Px(240.0)),
+                .with_min_size(UIValue::Px(240.0), UIValue::Px(180.0)),
             UIMaterial {
                 corner_radius: theme.radius_lg,
                 ..UIMaterial::flat(SKY)
@@ -113,6 +121,7 @@ pub fn spawn_panel(cmd: &mut CommandQueue, parent: Entity, theme: &UITheme) -> E
             UISharedViewport::new(),
             Interactable,
             ViewportRegion,
+            ViewportHome(parent),
         ))
         .entity();
     cmd.entity(viewport).add_child((

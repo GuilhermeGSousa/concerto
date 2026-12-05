@@ -224,6 +224,53 @@ struct Walk {
     edited: String,
     open_failed: Value,
     discarded: String,
+    on_graph: Shown,
+    on_scene: Shown,
+    graph_again: Shown,
+    closed: Shown,
+}
+
+struct Shown {
+    status: String,
+    active: String,
+    width: u32,
+    height: u32,
+}
+
+impl Shown {
+    fn of(status: String) -> Option<Self> {
+        let line = |name: &str| {
+            status
+                .lines()
+                .find_map(|line| line.strip_prefix(name))
+                .map(str::to_owned)
+        };
+        let active = line("active: ")?;
+        let size = line("viewport: ")?;
+        let (width, height) = size.split_once('x')?;
+        Some(Self {
+            active,
+            width: width.parse().ok()?,
+            height: height.parse().ok()?,
+            status,
+        })
+    }
+
+    async fn after(client: &Client, settled: impl Fn(&Shown) -> bool) -> Self {
+        let started = Instant::now();
+        loop {
+            let status = ok(client, "status", json!({})).await;
+            let shown = Self::of(status.clone());
+            match shown {
+                Some(shown) if settled(&shown) => return shown,
+                _ => assert!(
+                    started.elapsed() < Duration::from_secs(20),
+                    "status still answers {status}"
+                ),
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
 }
 
 #[test]
@@ -320,6 +367,38 @@ fn a_graph_is_created_wired_edited_saved_and_restored_by_a_discard_over_mcp() {
         )
         .await;
         let discarded = ok(&client, "graph_inspect", json!({})).await;
+        let on_graph = Shown::after(&client, |_| true).await;
+        ok(
+            &client,
+            "create_asset",
+            json!({ "kind": "Scene", "name": "Hall" }),
+        )
+        .await;
+        ok(
+            &client,
+            "open_asset",
+            json!({ "asset": "content/Hall.gasset" }),
+        )
+        .await;
+        let on_scene = Shown::after(&client, |shown| {
+            shown.active != on_graph.active && shown.width != on_graph.width
+        })
+        .await;
+        ok(&client, "open_asset", json!({ "asset": GRAPH })).await;
+        let graph_again = Shown::after(&client, |shown| {
+            shown.active == on_graph.active && shown.width == on_graph.width
+        })
+        .await;
+        ok(
+            &client,
+            "close_document",
+            json!({ "document": graph_again.active, "unsaved": "discard" }),
+        )
+        .await;
+        let closed = Shown::after(&client, |shown| {
+            shown.active == on_scene.active && shown.width == on_scene.width
+        })
+        .await;
         client.cancel().await.unwrap();
         Walk {
             before_open,
@@ -338,6 +417,10 @@ fn a_graph_is_created_wired_edited_saved_and_restored_by_a_discard_over_mcp() {
             edited,
             open_failed,
             discarded,
+            on_graph,
+            on_scene,
+            graph_again,
+            closed,
         }
     }) else {
         return;
@@ -381,7 +464,7 @@ fn a_graph_is_created_wired_edited_saved_and_restored_by_a_discard_over_mcp() {
         walk.after_adding
     );
     assert!(walk.values.contains("values: Node"), "{}", walk.values);
-    assert!(walk.values.contains("left hidden"), "{}", walk.values);
+    assert!(!walk.values.contains("left hidden"), "{}", walk.values);
     assert_eq!(
         walk.inspected,
         "Locomotion\n\
@@ -413,6 +496,15 @@ fn a_graph_is_created_wired_edited_saved_and_restored_by_a_discard_over_mcp() {
     );
     assert_eq!(walk.open_failed["code"], "open_failed");
     assert_eq!(walk.discarded, walk.inspected);
+    let graph = &walk.on_graph.status;
+    assert!(graph.contains("browser fill"), "{graph}");
+    assert!(!graph.contains("left hidden"), "{graph}");
+    assert!(walk.on_graph.width > 0 && walk.on_graph.height > 0);
+    let scene = &walk.on_scene.status;
+    assert!(!scene.contains("left hidden"), "{scene}");
+    assert!(walk.on_scene.width > walk.on_graph.width, "{scene}");
+    assert_eq!(walk.graph_again.height, walk.on_graph.height);
+    assert_eq!(walk.closed.height, walk.on_scene.height);
 }
 
 const IDLE: &str = "content/Idle.gasset";

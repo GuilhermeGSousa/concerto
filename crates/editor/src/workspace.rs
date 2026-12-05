@@ -22,6 +22,7 @@ use crate::{
     dock::{PanelRegistry, PanelState, PanelStates, Region, card},
     hosted::ViewportTarget,
     inspector::InspectedValues,
+    viewport::ViewportHome,
 };
 
 /// Build contextual containers for new documents.
@@ -41,8 +42,12 @@ pub(crate) fn create_editor_hosts(
             let previewing = editors.preview(doc.asset_type).is_some();
             let form = editors.form(doc.asset_type);
             let left = editors.left_host(doc.asset_type);
+            let centred = editors.centre_host(doc.asset_type);
             for (index, base) in bases.iter().copied().enumerate() {
-                if (index == 0 && previewing) || (index < 2 && form) || (index == 1 && !left) {
+                if (index == 0 && previewing && !centred)
+                    || (index < 2 && form)
+                    || (index == 1 && !left && !centred)
+                {
                     continue;
                 }
                 let Some((node, parent)) = base.and_then(|base| nodes.get_entity(base)) else {
@@ -113,13 +118,19 @@ pub(crate) fn sync_workspace(
     mut states: ResMut<PanelStates>,
     editors: Res<AssetEditorRegistry>,
     documents: Query<&EditorDocument>,
-    hosts: Query<(Entity, &EditorHosts)>,
-    changed_hosts: Query<&EditorHosts, Changed<EditorHosts>>,
-    values: Query<&InspectedValues>,
-    changed_values: Query<&InspectedValues, Changed<InspectedValues>>,
+    (hosts, changed_hosts): (
+        Query<(Entity, &EditorHosts)>,
+        Query<&EditorHosts, Changed<EditorHosts>>,
+    ),
+    (values, changed_values): (
+        Query<&InspectedValues>,
+        Query<&InspectedValues, Changed<InspectedValues>>,
+    ),
     mut nodes: Query<&mut UINode>,
     parents: Query<&ChildOf>,
     mut children: Query<&mut Children>,
+    viewports: Query<(Entity, &ViewportHome)>,
+    mut commands: CommandQueue,
 ) {
     let hosts_changed = changed_hosts.iter().next().is_some();
     let values_changed = changed_values.iter().next().is_some();
@@ -128,7 +139,9 @@ pub(crate) fn sync_workspace(
     }
     let document = active.0.and_then(|entity| documents.get_entity(entity));
     let scene = document.is_none_or(|doc| doc.asset_type == concerto_scene::scene::Scene::name());
-    let viewport = scene || document.is_some_and(|doc| editors.preview(doc.asset_type).is_some());
+    let centred = document.is_some_and(|doc| editors.centre_host(doc.asset_type));
+    let viewport =
+        scene || document.is_some_and(|doc| editors.preview(doc.asset_type).is_some() && !centred);
     let inspected = active
         .0
         .is_some_and(|entity| values.get_entity(entity).is_some());
@@ -147,6 +160,15 @@ pub(crate) fn sync_workspace(
         .and_then(|entity| hosts.get_entity(entity))
         .map(|(_, hosts)| *hosts)
         .unwrap_or_default();
+    for (panel, home) in viewports.iter() {
+        let place = front.left.filter(|_| centred).unwrap_or(home.0);
+        if parents
+            .get_entity(panel)
+            .is_none_or(|parent| parent.parent() != place)
+        {
+            commands.add_child(place, panel);
+        }
+    }
     let side = |panel: bool, host: Option<Entity>| {
         if panel || host.is_some() {
             PanelState::Sized
@@ -269,7 +291,7 @@ fn clear_transient_input(
 mod tests {
     use super::*;
     use crate::asset_editor::{
-        AssetEditor, AssetEditorCommand, AssetEditorCommands, AssetEditorRegistry,
+        AssetEditor, AssetEditorCommand, AssetEditorCommands, AssetEditorRegistry, PreviewSpec,
     };
     use concerto_ecs::{IntoSystem, System, World};
     use concerto_foundation::assets::{
@@ -285,9 +307,23 @@ mod tests {
             "Notes"
         }
     }
+    #[derive(Serialize, Deserialize)]
+    struct Sketch;
+    impl Asset for Sketch {
+        fn name() -> &'static str {
+            "Sketch"
+        }
+    }
     #[derive(Default)]
     struct NotesEditor;
-    impl AssetEditor for NotesEditor {}
+    impl AssetEditor for NotesEditor {
+        fn preview(&self) -> Option<PreviewSpec> {
+            Some(PreviewSpec { build: |_| {} })
+        }
+        fn centre_host(&self) -> bool {
+            true
+        }
+    }
 
     fn run<M>(world: &mut World, system: impl IntoSystem<(), M>) {
         let mut system = system.into_system();
@@ -296,10 +332,11 @@ mod tests {
     }
 
     #[test]
-    fn a_documents_hosts_show_while_it_is_in_front_and_go_when_it_closes() {
+    fn a_documents_hosts_show_while_it_is_in_front_and_go_when_it_closes_leaving_the_viewport() {
         let mut world = World::new();
         let mut registry = AssetEditorRegistry::default();
         registry.register::<Notes, NotesEditor>().unwrap();
+        registry.register::<Sketch, NotesEditor>().unwrap();
         world.insert_resource(registry);
         world.insert_resource(ActiveEditor::default());
         world.insert_resource(AssetEditorCommands::default());
@@ -318,8 +355,15 @@ mod tests {
             kind_version: None,
             provenance: None,
         };
+        let sketch = AssetEntry {
+            id: AssetId::new(),
+            address: "sketch.gasset".into(),
+            kind: "Sketch".into(),
+            ..asset.clone()
+        };
         let mut content = AssetRegistry::default();
         content.insert(asset.clone());
+        content.insert(sketch.clone());
         world.insert_resource(content);
         let mut project = crate::project::ProjectState::default();
         project.project = Some(crate::project::Project {
@@ -347,8 +391,19 @@ mod tests {
             },
             editor,
         );
+        let home = world.spawn(UINode::default());
+        let panel = world.spawn((UINode::default(), ViewportHome(home), ChildOf::new(home)));
         let mut sync = sync_workspace.into_system();
         sync.initialize(&mut world);
+        let viewport_in = |world: &World| {
+            world
+                .get_component_for_entity::<ChildOf>(panel)
+                .unwrap()
+                .parent()
+        };
+        let front = |world: &mut World, document: Option<Entity>| {
+            world.get_resource_mut::<ActiveEditor>().unwrap().0 = document;
+        };
         let shown = |world: &World| {
             [canvas, left, inspector].map(|host| {
                 world
@@ -360,10 +415,35 @@ mod tests {
 
         sync.run_and_apply((), &mut world);
         assert_eq!(shown(&world), [true; 3]);
+        assert_eq!(viewport_in(&world), left);
 
-        world.get_resource_mut::<ActiveEditor>().unwrap().0 = None;
+        world
+            .get_resource_mut::<AssetEditorCommands>()
+            .unwrap()
+            .0
+            .push_back(AssetEditorCommand::Open(sketch));
+        run(&mut world, crate::asset_editor::process_editor_commands);
+        let other = world.get_resource::<ActiveEditor>().unwrap().0.unwrap();
+        let other_left = world.spawn((UINode::default(), EditorOwned(other)));
+        world.insert(
+            EditorHosts {
+                left: Some(other_left),
+                ..Default::default()
+            },
+            other,
+        );
         sync.run_and_apply((), &mut world);
         assert_eq!(shown(&world), [false; 3]);
+        assert_eq!(viewport_in(&world), other_left);
+
+        front(&mut world, None);
+        sync.run_and_apply((), &mut world);
+        assert_eq!(shown(&world), [false; 3]);
+        assert_eq!(viewport_in(&world), home);
+
+        front(&mut world, Some(editor));
+        sync.run_and_apply((), &mut world);
+        assert_eq!(viewport_in(&world), left);
 
         world
             .get_resource_mut::<AssetEditorCommands>()
@@ -374,5 +454,6 @@ mod tests {
         for host in [canvas, left, inspector] {
             assert!(!world.entity_is_valid(host));
         }
+        assert_eq!(viewport_in(&world), home);
     }
 }

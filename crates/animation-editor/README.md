@@ -356,8 +356,8 @@ tab clean, and it lasts while the tab is open:
   to none and the status says why. Going up or down a level, loading and
   Discard set it back to none.
 
-The tab has no `left` host: `Preview` is edited in its card in the inspector,
-and the `Left` region is hidden. The error of a scene that failed to load shows
+The tab's `left` host holds only the preview's picture: `Preview` is edited in
+its card in the inspector. The error of a scene that failed to load shows
 in the `inspector` host, under the tab's status. Right-clicking a node of a
 pose graph offers Preview from here, which sets `from`; the row over the canvas
 then reads `Previewing node 3, a LayerNode` beside a Whole graph button that
@@ -478,8 +478,10 @@ takes one away, so a `BlendSpace2DNode` keeps a point per input.
 
 ### The panels
 
-The `bottom` host holds a row with the breadcrumb and, under it, the canvas, in
-`Flow` mode for a pose graph. A node's title is the last segment of its type name. Its
+The `canvas` host, in the centre, holds a row with the breadcrumb and, under
+it, the canvas, in `Flow` mode for a pose graph. The editor says
+`AssetEditor::centre_host`, so the preview shows in the tab's `left` host and
+the Asset Browser has the whole bottom strip. A node's title is the last segment of its type name. Its
 subtitle is the name of the asset its first handle field names, when the
 project has that asset. Its pins come from `EditorAnimationNode::input_slots()`: none, one per named
 slot, or for a node that takes any number of inputs one per input and an empty
