@@ -8,6 +8,7 @@ use crate::inspector::FocusNameField;
 use crate::scene::SceneState;
 use crate::tools::{
     entity_ops::EntityEdit,
+    links::OpenLinks,
     scene::SceneRoot,
     selection::{Select, Selection},
 };
@@ -35,9 +36,12 @@ use concerto_ecs::{
         lifecycle::{Add, Remove},
         listener::{GlobalListener, IntoListener},
     },
+    system::input::SystemLocal,
+    world::FromWorld,
 };
 use concerto_mesh::MeshComponent;
 use concerto_render::components::{camera::Camera, light::Light};
+use concerto_scene::link::{LinkedNode, SceneLink};
 use concerto_ui::{
     anchor::{UIAnchorTarget, UIAnchoredPanel},
     elements::prelude::*,
@@ -70,6 +74,7 @@ pub struct HierarchyState {
     items: HashMap<Entity, Entity>,
     pending_scene_reveal: Option<Entity>,
     top_level: Vec<Entity>,
+    open_links: OpenLinks,
 }
 
 impl HierarchyState {
@@ -527,14 +532,39 @@ pub(crate) struct ListedEntity {
     pub(crate) depth: usize,
 }
 
+/// The links the hierarchy shows as one row, and which of them are open.
+#[derive(Clone, Copy)]
+pub(crate) struct LinkListing<'a, 'w, 's> {
+    pub(crate) links: &'a Query<'w, 's, &'static SceneLink>,
+    pub(crate) nodes: &'a Query<'w, 's, &'static LinkedNode>,
+    pub(crate) open: &'a OpenLinks,
+}
+
+impl LinkListing<'_, '_, '_> {
+    fn hides(&self, parent: Entity, child: Entity) -> bool {
+        self.links.contains_entity(parent)
+            && !self.open.is_open(parent)
+            && self.nodes.contains_entity(child)
+    }
+
+    fn visible_count(&self, entity: Entity, children: &Children) -> usize {
+        children
+            .iter()
+            .filter(|child| !self.hides(entity, **child))
+            .count()
+    }
+}
+
 pub(crate) fn listed_entities(
     roots: &Query<(Entity, &SceneRoot)>,
     top_level: &Query<Entity, (Without<ChildOf>, Without<GlobalListener>)>,
     scene_children: &Query<&Children>,
+    links: Option<LinkListing>,
     active: &ActiveEditor,
     states: &Query<&PlayState>,
     root: ListRoot,
 ) -> Vec<ListedEntity> {
+    let links = links.filter(|_| !playing(active, states));
     let mut tops: Vec<Entity> = if playing(active, states) {
         top_level.iter().collect()
     } else {
@@ -569,11 +599,17 @@ pub(crate) fn listed_entities(
     while let Some(next) = pending.pop() {
         listed.push(next);
         if let Some(children) = scene_children.get_entity(next.entity) {
-            pending.extend(children.iter().rev().map(|child| ListedEntity {
-                entity: *child,
-                parent: Some(next.entity),
-                depth: next.depth + 1,
-            }));
+            pending.extend(
+                children
+                    .iter()
+                    .rev()
+                    .filter(|child| !links.is_some_and(|links| links.hides(next.entity, **child)))
+                    .map(|child| ListedEntity {
+                        entity: *child,
+                        parent: Some(next.entity),
+                        depth: next.depth + 1,
+                    }),
+            );
         }
     }
     listed
@@ -586,6 +622,11 @@ pub(crate) fn reconcile_structure(
         Query<&Children>,
         Query<Entity, Changed<Children>>,
         RemovedComponents<Children>,
+        (
+            Query<&SceneLink>,
+            Query<&LinkedNode>,
+            Option<Res<OpenLinks>>,
+        ),
     )>,
     active: Res<ActiveEditor>,
     states: Query<&PlayState>,
@@ -600,24 +641,44 @@ pub(crate) fn reconcile_structure(
     theme: Res<UITheme>,
     mut cmd: CommandQueue,
 ) {
-    let (roots, top_level, scene_children, changed_children, removed_children) = &mut *scene;
+    let (
+        roots,
+        top_level,
+        scene_children,
+        changed_children,
+        removed_children,
+        (links, nodes, open),
+    ) = &mut *scene;
+    let open = open.as_deref().cloned().unwrap_or_default();
     let removed = removed_children.read().count() > 0;
     let changed = changed_children.iter().next().is_some();
     let played = played.iter().next().is_some();
     let targeted = targeted.iter().next().is_some();
     let tops: Vec<Entity> = top_level.iter().collect();
-    let structural =
-        active.is_changed() || played || targeted || changed || removed || tops != state.top_level;
+    let structural = active.is_changed()
+        || played
+        || targeted
+        || changed
+        || removed
+        || tops != state.top_level
+        || open != state.open_links;
     let Some(view) = views.iter().next() else {
         return;
     };
     if structural {
         state.top_level = tops;
+        let listing = LinkListing {
+            links,
+            nodes,
+            open: &open,
+        };
+        state.open_links = open.clone();
         reconcile_items(
             &listed_entities(
                 roots,
                 top_level,
                 scene_children,
+                Some(listing),
                 &active,
                 &states,
                 ListRoot::Include,
@@ -689,6 +750,15 @@ fn reconcile_items(
         .trigger(OrderItems(order.into_iter().collect()));
 }
 
+#[derive(Default)]
+pub(crate) struct CountedLinks(OpenLinks);
+
+impl FromWorld for CountedLinks {
+    fn from_world(_: &World) -> Self {
+        Self::default()
+    }
+}
+
 pub(crate) fn reconcile_content(
     mut scene: EditWorld<(
         Res<Selection>,
@@ -714,8 +784,14 @@ pub(crate) fn reconcile_content(
             RemovedComponents<Light>,
             RemovedComponents<MeshComponent>,
         ),
+        (
+            Query<&SceneLink>,
+            Query<&LinkedNode>,
+            Option<Res<OpenLinks>>,
+        ),
     )>,
     active: Res<ActiveEditor>,
+    (states, mut seen_links): (Query<&PlayState>, SystemLocal<CountedLinks>),
     documents: Query<Ref<EditorDocument>>,
     (state, looks): (Res<HierarchyState>, Res<RowLooks>),
     (items, added): (
@@ -726,7 +802,19 @@ pub(crate) fn reconcile_content(
     theme: Res<UITheme>,
     mut cmd: CommandQueue,
 ) {
-    let (selection, names, roots, scene_children, kinds, changed, removed) = &mut *scene;
+    let (selection, names, roots, scene_children, kinds, changed, removed, (links, nodes, open)) =
+        &mut *scene;
+    let open = open.as_deref().cloned().unwrap_or_default();
+    let open_changed = seen_links.0 != open;
+    if open_changed {
+        seen_links.0 = open.clone();
+    }
+    let listing = LinkListing {
+        links,
+        nodes,
+        open: &open,
+    };
+    let listing = (!playing(&active, &states)).then_some(listing);
     let (removed_names, removed_children, removed_cameras, removed_lights, removed_meshes) =
         removed;
     let mut dirty: HashSet<Entity> = changed.iter().collect();
@@ -741,7 +829,8 @@ pub(crate) fn reconcile_content(
         .and_then(|document| document.current.as_ref())
         .map(|asset| asset.address.as_str())
         .unwrap_or_default();
-    let every_row = selection.is_changed()
+    let every_row = open_changed
+        || selection.is_changed()
         || active.is_changed()
         || theme.is_changed()
         || looks.is_changed()
@@ -752,7 +841,7 @@ pub(crate) fn reconcile_content(
     let selected = selection.entity();
     let mut update = |row| {
         update_row(
-            row, selected, address, scene, &looks, &mut texts, &theme, &mut cmd,
+            row, selected, address, scene, listing, &looks, &mut texts, &theme, &mut cmd,
         )
     };
     if every_row {
@@ -782,6 +871,7 @@ fn update_row(
         &Query<Ref<Children>>,
         &Query<(Option<&Camera>, Option<&Light>, Option<&MeshComponent>)>,
     ),
+    listing: Option<LinkListing>,
     looks: &RowLooks,
     texts: &mut Query<&mut UIText>,
     theme: &UITheme,
@@ -791,9 +881,10 @@ fn update_row(
     let is_root = roots.get_entity(scene_entity).is_some();
     let look = looks.0.get(&scene_entity).copied().unwrap_or_default();
     let children = scene_children.get_entity(scene_entity);
-    let count = children
-        .as_ref()
-        .map_or(0, |children| children.iter().len());
+    let count = children.as_ref().map_or(0, |children| match listing {
+        Some(listing) => listing.visible_count(scene_entity, children),
+        None => children.iter().len(),
+    });
     let kind = kinds.get_entity(scene_entity);
     let mark = match (kind, look.icon) {
         _ if is_root => glyph::STACK,
@@ -811,7 +902,9 @@ fn update_row(
         Some(name) if !name.as_str().is_empty() => Some(name.as_str().into()),
         _ => Some(format!("Entity {}", scene_entity.index()).into()),
     };
-    let same_children = !item.is_added() && children.is_some_and(|children| !children.is_changed());
+    let same_children = !item.is_added()
+        && children.is_some_and(|children| !children.is_changed())
+        && listing.is_none_or(|listing| !listing.links.contains_entity(scene_entity));
     let count: Option<Cow<str>> = match count {
         0 => Some("".into()),
         _ if same_children => None,
@@ -932,6 +1025,7 @@ fn show_header(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tools::links::ShowLinkedNodes;
     use crate::{
         hosted::{HostedApp, testing::SceneFixture},
         inspector::InspectorData,
@@ -940,7 +1034,12 @@ mod tests {
         IntoSystem, System, events::event_channel::EventChannel, query::filter::With,
         system::BoxedSystem,
     };
+    use concerto_foundation::assets::{AssetId, handle::AssetHandle};
     use concerto_foundation::transform::Transform;
+    use concerto_scene::{
+        link::{LinkedNode, SceneLink},
+        node_id::NodeId,
+    };
     use concerto_ui::tree::update_trees_system;
     use glam::Vec2;
 
@@ -994,6 +1093,12 @@ mod tests {
         fn state(&self) -> &HierarchyState {
             self.scene.world.get_resource::<HierarchyState>().unwrap()
         }
+        fn state_mut(&mut self) -> &mut HierarchyState {
+            self.scene
+                .world
+                .get_resource_mut::<HierarchyState>()
+                .unwrap()
+        }
         fn item_of(&self, scene_entity: Entity) -> Entity {
             *self
                 .state()
@@ -1033,6 +1138,20 @@ mod tests {
             self.scene
                 .world
                 .get_component_for_entity::<UIText>(label)
+                .unwrap()
+                .text
+                .clone()
+        }
+        fn count_of(&self, scene_entity: Entity) -> String {
+            let count = self
+                .scene
+                .world
+                .get_component_for_entity::<HierarchyItem>(self.item_of(scene_entity))
+                .unwrap()
+                .count;
+            self.scene
+                .world
+                .get_component_for_entity::<UIText>(count)
                 .unwrap()
                 .text
                 .clone()
@@ -1237,6 +1356,102 @@ mod tests {
         f.fire(DeleteEntity);
         assert!(!f.valid(f.node));
         assert_eq!(f.children(f.root).len(), 1);
+    }
+
+    #[test]
+    fn a_closed_link_is_one_row_until_it_is_opened() {
+        let mut f = fixture();
+        let scene = f.scene.scene_world_mut(f.document);
+        let link = scene.spawn((
+            Name::new("link"),
+            SceneLink::new(AssetHandle::weak(AssetId::new())),
+        ));
+        let empty = scene.spawn((
+            Name::new("empty"),
+            SceneLink::new(AssetHandle::weak(AssetId::new())),
+        ));
+        let outer = scene.spawn(LinkedNode {
+            link,
+            node: NodeId(1),
+        });
+        let inner = scene.spawn(LinkedNode {
+            link,
+            node: NodeId(2),
+        });
+        scene.entity_mut(f.root).add_child(link);
+        scene.entity_mut(f.root).add_child(empty);
+        scene.entity_mut(link).add_child(outer);
+        scene.entity_mut(outer).add_child(inner);
+        f.refresh();
+        let root_item = f.item_of(f.root);
+        assert_eq!(f.item_children(root_item), [f.node, link, empty]);
+        assert!(f.item_children(f.item_of(link)).is_empty());
+        assert!(!f.state().items.contains_key(&outer));
+        assert_eq!(f.count_of(link), "");
+
+        f.scene
+            .scene_world_mut(f.document)
+            .trigger(ShowLinkedNodes { link, shown: true });
+        f.refresh();
+        assert_eq!(f.item_children(f.item_of(link)), [outer]);
+        assert_eq!(f.item_children(f.item_of(outer)), [inner]);
+        assert_eq!(f.count_of(link), "1");
+
+        f.scene
+            .scene_world_mut(f.document)
+            .trigger(ShowLinkedNodes { link, shown: false });
+        f.refresh();
+        assert!(f.item_children(f.item_of(link)).is_empty());
+
+        let own = f.spawn_under(inner, "own");
+        f.scene.frame();
+        f.refresh();
+        assert_eq!(f.item_children(f.item_of(link)), [outer]);
+        assert_eq!(f.item_children(f.item_of(inner)), [own]);
+        f.scene.scene_world_mut(f.document).despawn(own);
+        f.scene.frame();
+        f.refresh();
+        assert!(f.item_children(f.item_of(link)).is_empty());
+
+        f.state_mut().reveal_entity(inner);
+        f.select(inner);
+        f.refresh();
+        f.refresh();
+        assert_eq!(f.item_children(f.item_of(outer)), [inner]);
+        assert!(f.state().pending_scene_reveal.is_none());
+        assert!(f.ui_selected(inner));
+
+        f.scene.world.insert_resource(Listed::default());
+        let mut system = list_everything.into_system();
+        system.initialize(&mut f.scene.world);
+        system.run_and_apply((), &mut f.scene.world);
+        let listed = &f.scene.world.get_resource::<Listed>().unwrap().0;
+        assert!(listed.contains(&outer) && listed.contains(&inner));
+    }
+
+    #[derive(Resource, Default)]
+    struct Listed(Vec<Entity>);
+
+    fn list_everything(
+        roots: EditWorld<Query<(Entity, &SceneRoot)>>,
+        top_level: EditWorld<Query<Entity, (Without<ChildOf>, Without<GlobalListener>)>>,
+        children: EditWorld<Query<&Children>>,
+        active: Res<ActiveEditor>,
+        states: Query<&PlayState>,
+        mut listed: ResMut<Listed>,
+    ) {
+        listed.0 = listed_entities(
+            &roots,
+            &top_level,
+            &children,
+            None,
+            &active,
+            &states,
+            ListRoot::Include,
+        )
+        .iter()
+        .map(|listed| listed.entity)
+        .collect();
     }
 
     fn game(app: &mut App) {
