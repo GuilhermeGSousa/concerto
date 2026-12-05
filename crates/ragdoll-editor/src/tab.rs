@@ -644,10 +644,6 @@ impl AssetEditor for RagdollEditor {
             build: ragdoll_preview,
         })
     }
-
-    fn bottom_host(&self) -> bool {
-        true
-    }
 }
 
 struct ReadFrom<'a> {
@@ -858,9 +854,7 @@ fn build_panels(
     mut cmd: CommandQueue,
 ) {
     for (document, hosts) in documents.iter() {
-        let (Some(left), Some(inspector), Some(bottom)) =
-            (hosts.left, hosts.inspector, hosts.bottom)
-        else {
+        let (Some(left), Some(inspector)) = (hosts.left, hosts.inspector) else {
             continue;
         };
         let mut left_host = cmd.entity(left);
@@ -892,17 +886,7 @@ fn build_panels(
         let problem = actions
             .spawn_child(theme.label("").color(theme.error).hidden().fixed())
             .entity();
-
-        let mut bottom_host = cmd.entity(bottom);
-        let mut preview = bottom_host.spawn_child(
-            theme
-                .column()
-                .gap(theme.spacing_sm)
-                .padding(UIRect::all(theme.spacing_sm))
-                .grow(),
-        );
-        preview.add_child(title(&theme, "Preview"));
-        let mut preview_row = preview.spawn_child(
+        let mut preview_row = actions.spawn_child(
             theme
                 .row()
                 .gap(theme.spacing_sm)
@@ -917,7 +901,7 @@ fn build_panels(
         ] {
             preview_row.add_child(theme.button(label).on_click(preview_button(document, kind)));
         }
-        let report = preview.spawn_child(theme.label("").small().mono()).entity();
+        let report = actions.spawn_child(theme.label("").small().mono()).entity();
         cmd.insert(
             RagdollPanels {
                 tree,
