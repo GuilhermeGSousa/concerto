@@ -5,6 +5,7 @@ use super::add_component::{AddComponentMenu, spawn_add_component};
 use super::component_menu::{ComponentMenu, ensure_component_menu, menu_button};
 use super::list::remove_button;
 use super::registry::InspectionSource;
+use super::variants::OptionToggle;
 use concerto_ecs::{
     component::Tick,
     query::filter::{With, Without},
@@ -48,7 +49,13 @@ pub(super) struct RowLabel;
 #[derive(Component)]
 pub(super) struct BuildPropertyWidget {
     pub(super) world: TargetWorld,
+    pub(super) body: Entity,
     remove: Option<(Entity, usize)>,
+}
+
+enum RowPlace {
+    Body,
+    Inside(Entity),
 }
 
 pub(super) struct CardRows<'a> {
@@ -243,12 +250,51 @@ pub(super) fn show_properties(
             body.visible = !properties.is_empty();
             cmd.insert(body, card.body);
             let mut lists = HashMap::new();
-            for property in properties {
+            let shared: Vec<bool> = (0..properties.len())
+                .map(|index| {
+                    let option = &properties[index];
+                    option.editor_type() == Some(TypeId::of::<OptionToggle>())
+                        && properties.get(index + 1).is_some_and(|value| {
+                            value.is_only_row_under(option, properties.get(index + 2))
+                        })
+                })
+                .collect();
+            let mut held: Option<Property> = None;
+            for (property, shared) in properties.into_iter().zip(shared) {
+                if shared {
+                    held = Some(property);
+                    continue;
+                }
+                let option = held.take();
                 let node = registry.row_node(types, &property, theme);
-                let remove = list_element(&property.path)
+                let element = option
+                    .as_ref()
+                    .map_or(&property.path, |option| &option.path);
+                let remove = list_element(element)
                     .and_then(|(list, index)| Some((*lists.get(&list)?, index)));
                 let path = property.list_length().map(|_| property.path.clone());
-                let row = spawn_row(cmd, &card, property, registry_tick, node, remove, theme);
+                let row = spawn_row(
+                    cmd,
+                    &card,
+                    property,
+                    registry_tick,
+                    node,
+                    remove,
+                    RowPlace::Body,
+                    theme,
+                );
+                if let Some(option) = option {
+                    spawn_row(
+                        cmd,
+                        &card,
+                        option,
+                        registry_tick,
+                        UINode::default().with_flex_shrink(0.0),
+                        None,
+                        RowPlace::Inside(row),
+                        theme,
+                    );
+                }
                 if let Some(path) = path {
                     lists.insert(path, row);
                 }
@@ -277,10 +323,19 @@ fn kept_rows(
         Option<&PropertyRowValue>,
     )>,
 ) -> Option<Vec<Option<Entity>>> {
-    let existing: Vec<Entity> = bodies
-        .get_entity(body)
-        .map(|children| children.iter().copied().collect())
-        .unwrap_or_default();
+    let children = |entity: Entity| {
+        bodies
+            .get_entity(entity)
+            .into_iter()
+            .flat_map(|children| children.iter().copied())
+    };
+    let existing: Vec<Entity> = children(body)
+        .flat_map(|row| {
+            children(row)
+                .filter(|&inside| rows.get_entity(inside).is_some_and(|row| row.0.is_some()))
+                .chain([row])
+        })
+        .collect();
     if existing.len() != properties.len() {
         return None;
     }
@@ -362,6 +417,7 @@ fn spawn_row(
     registry_tick: Tick,
     mut row_node: UINode,
     remove: Option<(Entity, usize)>,
+    place: RowPlace,
     theme: &UITheme,
 ) -> Entity {
     if remove.is_some() {
@@ -375,11 +431,15 @@ fn spawn_row(
     } else {
         label_for(&property.path)
     };
-    let mut body_queue = cmd.entity(card.body);
-    let mut row_queue = body_queue.spawn_child((
+    let mut parent_queue = cmd.entity(match place {
+        RowPlace::Body => card.body,
+        RowPlace::Inside(row) => row,
+    });
+    let mut row_queue = parent_queue.spawn_child((
         row_node,
         BuildPropertyWidget {
             world: card.target.world(),
+            body: card.body,
             remove,
         },
     ));
@@ -391,16 +451,18 @@ fn spawn_row(
             type_id: property.type_id,
         }),
     };
-    row_queue.add_child((
-        theme
-            .label(label)
-            .small()
-            .muted()
-            .single_line()
-            .width(UIValue::Px(LABEL_MIN))
-            .fixed(),
-        RowLabel,
-    ));
+    if matches!(place, RowPlace::Body) {
+        row_queue.add_child((
+            theme
+                .label(label)
+                .small()
+                .muted()
+                .single_line()
+                .width(UIValue::Px(LABEL_MIN))
+                .fixed(),
+            RowLabel,
+        ));
+    }
     match property.kind {
         PropertyKind::Value(value) => {
             row_queue.insert(value);
