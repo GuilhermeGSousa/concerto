@@ -22,13 +22,14 @@ use concerto_ecs::{
         On,
         listener::{IntoListener, Listener},
     },
+    system::input::SystemLocal,
 };
 use concerto_foundation::assets::{
     AssetId,
     asset_store::AssetStore,
     registry::{AssetEntry, AssetRegistry},
 };
-use concerto_mcp::{AppMcpExt, McpTool, Needs, PendingCall, ToolCalls, ToolRegistry};
+use concerto_mcp::{AppMcpExt, McpTool, Needs, PendingCall, ToolCalls, ToolError, ToolRegistry};
 use concerto_reflect::TypeRegistry;
 use concerto_scene::{
     link::{ChangeOutcome, LinkedNode, SceneLink, SceneLinkState, shown_name},
@@ -36,8 +37,9 @@ use concerto_scene::{
     scene::{LinkChange, Scene},
 };
 use concerto_ui::{
+    checkbox::UICheckboxChanged,
     elements::{Surface, prelude::*},
-    interaction::UIClick,
+    interaction::{UIClick, UIDisabled},
     node::{UINode, UIRect},
     theme::UITheme,
 };
@@ -49,7 +51,7 @@ use taffy::AlignItems;
 use crate::{
     entity_ids::{SceneEntities, resolve},
     fonts::{button_icon, glyph, icon_button},
-    hierarchy::{RowLook, RowLooks, reconcile_content},
+    hierarchy::{CountedLinks, RowLook, RowLooks, reconcile_content},
     hosted::{
         EditTarget, EditWorld, EditWorldSignals, HostRole, Hosted, HostedApp, HostedEventsAppExt,
         ParkedEditApp, PendingApp,
@@ -59,7 +61,7 @@ use crate::{
     scene::SceneSaved,
     tools::{
         entity_ops::scene_member_by,
-        links::{added_component, linked_in_open_scene_by},
+        links::{OpenLinks, ShowLinkedNodes, added_component, linked_in_open_scene_by},
         scene::SceneRoot,
     },
 };
@@ -90,7 +92,71 @@ impl Plugin for LinksPlugin {
             McpTool::new("remove_link_change").needs(Needs::Scene),
             call_remove_link_change,
         )
+        .add_tool::<ShowLinkedNodesArgs, _>(
+            McpTool::new("show_linked_nodes").needs(Needs::Scene),
+            call_show_linked_nodes,
+        )
         .add_system(LateUpdate, answer_link_change_removals);
+    }
+}
+
+/// Shows or hides the linked nodes of a placed link in the hierarchy and `scene_tree`'s rows; a link holding an entity of your own stays open.
+#[derive(Deserialize, JsonSchema)]
+pub struct ShowLinkedNodesArgs {
+    /// The link, such as 42v3, as scene_tree shows it with [link → …].
+    pub entity: String,
+    /// True to list the link's nodes, false to fold them into the link's one row.
+    pub shown: bool,
+}
+
+fn call_show_linked_nodes(
+    mut calls: ToolCalls<ShowLinkedNodesArgs>,
+    scene: EditWorld<(
+        SceneEntities,
+        Query<&SceneLink>,
+        Query<&Name>,
+        Option<Res<OpenLinks>>,
+    )>,
+    mut signals: EditWorldSignals,
+) {
+    let (entities, links, names, open) = &*scene;
+    for (arguments, reply) in calls.read() {
+        let link = match resolve(&arguments.entity, entities) {
+            Ok(link) if links.get_entity(link).is_some() => link,
+            Ok(link) => {
+                reply.err(ToolError::new(
+                    "not_a_link",
+                    format!(
+                        "{} is not a placed link. Pass the id scene_tree shows with [link → …].",
+                        link.to_id_string()
+                    ),
+                ));
+                continue;
+            }
+            Err(error) => {
+                reply.err(error);
+                continue;
+            }
+        };
+        let held = open.as_deref().is_some_and(|open| open.is_held_open(link));
+        let name = match names
+            .get_entity(link)
+            .filter(|name| !name.as_str().is_empty())
+        {
+            Some(name) => format!("{} {}", link.to_id_string(), name.as_str()),
+            None => link.to_id_string(),
+        };
+        signals.trigger(ShowLinkedNodes {
+            link,
+            shown: arguments.shown,
+        });
+        reply.ok(match (arguments.shown, held) {
+            (true, _) => format!("Showing the nodes of {name}."),
+            (false, false) => format!("Hiding the nodes of {name}."),
+            (false, true) => {
+                format!("{name} stays open: an entity of your own sits under one of its nodes.")
+            }
+        });
     }
 }
 
@@ -164,7 +230,7 @@ fn answer_link_change_removals(
     }
 }
 
-fn look_linked_rows(
+pub(crate) fn look_linked_rows(
     mut scene: EditWorld<(
         Query<Entity, With<LinkedNode>>,
         Query<&LinkedNode>,
@@ -181,25 +247,35 @@ fn look_linked_rows(
             )>,
         >,
         RemovedComponents<Children>,
+        Option<Res<OpenLinks>>,
     )>,
     targeted: Query<Entity, Added<EditTarget>>,
     looks: Option<ResMut<RowLooks>>,
+    mut seen: SystemLocal<CountedLinks>,
 ) {
     let Some(mut looks) = looks else {
         return;
     };
-    let (linked, nodes, links, children, members, changed, removed) = &mut *scene;
+    let (linked, nodes, links, children, members, changed, removed, open) = &mut *scene;
     let removed = removed.read().count() > 0;
-    if !removed && changed.iter().next().is_none() && targeted.iter().next().is_none() {
+    let current = open.as_deref().cloned().unwrap_or_default();
+    let opened = seen.0 != current;
+    if !removed && !opened && changed.iter().next().is_none() && targeted.iter().next().is_none() {
         return;
+    }
+    if opened {
+        seen.0 = current;
     }
     let mut wanted: EntityHashMap<RowLook> = links
         .iter()
-        .map(|(link, _)| {
+        .map(|(link, scene_link)| {
+            let closed = open.as_deref().is_some_and(|open| !open.is_open(link));
             (
                 link,
                 RowLook {
                     icon: Some(glyph::LINK_SIMPLE),
+                    marker: (closed && !scene_link.changes().is_empty())
+                        .then_some(glyph::PENCIL_SIMPLE),
                     ..RowLook::default()
                 },
             )
@@ -262,13 +338,20 @@ fn fill_inspector_headers(
         Query<(Option<&ChildOf>, Option<&SceneRoot>)>,
         Res<AppTypeRegistry>,
         Option<Res<AssetStore<Scene>>>,
+        Option<Res<OpenLinks>>,
     )>,
     assets: Option<Res<AssetRegistry>>,
     mut headers: Query<(Entity, Ref<InspectorHeader>, &mut UINode, Option<&Children>)>,
     theme: Res<UITheme>,
+    mut seen: SystemLocal<CountedLinks>,
     mut cmd: CommandQueue,
 ) {
-    let (links, nodes, members, types, scenes) = &*scene;
+    let (links, nodes, members, types, scenes, open) = &*scene;
+    let current = open.as_deref().cloned().unwrap_or_default();
+    let opened = seen.0 != current;
+    if opened {
+        seen.0 = current;
+    }
     let address = |link: &SceneLink| {
         let id = link.scene().id();
         assets
@@ -288,7 +371,7 @@ fn fill_inspector_headers(
         });
         let changed = link
             .as_ref()
-            .is_some_and(|(link, state)| link.is_changed() || state.is_changed());
+            .is_some_and(|(link, state)| link.is_changed() || state.is_changed() || opened);
         if !inspected.is_added() && !changed {
             continue;
         }
@@ -316,6 +399,12 @@ fn fill_inspector_headers(
                     scene: address(&link),
                     state: state.clone(),
                     changes,
+                    shown: open
+                        .as_deref()
+                        .is_some_and(|open| open.is_open(scene_entity)),
+                    held: open
+                        .as_deref()
+                        .is_some_and(|open| open.is_held_open(scene_entity)),
                 },
                 &theme,
             );
@@ -352,6 +441,8 @@ struct LinkCard {
     scene: String,
     state: SceneLinkState,
     changes: Vec<ShownChange>,
+    shown: bool,
+    held: bool,
 }
 
 fn spawn_link_changes(cmd: &mut CommandQueue, header: Entity, shown: LinkCard, theme: &UITheme) {
@@ -376,6 +467,17 @@ fn spawn_link_changes(cmd: &mut CommandQueue, header: Entity, shown: LinkCard, t
             );
         }
     }
+    let checkbox = cmd
+        .spawn(
+            theme
+                .checkbox("Show linked nodes", shown.shown)
+                .on_change(show_nodes_on_change(scene_link)),
+        )
+        .entity();
+    if shown.held {
+        cmd.insert(UIDisabled, checkbox);
+    }
+    cmd.add_child(card, checkbox);
     if shown.changes.is_empty() {
         cmd.entity(card)
             .add_child(theme.label("No changes").small().muted());
@@ -417,6 +519,16 @@ fn spawn_link_changes(cmd: &mut CommandQueue, header: Entity, shown: LinkCard, t
         cmd.add_child(row, button);
         cmd.add_child(card, row);
     }
+}
+
+fn show_nodes_on_change(scene_link: Entity) -> Listener<UICheckboxChanged> {
+    (move |on: On<UICheckboxChanged>, mut scene: EditWorldSignals| {
+        scene.trigger(ShowLinkedNodes {
+            link: scene_link,
+            shown: on.signal().checked,
+        });
+    })
+    .into_listener()
 }
 
 fn remove_change_on_click(scene_link: Entity, index: usize) -> Listener<UIClick> {

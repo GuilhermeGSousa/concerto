@@ -8,7 +8,7 @@ use crate::inspector::FocusNameField;
 use crate::scene::SceneState;
 use crate::tools::{
     entity_ops::EntityEdit,
-    links::OpenLinks,
+    links::{OpenLinks, ShowLinkedNodes},
     scene::SceneRoot,
     selection::{Select, Selection},
 };
@@ -134,7 +134,11 @@ enum RowMenuItem {
     Duplicate,
     Rename,
     Delete,
+    ShowLinkedNodes,
 }
+
+#[derive(Component)]
+struct MenuCheck;
 
 const MENU_WIDTH: f32 = 168.0;
 
@@ -311,6 +315,7 @@ pub fn spawn_panel(cmd: &mut CommandQueue, parent: Entity, theme: &UITheme) {
         ("Duplicate", RowMenuItem::Duplicate),
         ("Rename", RowMenuItem::Rename),
         ("Delete", RowMenuItem::Delete),
+        ("Show linked nodes", RowMenuItem::ShowLinkedNodes),
     ] {
         let color = if item == RowMenuItem::Delete {
             theme.error
@@ -327,6 +332,9 @@ pub fn spawn_panel(cmd: &mut CommandQueue, parent: Entity, theme: &UITheme) {
                 item,
             ),
             |mut entry| {
+                if item == RowMenuItem::ShowLinkedNodes {
+                    entry.add_child((row_icon(theme, glyph::CHECK), MenuCheck));
+                }
                 entry.add_child(theme.label(label).font_size(12.5).color(color).no_wrap());
             },
         );
@@ -431,11 +439,13 @@ fn press_row_menu_item(
     items: Query<&RowMenuItem>,
     mut menus: Query<(&RowMenu, &mut UIAnchoredPanel)>,
     mut focus_name: ResMut<FocusNameField>,
+    links: EditWorld<(Query<&SceneLink>, Option<Res<OpenLinks>>)>,
     mut scene: EditWorldSignals,
 ) {
     if on.signal().button != MouseButton::Left {
         return;
     }
+    let (links, open) = &*links;
     let Some(item) = items.get_entity(on.entity()) else {
         return;
     };
@@ -448,6 +458,16 @@ fn press_row_menu_item(
                 RowMenuItem::Duplicate => scene.trigger(EntityEdit::Duplicate(scene_target)),
                 RowMenuItem::Rename => focus_name.0 = true,
                 RowMenuItem::Delete => scene.trigger(EntityEdit::Delete(scene_target)),
+                RowMenuItem::ShowLinkedNodes => {
+                    if let Some(open) = open.as_deref()
+                        && links.get_entity(scene_target).is_some()
+                    {
+                        scene.trigger(ShowLinkedNodes {
+                            link: scene_target,
+                            shown: !open.is_user_opened(scene_target),
+                        });
+                    }
+                }
             }
         }
         panel.open = false;
@@ -475,22 +495,43 @@ fn entity_shortcuts(
 }
 
 fn sync_row_menu_items(
-    roots: EditWorld<Query<&SceneRoot>>,
+    scene: EditWorld<(Query<&SceneRoot>, Query<&SceneLink>, Option<Res<OpenLinks>>)>,
     menus: Query<&RowMenu>,
-    items: Query<(Entity, &RowMenuItem, Option<&UIDisabled>)>,
+    mut items: Query<(Entity, &RowMenuItem, &mut UINode, Option<&UIDisabled>)>,
+    mut checks: Query<&mut UIText, With<MenuCheck>>,
     mut cmd: CommandQueue,
 ) {
-    let on_root = menus
-        .iter()
-        .next()
-        .and_then(|menu| menu.scene_target)
-        .is_some_and(|scene_target| roots.get_entity(scene_target).is_some());
-    for (entity, item, disabled) in items.iter() {
-        let wanted = on_root && *item != RowMenuItem::AddChild;
+    let (roots, links, open) = &*scene;
+    let target = menus.iter().next().and_then(|menu| menu.scene_target);
+    let on_root = target.is_some_and(|target| roots.get_entity(target).is_some());
+    let on_link = target.is_some_and(|target| links.get_entity(target).is_some());
+    let open = open.as_deref();
+    let held = target.is_some_and(|target| open.is_some_and(|open| open.is_held_open(target)));
+    let checked = target.is_some_and(|target| open.is_some_and(|open| open.is_open(target)));
+    for (entity, item, mut node, disabled) in items.iter_mut() {
+        let wanted = match item {
+            RowMenuItem::AddChild => false,
+            RowMenuItem::ShowLinkedNodes => held,
+            _ => on_root,
+        };
+        let visible = *item != RowMenuItem::ShowLinkedNodes || on_link;
+        if node.visible != visible {
+            node.visible = visible;
+        }
         if wanted && disabled.is_none() {
             cmd.insert(UIDisabled, entity);
         } else if !wanted && disabled.is_some() {
             cmd.remove::<UIDisabled>(entity);
+        }
+    }
+    let mark = if checked && on_link {
+        glyph::CHECK.to_string()
+    } else {
+        String::new()
+    };
+    for mut text in checks.iter_mut() {
+        if text.text != mark {
+            text.text = mark.clone();
         }
     }
 }
@@ -751,7 +792,7 @@ fn reconcile_items(
 }
 
 #[derive(Default)]
-pub(crate) struct CountedLinks(OpenLinks);
+pub(crate) struct CountedLinks(pub(crate) OpenLinks);
 
 impl FromWorld for CountedLinks {
     fn from_world(_: &World) -> Self {
@@ -1038,7 +1079,9 @@ mod tests {
     use concerto_foundation::transform::Transform;
     use concerto_scene::{
         link::{LinkedNode, SceneLink},
+        link_path::LinkPath,
         node_id::NodeId,
+        scene::LinkChange,
     };
     use concerto_ui::tree::update_trees_system;
     use glam::Vec2;
@@ -1066,6 +1109,7 @@ mod tests {
             reconcile_structure.into_boxed_system(),
             filter_items.into_boxed_system(),
             update_trees_system(),
+            crate::links::look_linked_rows.into_boxed_system(),
             reconcile_content.into_boxed_system(),
             sync_row_menu_items.into_boxed_system(),
             show_header.into_boxed_system(),
@@ -1210,6 +1254,21 @@ mod tests {
                 .unwrap()
                 .0;
             self.click(item, MouseButton::Left);
+        }
+        fn open_links(&self) -> &OpenLinks {
+            self.scene
+                .scene_world(self.document)
+                .get_resource::<OpenLinks>()
+                .unwrap()
+        }
+        fn marker_of(&self, scene_entity: Entity) -> Option<char> {
+            self.scene
+                .world
+                .get_resource::<RowLooks>()
+                .unwrap()
+                .0
+                .get(&scene_entity)
+                .and_then(|look| look.marker)
         }
         fn selected(&self) -> Option<Entity> {
             self.scene.selected(self.document)
@@ -1389,13 +1448,20 @@ mod tests {
         assert!(!f.state().items.contains_key(&outer));
         assert_eq!(f.count_of(link), "");
 
+        f.menu_item(link, RowMenuItem::ShowLinkedNodes);
+        assert_eq!(f.item_children(f.item_of(link)), [outer]);
+        assert_eq!(f.item_children(f.item_of(outer)), [inner]);
+        assert_eq!(f.count_of(link), "1");
+        f.menu_item(link, RowMenuItem::ShowLinkedNodes);
+        assert!(f.item_children(f.item_of(link)).is_empty());
+        f.menu_item(f.node, RowMenuItem::ShowLinkedNodes);
+        assert!(!f.open_links().is_open(f.node));
+
         f.scene
             .scene_world_mut(f.document)
             .trigger(ShowLinkedNodes { link, shown: true });
         f.refresh();
         assert_eq!(f.item_children(f.item_of(link)), [outer]);
-        assert_eq!(f.item_children(f.item_of(outer)), [inner]);
-        assert_eq!(f.count_of(link), "1");
 
         f.scene
             .scene_world_mut(f.document)
@@ -1420,6 +1486,24 @@ mod tests {
         assert_eq!(f.item_children(f.item_of(outer)), [inner]);
         assert!(f.state().pending_scene_reveal.is_none());
         assert!(f.ui_selected(inner));
+
+        let change = LinkChange::RemoveNode {
+            path: LinkPath::node(NodeId(1)),
+        };
+        f.scene.scene_world_mut(f.document).insert(
+            SceneLink::new(AssetHandle::weak(AssetId::new())).with_change(change),
+            empty,
+        );
+        f.refresh();
+        assert_eq!(f.marker_of(empty), Some(glyph::PENCIL_SIMPLE));
+        f.scene
+            .scene_world_mut(f.document)
+            .trigger(ShowLinkedNodes {
+                link: empty,
+                shown: true,
+            });
+        f.refresh();
+        assert_eq!(f.marker_of(empty), None);
 
         f.scene.world.insert_resource(Listed::default());
         let mut system = list_everything.into_system();

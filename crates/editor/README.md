@@ -325,6 +325,11 @@ lists its changes, each with whether it applied, or `not applied: link
 <state>` while the link is not spawned. `remove_link_change` removes the change
 at `index` of the link `entity`, which spawns the link again; a link inside
 another link is read-only like its nodes, so it answers `refused`.
+`show_linked_nodes` takes a link as `entity` and `shown`, and sends the signal the
+hierarchy's **Show linked nodes** item sends: it answers `Showing the nodes of <id> <name>.`
+or `Hiding …`, refuses an `entity` that is no link with `not_a_link`, and, when a link
+holds an entity of your own under one of its nodes, answers that it stays open.
+`inspect` of a link also answers `nodes`, `shown` or `hidden`; `scene_tree` still lists every entity.
 A save or an import that rewrites a scene's file reloads it in every open edit,
 parked and preview `App`, so its links spawn again; a playing game is never
 reloaded.
@@ -708,6 +713,14 @@ selected, and a tab's is the text colour on the active tab and muted on the
 others, whether hovered or not; the glyph, not a colour, tells kinds apart. The hierarchy shows `stack` for the scene root, `link-simple`
 for a link, `camera`, `lightbulb` and `cube` for an entity with a camera, a
 light or a mesh, and `circle` for any other entity, with or without children.
+A link is one row, and its linked nodes are listed under it only once it is open.
+The **Show linked nodes** item of a link's row menu and the checkbox in the link's
+inspector header open and close it by sending `ShowLinkedNodes { link, shown }`, which
+the `show_linked_nodes` tool sends too; nothing is saved. A link that holds an entity
+of your own under one of its nodes is always open, and its item is checked and disabled.
+A click in the viewport selects the outermost closed link, and `Select` of a hidden
+node opens its link and reveals the node. The entity picker still lists linked nodes.
+A closed link whose changes are not empty shows the `pencil-simple` marker itself.
 While a scene is edited, a link's linked nodes show their names muted, and one
 its link changes, or that holds an entity of the scene's own, shows
 `pencil-simple` in the accent colour after its name. Selecting a linked node
