@@ -1423,6 +1423,8 @@ an `Option` is `Some`, follow as rows of their own, so a switch that changes
 them rebuilds the card. A row under a tuple field such as `Some`'s `0` takes
 the label of the nearest named field above it. `CameraEnvironment.fog` shows a
 "Fog" checkbox followed by rows for its fields, Color, Density and Start. An
+`Option` whose value is one row, such as an `Option<f32>` or an optional asset,
+takes one row instead: the label, the checkbox, then the value's editor. An
 editor registered for the exact enum or `Option` type with
 `register_property_editor` still takes precedence, and its fields are not
 shown.

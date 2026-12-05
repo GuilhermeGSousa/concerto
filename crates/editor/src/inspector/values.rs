@@ -11,7 +11,6 @@ use crate::{
 };
 use concerto_ecs::{
     Changed, With,
-    entity::hierarchy::ChildOf,
     reflect::AppTypeRegistry,
     signal::{Signal, lifecycle::Add},
 };
@@ -308,7 +307,6 @@ pub(super) fn sync_value_cards(
 pub(super) fn build_value_widgets(
     rows: Query<(
         Entity,
-        &ChildOf,
         Option<&PropertyRow>,
         Option<&PropertyRowValue>,
         &BuildPropertyWidget,
@@ -319,10 +317,8 @@ pub(super) fn build_value_widgets(
     theme: Res<UITheme>,
     mut cmd: CommandQueue,
 ) {
-    for (entity, parent, row, value, build) in rows.iter() {
-        if build.world == TargetWorld::Editor
-            && cards.iter().any(|card| card.body == parent.parent())
-        {
+    for (entity, row, value, build) in rows.iter() {
+        if build.world == TargetWorld::Editor && cards.iter().any(|card| card.body == build.body) {
             let types = row.and_then(|row| snapshots.types_of(&row.address.target));
             let types = types.map(|types| types.read());
             build_row_widgets(
