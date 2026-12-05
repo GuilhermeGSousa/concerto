@@ -81,10 +81,6 @@ impl Default for ClipTransport {
     }
 }
 
-/// Disables every button of a document's transport while it is on the document.
-#[derive(Component)]
-pub struct TransportDisabled;
-
 /// On a [`Timeline`], has the transport write its duration, rate and time from `document`'s [`ClipTransport`].
 #[derive(Component)]
 pub struct TransportTimeline {
@@ -303,7 +299,7 @@ pub(crate) fn follow_transport_progress(
 
 pub(crate) fn sync_transport_rows(
     rows: Query<&TransportRow>,
-    transports: Query<(&ClipTransport, Option<&TransportDisabled>)>,
+    transports: Query<&ClipTransport>,
     mut texts: Query<&mut UIText>,
     mut styles: Query<&mut UIInteractionStyle>,
     disabled: Query<&UIDisabled>,
@@ -319,7 +315,7 @@ pub(crate) fn sync_transport_rows(
         }
     };
     for row in rows.iter() {
-        let Some((transport, off)) = transports.get_entity(row.document) else {
+        let Some(transport) = transports.get_entity(row.document) else {
             continue;
         };
         let mark = if transport.playing {
@@ -338,7 +334,7 @@ pub(crate) fn sync_transport_rows(
             write_selected(button, speed.rate == transport.speed);
         }
 
-        let no_clip = off.is_some() || transport.duration <= 0.0;
+        let no_clip = transport.duration <= 0.0;
         let no_frames = no_clip || transport.rate.is_none();
         let buttons = [
             (row.step_back, no_frames),

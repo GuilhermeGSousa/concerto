@@ -1652,7 +1652,8 @@ unless it says otherwise, also gets `EditorHosts::bottom`: a panel in the
 `Bottom` strip, to the right of the Asset Browser, shown while its document is
 active. It is as high as the strip, and a splitter between it and the Asset
 Browser sets the browser's width, `EditorLayout::browser`; on a tab with no
-bottom host the Asset Browser takes the whole strip. The `left` host stands in
+bottom host the Asset Browser takes the whole strip, and so it does while the
+document carries `BottomHostUnused`, which hides its bottom host. The `left` host stands in
 `Left` in place of the hierarchy, `inspector` in `Right` above the inspector
 panel, and `canvas` in `Centre`. Chatter stays visible on every tab. A Scene
 document gets no `bottom` host.

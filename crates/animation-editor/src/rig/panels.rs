@@ -322,14 +322,9 @@ impl BonesPanel {
     }
 }
 
-fn build_inspector(
-    host: &mut EntityCommandQueue,
-    document: Entity,
-    theme: &UITheme,
-) -> RigInspector {
+fn build_inspector(host: &mut EntityCommandQueue, theme: &UITheme) -> RigInspector {
     let mut panel = host.spawn_child(theme.column().gap(theme.spacing_sm));
     panel.add_child(title(theme, "Retarget"));
-    spawn_transport(&mut panel, document, theme);
     RigInspector {
         scale: fact(&mut panel, "Scale", theme),
         chains: fact(&mut panel, "Chains", theme),
@@ -339,7 +334,9 @@ fn build_inspector(
 }
 
 fn build_bottom(host: &mut EntityCommandQueue, document: Entity, theme: &UITheme) {
-    host.add_child((
+    let mut column = host.spawn_child(theme.column().grow());
+    spawn_transport(&mut column, document, theme);
+    column.add_child((
         UINode::default()
             .with_flex_grow(1.0)
             .with_padding(UIRect::all(theme.spacing_sm)),
@@ -372,7 +369,7 @@ pub(crate) fn build_rig_panels(
         build_bottom(&mut cmd.entity(bottom), document, &theme);
         let panels = RigPanels {
             bones: BonesPanel::build_bones(&mut cmd.entity(left), &theme),
-            inspector: build_inspector(&mut cmd.entity(inspector), document, &theme),
+            inspector: build_inspector(&mut cmd.entity(inspector), &theme),
         };
         cmd.insert(panels, document);
     }

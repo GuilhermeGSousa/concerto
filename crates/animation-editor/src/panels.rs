@@ -275,7 +275,6 @@ fn build_inspector(
 ) -> InspectorPanel {
     let mut panel = host.spawn_child(theme.column().gap(theme.spacing_sm));
     panel.add_child(title(theme, "Clip"));
-    spawn_transport(&mut panel, document, theme);
     let root_motion = check_row(
         &mut panel,
         "Root motion",
@@ -295,26 +294,29 @@ fn build_inspector(
 }
 
 fn build_bottom(host: &mut EntityCommandQueue, document: Entity, theme: &UITheme) -> Entity {
-    host.spawn_child((
-        UINode::default()
-            .with_flex_grow(1.0)
-            .with_padding(UIRect::all(theme.spacing_sm)),
-        Timeline {
-            duration: 0.0,
-            rate: None,
-            time: 0.0,
-            selection: None,
-            selectable: false,
-            markers: Vec::new(),
-            selected_marker: None,
-            tracks: Vec::new(),
-        },
-        TransportTimeline { document },
-        scrub_transport(document),
-        select_event(document),
-        move_event(document),
-    ))
-    .entity()
+    let mut column = host.spawn_child(theme.column().grow());
+    spawn_transport(&mut column, document, theme);
+    column
+        .spawn_child((
+            UINode::default()
+                .with_flex_grow(1.0)
+                .with_padding(UIRect::all(theme.spacing_sm)),
+            Timeline {
+                duration: 0.0,
+                rate: None,
+                time: 0.0,
+                selection: None,
+                selectable: false,
+                markers: Vec::new(),
+                selected_marker: None,
+                tracks: Vec::new(),
+            },
+            TransportTimeline { document },
+            scrub_transport(document),
+            select_event(document),
+            move_event(document),
+        ))
+        .entity()
 }
 
 pub(crate) fn build_clip_panels(
@@ -613,6 +615,17 @@ mod tests {
             self.parent(label)
         }
 
+        fn is_under(&self, entity: Entity, host: Entity) -> bool {
+            let mut at = entity;
+            while let Some(parent) = self.world().get_component_for_entity::<ChildOf>(at) {
+                at = parent.parent();
+                if at == host {
+                    return true;
+                }
+            }
+            false
+        }
+
         fn clip_bytes(&self) -> Vec<u8> {
             let clip = self.f.document(self.document).current.as_ref().unwrap();
             std::fs::read(self.f.project_root.join(&clip.address)).unwrap()
@@ -659,6 +672,21 @@ mod tests {
         let mut tab = tab_of(f, &walk);
         let document = tab.document;
         let on_disk = tab.clip_bytes();
+
+        let hosts = *tab
+            .world()
+            .get_component_for_entity::<EditorHosts>(document)
+            .unwrap();
+        let play = tab
+            .f
+            .world
+            .query::<&crate::transport::TransportRow, ()>()
+            .iter(&mut tab.f.world)
+            .next()
+            .unwrap()
+            .play;
+        assert!(tab.is_under(play, hosts.bottom.unwrap()));
+        assert!(!tab.is_under(play, hosts.inspector.unwrap()));
 
         let root_motion = tab.panels().inspector.root_motion;
         tab.click(root_motion);

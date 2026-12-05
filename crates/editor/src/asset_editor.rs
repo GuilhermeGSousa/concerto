@@ -463,6 +463,11 @@ pub struct EditorHosts {
     pub bottom: Option<Entity>,
 }
 
+/// On a document, says its [`EditorHosts::bottom`] host is not in use: it is hidden, and the Asset
+/// Browser has the whole bottom strip, while the component is on the document.
+#[derive(Component, Default, Clone, Copy)]
+pub struct BottomHostUnused;
+
 /// A request to open, activate or close documents, queued on [`AssetEditorCommands`].
 pub enum AssetEditorCommand {
     /// Opens an asset of the current project; one that is not in it is ignored.

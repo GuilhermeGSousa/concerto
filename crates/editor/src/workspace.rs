@@ -1,7 +1,8 @@
 //! Contextual panel hosts and input transitions for asset editors.
 use concerto_ecs::{
-    Changed, Entity, Query, Res, ResMut, Without,
+    Added, Changed, Entity, Query, Res, ResMut, Without,
     command::CommandQueue,
+    component::removed::RemovedComponents,
     entity::hierarchy::{ChildOf, Children},
     query::change_detection::DetectChanges,
     signal::{On, lifecycle::Remove},
@@ -18,7 +19,10 @@ use concerto_ui::{
 use concerto_window::input::actions::ActionMap;
 
 use crate::{
-    asset_editor::{ActiveEditor, AssetEditorRegistry, EditorDocument, EditorHosts, EditorOwned},
+    asset_editor::{
+        ActiveEditor, AssetEditorRegistry, BottomHostUnused, EditorDocument, EditorHosts,
+        EditorOwned,
+    },
     dock::{PanelRegistry, PanelState, PanelStates, Region, card},
     hosted::ViewportTarget,
     inspector::InspectedValues,
@@ -119,7 +123,7 @@ pub(crate) fn sync_workspace(
     editors: Res<AssetEditorRegistry>,
     documents: Query<&EditorDocument>,
     (hosts, changed_hosts): (
-        Query<(Entity, &EditorHosts)>,
+        Query<(Entity, &EditorHosts, Option<&BottomHostUnused>)>,
         Query<&EditorHosts, Changed<EditorHosts>>,
     ),
     (values, changed_values): (
@@ -129,12 +133,22 @@ pub(crate) fn sync_workspace(
     mut nodes: Query<&mut UINode>,
     parents: Query<&ChildOf>,
     mut children: Query<&mut Children>,
-    viewports: Query<(Entity, &ViewportHome)>,
+    (viewports, added_unused, mut removed_unused): (
+        Query<(Entity, &ViewportHome)>,
+        Query<Entity, Added<BottomHostUnused>>,
+        RemovedComponents<BottomHostUnused>,
+    ),
     mut commands: CommandQueue,
 ) {
     let hosts_changed = changed_hosts.iter().next().is_some();
     let values_changed = changed_values.iter().next().is_some();
-    if !active.is_changed() && !registry.is_changed() && !hosts_changed && !values_changed {
+    let unused_changed = added_unused.iter().next().is_some() || removed_unused.read().count() > 0;
+    if !active.is_changed()
+        && !registry.is_changed()
+        && !hosts_changed
+        && !values_changed
+        && !unused_changed
+    {
         return;
     }
     let document = active.0.and_then(|entity| documents.get_entity(entity));
@@ -158,7 +172,10 @@ pub(crate) fn sync_workspace(
     let front = active
         .0
         .and_then(|entity| hosts.get_entity(entity))
-        .map(|(_, hosts)| *hosts)
+        .map(|(_, hosts, unused)| EditorHosts {
+            bottom: hosts.bottom.filter(|_| unused.is_none()),
+            ..*hosts
+        })
         .unwrap_or_default();
     for (panel, home) in viewports.iter() {
         let place = front.left.filter(|_| centred).unwrap_or(home.0);
@@ -194,12 +211,16 @@ pub(crate) fn sync_workspace(
     if *states != next {
         *states = next;
     }
-    for (entity, hosts) in hosts.iter() {
-        for host in [hosts.canvas, hosts.left, hosts.inspector, hosts.bottom]
+    for (entity, hosts, unused) in hosts.iter() {
+        let front = active.0 == Some(entity);
+        for host in [hosts.canvas, hosts.left, hosts.inspector]
             .into_iter()
             .flatten()
         {
-            set_visible(&mut nodes, host, active.0 == Some(entity));
+            set_visible(&mut nodes, host, front);
+        }
+        if let Some(host) = hosts.bottom {
+            set_visible(&mut nodes, host, front && unused.is_none());
         }
         if let Some(host) = hosts.inspector
             && values.get_entity(entity).is_some()
@@ -212,13 +233,13 @@ pub(crate) fn sync_workspace(
     }
     if hosts_changed || registry.is_changed() {
         if let Some(base) = bases[1] {
-            let contextual: Vec<_> = hosts.iter().filter_map(|(_, h)| h.left).collect();
+            let contextual: Vec<_> = hosts.iter().filter_map(|(_, h, _)| h.left).collect();
             sort_siblings(&parents, &mut children, base, |entity| {
                 usize::from(entity != base && !contextual.contains(&entity))
             });
         }
         if let Some(base) = bases[2] {
-            let contextual: Vec<_> = hosts.iter().filter_map(|(_, h)| h.inspector).collect();
+            let contextual: Vec<_> = hosts.iter().filter_map(|(_, h, _)| h.inspector).collect();
             sort_siblings(&parents, &mut children, base, |entity| {
                 if contextual.contains(&entity) {
                     0
@@ -291,7 +312,8 @@ fn clear_transient_input(
 mod tests {
     use super::*;
     use crate::asset_editor::{
-        AssetEditor, AssetEditorCommand, AssetEditorCommands, AssetEditorRegistry, PreviewSpec,
+        AssetEditor, AssetEditorCommand, AssetEditorCommands, AssetEditorRegistry,
+        BottomHostUnused, PreviewSpec,
     };
     use concerto_ecs::{IntoSystem, System, World};
     use concerto_foundation::assets::{
@@ -382,15 +404,17 @@ mod tests {
         let canvas = world.spawn((UINode::default(), EditorOwned(editor)));
         let left = world.spawn((UINode::default(), EditorOwned(editor)));
         let inspector = world.spawn((UINode::default(), EditorOwned(editor)));
+        let bottom = world.spawn((UINode::default(), EditorOwned(editor)));
         world.insert(
             EditorHosts {
                 canvas: Some(canvas),
                 left: Some(left),
                 inspector: Some(inspector),
-                ..Default::default()
+                bottom: Some(bottom),
             },
             editor,
         );
+        world.track_removals::<BottomHostUnused>();
         let home = world.spawn(UINode::default());
         let panel = world.spawn((UINode::default(), ViewportHome(home), ChildOf::new(home)));
         let mut sync = sync_workspace.into_system();
@@ -416,6 +440,26 @@ mod tests {
         sync.run_and_apply((), &mut world);
         assert_eq!(shown(&world), [true; 3]);
         assert_eq!(viewport_in(&world), left);
+        let strip = |world: &World, visible: bool, browser: PanelState| {
+            let shown = world
+                .get_component_for_entity::<UINode>(bottom)
+                .unwrap()
+                .visible;
+            assert_eq!(shown, visible);
+            assert_eq!(
+                world.get_resource::<PanelStates>().unwrap().browser,
+                browser
+            );
+        };
+        strip(&world, true, PanelState::Sized);
+
+        world.insert(BottomHostUnused, editor);
+        sync.run_and_apply((), &mut world);
+        strip(&world, false, PanelState::Fill);
+
+        world.remove_component::<BottomHostUnused>(editor);
+        sync.run_and_apply((), &mut world);
+        strip(&world, true, PanelState::Sized);
 
         world
             .get_resource_mut::<AssetEditorCommands>()
