@@ -205,6 +205,28 @@ fn a_seek_lands_on_the_entrys_frame_nearest_the_time_at_the_databases_speed_and_
         0.5,
     )
     .database;
+    let ranged = baked_from(
+        vec![
+            entry(None),
+            MotionEntry {
+                ranges: vec![
+                    TimeRange {
+                        start: 0.0,
+                        end: 0.5,
+                    },
+                    TimeRange {
+                        start: 1.0,
+                        end: 1.5,
+                    },
+                ],
+                ..entry(None)
+            },
+        ],
+        1.0,
+    )
+    .database;
+    let near = ranged.spans().unwrap().nth(1).unwrap();
+    let far = ranged.spans().unwrap().nth(2).unwrap();
     let rows = [
         Seek {
             database: Arc::clone(&two),
@@ -230,15 +252,23 @@ fn a_seek_lands_on_the_entrys_frame_nearest_the_time_at_the_databases_speed_and_
             time: 1.0,
             frame: Some(30),
         },
+        Seek {
+            database: Arc::clone(&ranged),
+            entry: 1,
+            time: 1.2,
+            frame: Some(far.start + 6),
+        },
+        Seek {
+            database: Arc::clone(&ranged),
+            entry: 1,
+            time: 0.7,
+            frame: Some(near.end - 1),
+        },
     ];
     for row in rows {
-        assert_eq!(
-            frame_in_entry(&row.database, row.entry, row.time),
-            row.frame,
-            "entry {} at {}",
-            row.entry,
-            row.time
-        );
+        let frame = span_at(&row.database, row.entry, row.time)
+            .and_then(|span| frame_in_span(&row.database, span, row.time));
+        assert_eq!(frame, row.frame, "entry {} at {}", row.entry, row.time);
     }
 }
 
@@ -254,10 +284,7 @@ fn a_preview_app_poses_the_sought_entry_with_the_root_placed_by_the_simulation_b
     let world = app.main_mut().world_mut();
     let rig = spawn_rig(world);
     world.trigger(ShowDatabase(Some(baked())));
-    world.trigger(SeekDatabase {
-        entry: 1,
-        time: 1.0,
-    });
+    world.trigger(SeekDatabase { span: 1, time: 1.0 });
 
     app.update();
 
@@ -268,7 +295,7 @@ fn a_preview_app_poses_the_sought_entry_with_the_root_placed_by_the_simulation_b
         .cloned()
         .collect();
     let shown = progress.last().expect("the playback reports its frame");
-    assert_eq!(shown.entry, 1);
+    assert_eq!(shown.span, 1);
     assert!((1.0..1.2).contains(&shown.time), "{}", shown.time);
     let world = app.main().world();
     let posed = |entity: Entity| {
@@ -304,6 +331,10 @@ fn a_preview_app_poses_the_sought_entry_with_the_root_placed_by_the_simulation_b
 }
 
 fn derivable(definition: &mut MotionDatabase) {
+    definition.entries[0].ranges.push(TimeRange {
+        start: 4.0,
+        end: 5.0,
+    });
     definition.simulation.position_joint = "Spine".into();
     definition.channels = vec![FeatureChannelData::live(BonePositions {
         bones: vec!["Head".into()],
@@ -328,20 +359,32 @@ fn a_scrub_seeks_the_derived_frames_of_the_selected_entry() {
     tab.f.frame();
     tab.f.frame();
 
-    let timeline = tab.panels().timeline;
-    tab.f
-        .world
-        .trigger_on(timeline, TimelineScrubbed { time: 1.0 });
-    tab.f.frame();
-    tab.f.frame();
-
     let database = state(&tab.f, tab.document)
         .playback
         .as_ref()
         .expect("the definition derived a database")
         .database
         .clone();
-    let time = database.clip_time(preview_frame(&tab)).unwrap();
-    assert_eq!(time.span, 1);
+    let shown = |tab: &Tab| database.clip_time(preview_frame(tab)).unwrap();
+    assert_eq!(shown(&tab).span, 2);
+
+    let timeline = tab.panels().timeline;
+    let scrub = |tab: &mut Tab, time: f32| {
+        tab.f.world.trigger_on(timeline, TimelineScrubbed { time });
+        tab.f.frame();
+        tab.f.frame();
+    };
+    scrub(&mut tab, 1.0);
+    let time = shown(&tab);
+    assert_eq!(time.span, 2);
     assert!((1.0..1.5).contains(&time.seconds), "{time:?}");
+
+    tab.state_mut().selected_entry = Some(0);
+    tab.f.frame();
+    tab.f.frame();
+    assert_eq!(shown(&tab).span, 0);
+    scrub(&mut tab, 4.5);
+    let time = shown(&tab);
+    assert_eq!(time.span, 1);
+    assert!((4.4..5.0).contains(&time.seconds), "{time:?}");
 }

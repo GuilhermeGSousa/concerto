@@ -5,7 +5,7 @@ use std::{
 };
 
 use concerto_app::{App, schedule_groups::LateUpdate};
-use concerto_ecs::Query;
+use concerto_ecs::{Query, Res};
 use concerto_foundation::assets::{
     AssetId,
     content::{decode_content_asset, save_content_asset_into},
@@ -28,23 +28,25 @@ use crate::{
 
 const DATABASE: &str = "content/hero/database.gasset";
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 struct Seen {
     entries: usize,
     selected: Option<usize>,
-    spans: Option<usize>,
+    stats: Vec<String>,
 }
 
 static SEEN: Mutex<Option<Seen>> = Mutex::new(None);
 
-fn record_document(documents: Query<&DefinitionDocument>) {
+fn record_document(documents: Query<&DefinitionDocument>, assets: Res<AssetRegistry>) {
     let seen = documents.iter().next().map(|state| Seen {
         entries: state.database.entries.len(),
         selected: state.selected_entry,
-        spans: state
-            .playback
-            .as_ref()
-            .and_then(|playback| playback.database.span_count()),
+        stats: state
+            .stats
+            .iter()
+            .flat_map(|stats| stats.stat_lines(&assets))
+            .map(|line| line.name)
+            .collect(),
     });
     *SEEN.lock().unwrap() = seen;
 }
@@ -101,12 +103,12 @@ async fn set(client: &Client, path: &str, value: Value) {
     .await;
 }
 
-async fn until_seen(client: &Client, wanted: Seen) {
+async fn until_seen(client: &Client, wanted: &Seen) {
     let started = Instant::now();
     loop {
         until_idle(client).await;
-        let seen = *SEEN.lock().unwrap();
-        if seen == Some(wanted) {
+        let seen = SEEN.lock().unwrap().clone();
+        if seen.as_ref() == Some(wanted) {
             return;
         }
         assert!(
@@ -173,9 +175,19 @@ async fn edit_a_database(client: Client, project: &Project) {
     let derived = Seen {
         entries: 1,
         selected: Some(0),
-        spans: Some(2),
+        stats: [
+            "Frames",
+            "Memory",
+            "walk · 0.00–0.50 s",
+            "Shorter than the 1.00 s trajectory",
+            "walk · 0.60–1.00 s",
+            "Shorter than the 1.00 s trajectory",
+            "BonePositions",
+        ]
+        .map(str::to_owned)
+        .to_vec(),
     };
-    until_seen(&client, derived).await;
+    until_seen(&client, &derived).await;
 
     edit(&client, "list_push", json!({ "path": "entries" })).await;
     ok(&client, "save", json!({})).await;
@@ -183,9 +195,9 @@ async fn edit_a_database(client: Client, project: &Project) {
     let unclipped = Seen {
         entries: 2,
         selected: Some(0),
-        spans: None,
+        stats: Vec::new(),
     };
-    until_seen(&client, unclipped).await;
+    until_seen(&client, &unclipped).await;
     let status = ok(&client, "status", json!({})).await;
     assert!(status.contains("entry 1 has no clip"), "{status}");
 
@@ -200,9 +212,9 @@ async fn edit_a_database(client: Client, project: &Project) {
         let cleared = Seen {
             entries: left,
             selected: (left > 0).then_some(0),
-            spans: None,
+            stats: Vec::new(),
         };
-        until_seen(&client, cleared).await;
+        until_seen(&client, &cleared).await;
     }
     let status = ok(&client, "status", json!({})).await;
     assert!(status.contains("values: Database, Settings"), "{status}");

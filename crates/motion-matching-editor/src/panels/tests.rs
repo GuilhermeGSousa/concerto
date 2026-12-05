@@ -7,7 +7,7 @@ use concerto_editor::{
     asset_editor::EditorHosts,
     hosted::testing::SceneFixture,
     name_menu::NameMenu,
-    timeline::{FrameSpan, TimelineSelected, time_of_frame},
+    timeline::{FrameSpan, Timeline, TimelineSelected, time_of_frame},
 };
 use concerto_foundation::assets::{handle::AssetHandle, registry::AssetEntry};
 use concerto_mesh::{JointPose, Skeleton};
@@ -262,13 +262,64 @@ fn a_range_dragged_on_the_timeline_and_the_left_panels_channel_edits_are_saved()
     tab.until_read();
 
     let timeline = tab.panels().timeline;
+    let dragged = [
+        FrameSpan { first: 3, last: 9 },
+        FrameSpan {
+            first: 290,
+            last: 400,
+        },
+    ];
+    for span in dragged {
+        tab.f.world.trigger_on(timeline, TimelineSelected { span });
+        tab.f.frame();
+    }
+    tab.f.frame();
+    let appended = [
+        TimeRange {
+            start: 1.0,
+            end: 2.5,
+        },
+        TimeRange {
+            start: time_of_frame(3, 30.0),
+            end: time_of_frame(9, 30.0),
+        },
+        TimeRange {
+            start: time_of_frame(290, 30.0),
+            end: 10.0,
+        },
+    ];
+    assert_eq!(tab.state().database.entries[0].ranges, appended);
+    assert!(tab.unsaved());
+    let shown = tab
+        .world()
+        .get_component_for_entity::<Timeline>(timeline)
+        .unwrap();
+    assert_eq!(
+        shown.spans,
+        [
+            FrameSpan {
+                first: 30,
+                last: 75
+            },
+            dragged[0],
+            FrameSpan {
+                first: 290,
+                last: 300
+            },
+        ]
+    );
+    tab.state_mut().selected_entry = None;
     tab.f.world.trigger_on(
         timeline,
         TimelineSelected {
-            span: FrameSpan { first: 3, last: 9 },
+            span: FrameSpan { first: 1, last: 2 },
         },
     );
     tab.f.frame();
+    tab.f.frame();
+    assert_eq!(tab.state().database.entries[0].ranges, appended);
+    assert_eq!(tab.state().database.entries[1].ranges, []);
+
     let add = tab.panels().add_channel;
     tab.click(add);
     let item = tab.item_in::<NameMenu>("BonePositions");
@@ -282,13 +333,7 @@ fn a_range_dragged_on_the_timeline_and_the_left_panels_channel_edits_are_saved()
     save(&mut tab.f, tab.document);
 
     let saved = read_definition(&tab.f.project_root, &tab.asset).unwrap();
-    assert_eq!(
-        saved.entries[0].ranges,
-        [TimeRange {
-            start: time_of_frame(3, 30.0),
-            end: time_of_frame(9, 30.0),
-        }]
-    );
+    assert_eq!(saved.entries[0].ranges, appended);
     assert_eq!(saved.entries[1], entry_of(&tab.run, None));
     let channels: Vec<&str> = saved
         .channels

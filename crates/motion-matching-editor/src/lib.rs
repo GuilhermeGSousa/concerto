@@ -20,7 +20,7 @@ use concerto_editor::fonts::{AssetIconsAppExt, glyph};
 use concerto_foundation::assets::{Asset, asset_server::AssetServer};
 use concerto_motion_matching::MotionDatabase;
 
-pub use derive::{BakedStats, ChannelStats, EntryStats};
+pub use derive::{BakedStats, ChannelStats, SpanStats};
 pub use document::{
     ChannelId, DatabaseEntries, DatabaseSettings, DefinitionDocument, HeldChannel,
     MotionDatabaseEditor, read_definition,

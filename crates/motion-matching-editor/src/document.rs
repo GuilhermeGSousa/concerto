@@ -28,7 +28,7 @@ use concerto_motion_matching::{
     BakeError, FeatureChannel, FeatureChannelData, MirrorAxis, MotionDatabase, MotionEntry,
     SimulationBoneSettings, TrajectorySettings,
 };
-use concerto_reflect::{Reflect, ReflectedValue, TypeRegistry};
+use concerto_reflect::{Reflect, ReflectDefault, ReflectedValue, TypeRegistry};
 use uuid::Uuid;
 
 use crate::{
@@ -43,6 +43,7 @@ const SETTINGS: &str = "Settings";
 
 /// A definition's skeleton and entries, as the inspector edits them.
 #[derive(Reflect, Clone, Debug, Default, PartialEq)]
+#[reflect(Default)]
 pub struct DatabaseEntries {
     /// The skeleton the clips animate.
     pub skeleton: AssetHandle<Skeleton>,
@@ -166,7 +167,7 @@ pub struct DefinitionDocument {
     pub(crate) derive_wanted: bool,
     pub(crate) derive_job: Option<DeriveJob>,
     pub(crate) playback: Option<BakedPlayback>,
-    pub(crate) sought_entry: Option<usize>,
+    pub(crate) sought_span: Option<usize>,
     pub(crate) picked_channel: Option<usize>,
     pub(crate) shown_clip: Option<AssetId>,
     pub(crate) clip_job: Option<ClipJob>,
@@ -364,7 +365,7 @@ impl DefinitionDocument {
         self.entry_facts.clear();
         self.shown_skeleton = None;
         self.time = 0.0;
-        self.sought_entry = None;
+        self.sought_span = None;
         self.loaded = Some(definition);
     }
 }

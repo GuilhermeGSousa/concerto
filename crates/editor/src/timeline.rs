@@ -134,10 +134,10 @@ impl Timeline {
     fn readout(&self) -> String {
         match self.rate {
             Some(rate) => format!(
-                "Frame {} / {}   {:.2} s",
+                "{:.2} s · f{} / {}",
+                self.time,
                 frame_at(self.time, rate),
-                frame_count(self.duration, rate),
-                self.time
+                frame_count(self.duration, rate)
             ),
             None => format!("{:.2} s", self.time),
         }

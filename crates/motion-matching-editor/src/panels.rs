@@ -15,14 +15,13 @@ use concerto_editor::{
     asset_picker::asset_name,
     fonts::{self, MEDIUM, button_icon, glyph},
     hosted::HostedApp,
-    inspector::{InspectedValues, ShownValue},
+    inspector::{InspectedValues, ShownValue, WriteValue},
     name_menu::{NameMenu, close_menu, open_name_menu},
-    preview::PreviewFailed,
     timeline::{FrameSpan, Timeline, TimelineSelected, frame_at, time_of_frame},
 };
 use concerto_foundation::assets::registry::AssetRegistry;
 use concerto_motion_matching::{MotionEntry, ReflectFeatureChannel, TimeRange};
-use concerto_reflect::TypeRegistry;
+use concerto_reflect::{TypeRegistry, to_json};
 use concerto_ui::elements::{Label, Listening, Pressable, Text, prelude::*};
 use concerto_ui::{
     anchor::UIAnchoredPanel,
@@ -37,12 +36,13 @@ use concerto_ui::{
 use concerto_window::input::MouseButton;
 
 use crate::{
-    derive::BakedStats,
+    derive::{BakedStats, SpanStats},
     document::{ChannelId, DefinitionDocument, HeldChannel, Shown, publish_values},
     facts::EntryFacts,
     playback::scrub_entry,
 };
 
+const ENTRIES: &str = "entries";
 const TITLE_HEIGHT: f32 = 16.0;
 const ROW_PADDING: f32 = 4.0;
 const STAT_HEIGHT: f32 = 16.0;
@@ -151,11 +151,16 @@ fn range_of(span: FrameSpan, rate: f32, duration: f32) -> TimeRange {
     }
 }
 
-fn select_range(document: Entity) -> Listener<TimelineSelected> {
+fn append_range(document: Entity) -> Listener<TimelineSelected> {
     (move |on: On<TimelineSelected>,
-           mut documents: Query<(&mut DefinitionDocument, Option<&PreviewFailed>)>,
+           documents: Query<(&DefinitionDocument, &HostedApp, &InspectedValues)>,
            mut cmd: CommandQueue| {
-        let Some((mut state, None)) = documents.get_entity_mut(document) else {
+        let Some((state, hosted, values)) = documents.get_entity(document) else {
+            return;
+        };
+        let (Some(target), Some(types)) =
+            (values.0.get(Shown::DATABASE_INDEX), hosted.type_registry())
+        else {
             return;
         };
         let Some(facts) = state.selected_facts() else {
@@ -164,16 +169,21 @@ fn select_range(document: Entity) -> Listener<TimelineSelected> {
         let Some(rate) = facts.rate else {
             return;
         };
-        let duration = facts.duration;
-        let range = range_of(on.signal().span, rate, duration);
-        let Some(index) = state.selected_entry else {
+        let mut entries = state.database.entries.clone();
+        let Some(entry) = state
+            .selected_entry
+            .and_then(|index| entries.get_mut(index))
+        else {
             return;
         };
-        let ranges = vec![range];
-        if state.database.entries[index].ranges != ranges {
-            state.database.entries[index].ranges = ranges;
-            cmd.insert(Unsaved, document);
-        }
+        entry
+            .ranges
+            .push(range_of(on.signal().span, rate, facts.duration));
+        cmd.trigger(WriteValue {
+            target: target.clone(),
+            path: ENTRIES.to_owned(),
+            json: to_json(&entries, &types.read()),
+        });
     })
     .into_listener()
 }
@@ -548,7 +558,7 @@ fn build_bottom(host: &mut EntityCommandQueue, document: Entity, theme: &UITheme
             selected_marker: None,
             tracks: Vec::new(),
         },
-        select_range(document),
+        append_range(document),
         scrub_entry(document),
     ))
     .entity()
@@ -625,8 +635,8 @@ fn driven_line(facts: Option<&EntryFacts>, skeleton: bool, theme: &UITheme) -> (
     (format!("{} of {}", read.driven, read.skeleton_bones), color)
 }
 
-struct StatLine {
-    name: String,
+pub(crate) struct StatLine {
+    pub(crate) name: String,
     value: String,
     warning: bool,
 }
@@ -651,18 +661,28 @@ fn memory_line(bytes: usize) -> String {
     }
 }
 
+impl SpanStats {
+    fn label(&self, assets: &AssetRegistry) -> String {
+        let clip = asset_name(assets, self.clip);
+        match self.range {
+            Some(range) => format!("{clip} · {:.2}–{:.2} s", range.start, range.end),
+            None => clip,
+        }
+    }
+}
+
 impl BakedStats {
-    fn stat_lines(&self, assets: &AssetRegistry) -> Vec<StatLine> {
+    pub(crate) fn stat_lines(&self, assets: &AssetRegistry) -> Vec<StatLine> {
         let mut lines = vec![
             StatLine::new("Frames", self.frames.to_string()),
             StatLine::new("Memory", memory_line(self.bytes)),
         ];
-        for entry in &self.entries {
+        for span in &self.spans {
             lines.push(StatLine {
-                warning: entry.short,
-                ..StatLine::new(asset_name(assets, entry.clip), entry.frames.to_string())
+                warning: span.short,
+                ..StatLine::new(span.label(assets), span.frames.to_string())
             });
-            if entry.short {
+            if span.short {
                 lines.push(StatLine {
                     warning: true,
                     ..StatLine::new(
@@ -797,13 +817,17 @@ fn build_channel_rows(
 }
 
 fn entry_spans(entry: Option<&MotionEntry>, rate: Option<f32>) -> Vec<FrameSpan> {
-    let (Some(range), Some(rate)) = (entry.and_then(|entry| entry.ranges.first()), rate) else {
+    let (Some(entry), Some(rate)) = (entry, rate) else {
         return Vec::new();
     };
-    vec![FrameSpan {
-        first: frame_at(range.start, rate),
-        last: frame_at(range.end, rate),
-    }]
+    entry
+        .ranges
+        .iter()
+        .map(|range| FrameSpan {
+            first: frame_at(range.start, rate),
+            last: frame_at(range.end, rate),
+        })
+        .collect()
 }
 
 pub(crate) fn sync_definition_panels(
