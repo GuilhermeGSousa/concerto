@@ -62,7 +62,7 @@ impl MotionDatabase {
         if let Some(current) = current {
             best = Some((current, frame_cost(current, f32::INFINITY)?));
         }
-        for range in self.ranges()? {
+        for range in self.spans()? {
             let end = range.end.saturating_sub(ignore_range_end).max(range.start);
             for frame in range.start..end {
                 if current.is_some_and(|current| frame.abs_diff(current) < ignore_surrounding) {
@@ -98,7 +98,7 @@ mod tests {
         range_end: usize,
     ) -> Option<Nearest> {
         let mut candidates: Vec<usize> = current.into_iter().collect();
-        for range in database.ranges().unwrap() {
+        for range in database.spans().unwrap() {
             let end = range.end.saturating_sub(range_end).max(range.start);
             candidates.extend((range.start..end).filter(|frame| {
                 current.is_none_or(|current| frame.abs_diff(current) >= surrounding)
