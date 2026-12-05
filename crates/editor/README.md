@@ -329,7 +329,8 @@ another link is read-only like its nodes, so it answers `refused`.
 hierarchy's **Show linked nodes** item sends: it answers `Showing the nodes of <id> <name>.`
 or `Hiding …`, refuses an `entity` that is no link with `not_a_link`, and, when a link
 holds an entity of your own under one of its nodes, answers that it stays open.
-`inspect` of a link also answers `nodes`, `shown` or `hidden`; `scene_tree` still lists every entity.
+The switch changes the hierarchy panel only; `scene_tree` is as before. While a game plays every link lists its nodes, so the tool is refused and `inspect` answers `shown`.
+`inspect` of a link also answers `nodes`, `shown` or `hidden`.
 A save or an import that rewrites a scene's file reloads it in every open edit,
 parked and preview `App`, so its links spawn again; a playing game is never
 reloaded.
@@ -1161,7 +1162,8 @@ entity lacks, at its `Default` value; a card's ⋯ menu removes one. A type that
 declares `Component` without `Default`, such as `Camera`, is edited and removed
 but never offered.
 
-Left-clicking a mesh in the viewport selects its entity, scrolls the hierarchy
+Left-clicking a mesh in the viewport selects its entity, or the link when the
+mesh sits inside a closed link (inside an open link it selects the mesh's own entity), scrolls the hierarchy
 to it, and shows its component gizmos, among them a box around its bounds;
 clicking empty space clears the selection. A
 press that moves more than a few pixels is not a click. Picking tests the

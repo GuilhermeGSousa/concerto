@@ -39,6 +39,7 @@ use super::{
 use crate::{
     asset_editor::{ActiveEditor, EditorDocument, Unsaved},
     entity_ids::{SceneEntities, resolve},
+    hierarchy::playing,
     hosted::{EditTarget, EditWorld, HostedApp, PausedPlay, PlayState},
     import_fold::{ImportFolds, is_import_face},
     inspector::{
@@ -895,6 +896,7 @@ fn inspect(
     links: EditWorld<Query<(&SceneLink, &SceneLinkState)>>,
     scenes: EditWorld<Option<Res<AssetStore<Scene>>>>,
     open: EditWorld<Option<Res<OpenLinks>>>,
+    (active, states): (Res<ActiveEditor>, Query<&PlayState>),
     registry: Res<InspectorRegistry>,
 ) {
     for (arguments, reply) in calls.read() {
@@ -904,7 +906,9 @@ fn inspect(
         let answer = resolve(entity, &entities).and_then(|entity| {
             let link = links.get_entity(entity).map(|(link, state)| LinkLines {
                 state: state_text(state),
-                nodes: if open.as_deref().is_some_and(|open| open.is_open(entity)) {
+                nodes: if playing(&active, &states)
+                    || open.as_deref().is_some_and(|open| open.is_open(entity))
+                {
                     "shown"
                 } else {
                     "hidden"

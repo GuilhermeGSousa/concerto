@@ -4,7 +4,7 @@ use std::any::TypeId;
 use anyhow::{Context, bail};
 use concerto_app::{App, edit_time::AtEditTime, schedule_groups::Update};
 use concerto_ecs::{
-    Changed, Entity, Or, Query, ResMut, Resource, With, World,
+    Changed, Entity, Or, Query, Res, ResMut, Resource, With, World,
     command::CommandQueue,
     component::{name::Name, removed::RemovedComponents},
     entity::{
@@ -28,6 +28,7 @@ use crate::tools::{
     edits::{ComponentEdit, ComponentEdited},
     entity_ops::{EntityEdit, EntityEdited, in_open_scene, scene_member, scene_member_by},
     scene::{SceneRoot, SceneStatus, report_edit, write},
+    selection::{Select, Selection},
 };
 
 /// Removes the change at `index` from a link's own changes, and spawns the link again without it.
@@ -154,6 +155,20 @@ impl OpenLinks {
         selected
     }
 
+    pub(crate) fn lift_selection<'a>(
+        &self,
+        selected: Option<Entity>,
+        node: impl Fn(Entity) -> Option<&'a LinkedNode>,
+        cmd: &mut CommandQueue,
+    ) {
+        if let Some(selected) = selected
+            && let lifted = self.selected_for(selected, node)
+            && lifted != selected
+        {
+            cmd.trigger(Select(Some(lifted)));
+        }
+    }
+
     pub(crate) fn open_above<'a>(
         &mut self,
         entity: Entity,
@@ -179,13 +194,24 @@ pub(crate) fn build_tools(app: &mut App) {
         .add_system(Update, hold_links_with_own_entities.at_edit_time());
 }
 
-fn show_linked_nodes(on: On<ShowLinkedNodes>, mut open: ResMut<OpenLinks>) {
+fn show_linked_nodes(
+    on: On<ShowLinkedNodes>,
+    mut open: ResMut<OpenLinks>,
+    selection: Option<Res<Selection>>,
+    nodes: Query<&LinkedNode>,
+    mut cmd: CommandQueue,
+) {
     let ShowLinkedNodes { link, shown } = *on.signal();
     if shown != open.is_user_opened(link) {
         if shown {
             open.shown.insert(link);
         } else {
             open.shown.remove(&link);
+            open.lift_selection(
+                selection.and_then(|selection| selection.entity()),
+                |entity| nodes.get_entity(entity),
+                &mut cmd,
+            );
         }
     }
 }
@@ -197,6 +223,8 @@ fn hold_links_with_own_entities(
     changed: Query<Entity, Or<(Changed<LinkedNode>, Changed<SceneLink>, Changed<Children>)>>,
     mut removed: RemovedComponents<Children>,
     open: Option<ResMut<OpenLinks>>,
+    selection: Option<Res<Selection>>,
+    mut cmd: CommandQueue,
 ) {
     let Some(mut open) = open else {
         return;
@@ -228,6 +256,11 @@ fn hold_links_with_own_entities(
     if open.holding != holding || open.shown != shown {
         open.holding = holding;
         open.shown = shown;
+        open.lift_selection(
+            selection.and_then(|selection| selection.entity()),
+            |entity| nodes.get_entity(entity),
+            &mut cmd,
+        );
     }
 }
 
@@ -453,12 +486,7 @@ fn remove_change(world: &mut World, request: &RemoveLinkChange) -> anyhow::Resul
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tools::{
-        scene::testing::tools_app,
-        selection::{Select, Selection},
-    };
-    use concerto_ecs::entity::{EntityHashMap, EntityHashSet, hierarchy::Children};
-    use concerto_foundation::assets::{AssetId, handle::AssetHandle};
+    use concerto_ecs::entity::EntityHashMap;
     use concerto_scene::node_id::NodeId;
 
     struct Pick {
@@ -529,54 +557,5 @@ mod tests {
                 pick.open
             );
         }
-    }
-
-    #[test]
-    fn a_link_is_open_when_shown_or_holding_an_entity_of_the_user_and_selecting_into_it_opens_it() {
-        let mut app = tools_app();
-        let world = app.main_mut().world_mut();
-        world.register_component::<ChildOf>();
-        world.register_component::<Children>();
-        let link = world.spawn(SceneLink::new(AssetHandle::weak(AssetId::new())));
-        let node = world.spawn(LinkedNode {
-            link,
-            node: NodeId(1),
-        });
-        world.entity_mut(link).add_child(node);
-        let open = |app: &App, link| app.get_resource::<OpenLinks>().unwrap().is_open(link);
-
-        app.main_mut()
-            .world_mut()
-            .trigger(ShowLinkedNodes { link, shown: true });
-        assert!(open(&app, link));
-        app.main_mut()
-            .world_mut()
-            .trigger(ShowLinkedNodes { link, shown: false });
-        assert!(!open(&app, link));
-
-        let world = app.main_mut().world_mut();
-        let own = world.spawn(());
-        world.entity_mut(node).add_child(own);
-        app.update();
-        let links = app.get_resource::<OpenLinks>().unwrap();
-        assert!(links.is_held_open(link) && !links.is_user_opened(link));
-        app.main_mut().world_mut().despawn(own);
-        app.update();
-        assert!(!open(&app, link));
-
-        app.main_mut().world_mut().trigger(Select(Some(node)));
-        assert!(open(&app, link));
-        assert_eq!(
-            app.get_resource::<Selection>().unwrap().entity(),
-            Some(node)
-        );
-
-        app.main_mut().world_mut().despawn(link);
-        app.update();
-        assert!(
-            !app.get_resource::<OpenLinks>()
-                .unwrap()
-                .is_user_opened(link)
-        );
     }
 }

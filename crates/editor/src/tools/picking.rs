@@ -133,9 +133,9 @@ pub(crate) fn pick_on_click(
     fly: Res<FlyCamera>,
     gizmo: Res<GizmoState>,
     cameras: Query<(&EditorCamera, &Camera, &Transform)>,
-    scene: (Query<(Entity, &SceneRoot)>, Query<&Children>),
+    (roots, children): (Query<(Entity, &SceneRoot)>, Query<&Children>),
     nodes: Query<(Entity, &MeshComponent, &Aabb, &GlobalTransform)>,
-    links: (Query<&LinkedNode>, Option<Res<OpenLinks>>),
+    (linked, open): (Query<&LinkedNode>, Option<Res<OpenLinks>>),
     meshes: Res<AssetStore<Mesh>>,
     mut press: ResMut<PickPress>,
     mut reveal: EventWriter<RevealEntity>,
@@ -176,18 +176,18 @@ pub(crate) fn pick_on_click(
         return;
     };
 
-    let (roots, children) = &scene;
-    let mut scene = std::collections::HashSet::new();
+    let mut in_scene = std::collections::HashSet::new();
     for (root, _) in roots.iter() {
-        scene.extend(subtree(root, children));
+        in_scene.extend(subtree(root, &children));
     }
     match pick(
         &ray,
         &meshes,
-        nodes.iter().filter(|(entity, ..)| scene.contains(entity)),
+        nodes
+            .iter()
+            .filter(|(entity, ..)| in_scene.contains(entity)),
     ) {
         Some(hit) => {
-            let (linked, open) = &links;
             let entity = open.as_ref().map_or(hit, |open| {
                 open.selected_for(hit, |entity| linked.get_entity(entity))
             });

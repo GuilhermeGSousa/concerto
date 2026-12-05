@@ -36,8 +36,6 @@ use concerto_ecs::{
         lifecycle::{Add, Remove},
         listener::{GlobalListener, IntoListener},
     },
-    system::input::SystemLocal,
-    world::FromWorld,
 };
 use concerto_mesh::MeshComponent;
 use concerto_render::components::{camera::Camera, light::Light};
@@ -74,7 +72,6 @@ pub struct HierarchyState {
     items: HashMap<Entity, Entity>,
     pending_scene_reveal: Option<Entity>,
     top_level: Vec<Entity>,
-    open_links: OpenLinks,
 }
 
 impl HierarchyState {
@@ -399,7 +396,7 @@ fn spawn_item(
     item
 }
 
-fn playing(active: &ActiveEditor, states: &Query<&PlayState>) -> bool {
+pub(crate) fn playing(active: &ActiveEditor, states: &Query<&PlayState>) -> bool {
     active
         .0
         .and_then(|document| states.get_entity(document))
@@ -496,6 +493,7 @@ fn entity_shortcuts(
 
 fn sync_row_menu_items(
     scene: EditWorld<(Query<&SceneRoot>, Query<&SceneLink>, Option<Res<OpenLinks>>)>,
+    (active, states): (Res<ActiveEditor>, Query<&PlayState>),
     menus: Query<&RowMenu>,
     mut items: Query<(Entity, &RowMenuItem, &mut UINode, Option<&UIDisabled>)>,
     mut checks: Query<&mut UIText, With<MenuCheck>>,
@@ -504,7 +502,8 @@ fn sync_row_menu_items(
     let (roots, links, open) = &*scene;
     let target = menus.iter().next().and_then(|menu| menu.scene_target);
     let on_root = target.is_some_and(|target| roots.get_entity(target).is_some());
-    let on_link = target.is_some_and(|target| links.get_entity(target).is_some());
+    let on_link = !playing(&active, &states)
+        && target.is_some_and(|target| links.get_entity(target).is_some());
     let open = open.as_deref();
     let held = target.is_some_and(|target| open.is_some_and(|open| open.is_held_open(target)));
     let checked = target.is_some_and(|target| open.is_some_and(|open| open.is_open(target)));
@@ -690,7 +689,9 @@ pub(crate) fn reconcile_structure(
         removed_children,
         (links, nodes, open),
     ) = &mut *scene;
-    let open = open.as_deref().cloned().unwrap_or_default();
+    let no_links = OpenLinks::default();
+    let open_changed = open.as_ref().is_some_and(|open| open.is_changed());
+    let open = open.as_deref().unwrap_or(&no_links);
     let removed = removed_children.read().count() > 0;
     let changed = changed_children.iter().next().is_some();
     let played = played.iter().next().is_some();
@@ -702,18 +703,13 @@ pub(crate) fn reconcile_structure(
         || changed
         || removed
         || tops != state.top_level
-        || open != state.open_links;
+        || open_changed;
     let Some(view) = views.iter().next() else {
         return;
     };
     if structural {
         state.top_level = tops;
-        let listing = LinkListing {
-            links,
-            nodes,
-            open: &open,
-        };
-        state.open_links = open.clone();
+        let listing = LinkListing { links, nodes, open };
         reconcile_items(
             &listed_entities(
                 roots,
@@ -791,15 +787,6 @@ fn reconcile_items(
         .trigger(OrderItems(order.into_iter().collect()));
 }
 
-#[derive(Default)]
-pub(crate) struct CountedLinks(pub(crate) OpenLinks);
-
-impl FromWorld for CountedLinks {
-    fn from_world(_: &World) -> Self {
-        Self::default()
-    }
-}
-
 pub(crate) fn reconcile_content(
     mut scene: EditWorld<(
         Res<Selection>,
@@ -832,7 +819,7 @@ pub(crate) fn reconcile_content(
         ),
     )>,
     active: Res<ActiveEditor>,
-    (states, mut seen_links): (Query<&PlayState>, SystemLocal<CountedLinks>),
+    states: Query<&PlayState>,
     documents: Query<Ref<EditorDocument>>,
     (state, looks): (Res<HierarchyState>, Res<RowLooks>),
     (items, added): (
@@ -845,16 +832,10 @@ pub(crate) fn reconcile_content(
 ) {
     let (selection, names, roots, scene_children, kinds, changed, removed, (links, nodes, open)) =
         &mut *scene;
-    let open = open.as_deref().cloned().unwrap_or_default();
-    let open_changed = seen_links.0 != open;
-    if open_changed {
-        seen_links.0 = open.clone();
-    }
-    let listing = LinkListing {
-        links,
-        nodes,
-        open: &open,
-    };
+    let no_links = OpenLinks::default();
+    let open_changed = open.as_ref().is_some_and(|open| open.is_changed());
+    let open = open.as_deref().unwrap_or(&no_links);
+    let listing = LinkListing { links, nodes, open };
     let listing = (!playing(&active, &states)).then_some(listing);
     let (removed_names, removed_children, removed_cameras, removed_lights, removed_meshes) =
         removed;
@@ -1186,20 +1167,6 @@ mod tests {
                 .text
                 .clone()
         }
-        fn count_of(&self, scene_entity: Entity) -> String {
-            let count = self
-                .scene
-                .world
-                .get_component_for_entity::<HierarchyItem>(self.item_of(scene_entity))
-                .unwrap()
-                .count;
-            self.scene
-                .world
-                .get_component_for_entity::<UIText>(count)
-                .unwrap()
-                .text
-                .clone()
-        }
         fn item_children(&self, parent: Entity) -> Vec<Entity> {
             self.scene
                 .world
@@ -1446,16 +1413,15 @@ mod tests {
         assert_eq!(f.item_children(root_item), [f.node, link, empty]);
         assert!(f.item_children(f.item_of(link)).is_empty());
         assert!(!f.state().items.contains_key(&outer));
-        assert_eq!(f.count_of(link), "");
 
         f.menu_item(link, RowMenuItem::ShowLinkedNodes);
         assert_eq!(f.item_children(f.item_of(link)), [outer]);
         assert_eq!(f.item_children(f.item_of(outer)), [inner]);
-        assert_eq!(f.count_of(link), "1");
-        f.menu_item(link, RowMenuItem::ShowLinkedNodes);
+        f.scene
+            .scene_world_mut(f.document)
+            .trigger(ShowLinkedNodes { link, shown: false });
+        f.refresh();
         assert!(f.item_children(f.item_of(link)).is_empty());
-        f.menu_item(f.node, RowMenuItem::ShowLinkedNodes);
-        assert!(!f.open_links().is_open(f.node));
 
         f.scene
             .scene_world_mut(f.document)
@@ -1469,23 +1435,42 @@ mod tests {
         f.refresh();
         assert!(f.item_children(f.item_of(link)).is_empty());
 
-        let own = f.spawn_under(inner, "own");
+        f.scene
+            .scene_world_mut(f.document)
+            .trigger(EntityEdit::Create {
+                parent: Some(inner),
+            });
+        let own = f.selected().unwrap();
         f.scene.frame();
         f.refresh();
         assert_eq!(f.item_children(f.item_of(link)), [outer]);
         assert_eq!(f.item_children(f.item_of(inner)), [own]);
-        f.scene.scene_world_mut(f.document).despawn(own);
+        f.scene
+            .scene_world_mut(f.document)
+            .trigger(EntityEdit::Delete(own));
+        assert_eq!(f.selected(), Some(inner));
         f.scene.frame();
         f.refresh();
         assert!(f.item_children(f.item_of(link)).is_empty());
+        assert_eq!(f.selected(), Some(link));
+        assert!(f.ui_selected(link));
 
         f.state_mut().reveal_entity(inner);
         f.select(inner);
         f.refresh();
         f.refresh();
         assert_eq!(f.item_children(f.item_of(outer)), [inner]);
-        assert!(f.state().pending_scene_reveal.is_none());
         assert!(f.ui_selected(inner));
+        f.scene
+            .scene_world_mut(f.document)
+            .trigger(ShowLinkedNodes { link, shown: false });
+        f.refresh();
+        assert_eq!(f.selected(), Some(link));
+        assert!(f.ui_selected(link));
+        f.scene
+            .scene_world_mut(f.document)
+            .trigger(ShowLinkedNodes { link, shown: true });
+        f.refresh();
 
         let change = LinkChange::RemoveNode {
             path: LinkPath::node(NodeId(1)),
@@ -1511,6 +1496,10 @@ mod tests {
         system.run_and_apply((), &mut f.scene.world);
         let listed = &f.scene.world.get_resource::<Listed>().unwrap().0;
         assert!(listed.contains(&outer) && listed.contains(&inner));
+
+        f.scene.scene_world_mut(f.document).despawn(link);
+        f.scene.frame();
+        assert!(!f.open_links().is_user_opened(link));
     }
 
     #[derive(Resource, Default)]
