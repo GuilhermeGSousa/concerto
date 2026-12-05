@@ -381,6 +381,7 @@ fn a_graph_is_created_wired_edited_saved_and_restored_by_a_discard_over_mcp() {
         walk.after_adding
     );
     assert!(walk.values.contains("values: Node"), "{}", walk.values);
+    assert!(walk.values.contains("left hidden"), "{}", walk.values);
     assert_eq!(
         walk.inspected,
         "Locomotion\n\
