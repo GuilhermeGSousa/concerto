@@ -136,7 +136,9 @@ snapped to a frame when the clip has a rate. A refused move leaves the marker
 where it was and puts the reason in the status.
 
 Under the lane, one read-only row per bone the clip drives shows a tick at each
-key, and keys closer than a few pixels join into a bar. A row's keys are the
+key, and keys closer than a few pixels join into a bar. A bone with a key on
+every frame, as every bone of a baked clip has, gets no row: it would be one
+solid bar. A row's keys are the
 clip's key times for that bone over all its channels, translation, rotation and
 scale together. The rows are named from the skeleton the preview shows, the
 first rooted skeleton of the shown scene: first each bone of that skeleton the
