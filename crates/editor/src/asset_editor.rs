@@ -33,6 +33,10 @@ pub trait AssetEditor: Send + Sync + 'static {
     fn preview(&self) -> Option<PreviewSpec> {
         None
     }
+    /// Whether this editor's documents get a host in the left panel's region, in place of the hierarchy.
+    fn left_host(&self) -> bool {
+        true
+    }
     /// Whether this editor's documents get a host in the bottom strip, beside the Asset Browser.
     fn bottom_host(&self) -> bool {
         false
@@ -204,6 +208,13 @@ impl AssetEditorRegistry {
     /// The preview `App` a document of `kind` hosts; a kind with no editor has none.
     pub fn preview(&self, kind: &str) -> Option<PreviewSpec> {
         self.editors.get(kind).and_then(|editor| editor.preview())
+    }
+
+    /// Whether a document of `kind` gets a `left` host; a kind with no editor does.
+    pub fn left_host(&self, kind: &str) -> bool {
+        self.editors
+            .get(kind)
+            .is_none_or(|editor| editor.left_host())
     }
 
     /// Whether a document of `kind` gets a `bottom` host; a kind with no editor does not.
@@ -422,7 +433,7 @@ pub struct EditorOwned(pub Entity);
 pub struct EditorHosts {
     /// In the viewport's region, or `None` for an editor with a preview or a form.
     pub canvas: Option<Entity>,
-    /// In the left panel's region, or `None` for a form editor.
+    /// In the left panel's region, or `None` for a form editor and for one whose [`AssetEditor::left_host`] is `false`.
     pub left: Option<Entity>,
     /// In the inspector's region.
     pub inspector: Option<Entity>,
