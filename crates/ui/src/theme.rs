@@ -207,7 +207,7 @@ impl UITheme {
             font_size_md: 12.5,
             font_size_lg: 14.0,
             tree_inset: 4.0,
-            tree_indent: 16.0,
+            tree_indent: 10.0,
             tree_caret_column: 16.0,
             tree_caret_collapsed: '▸',
             tree_caret_expanded: '▾',
