@@ -17,6 +17,7 @@ use std::path::Path;
 
 use concerto_foundation::assets::registry::{AssetEntry, AssetRegistry};
 
+use crate::import_fold::qualified_name;
 use crate::inspected_asset::InspectedAssetEditor;
 use crate::project::AssetsWritten;
 use crate::scene::{SaveFailed, SceneSaved};
@@ -300,7 +301,7 @@ impl EditorDocument {
                 self.current = self.pending.take();
                 self.failed = None;
                 if let Some(asset) = &self.current {
-                    self.title = asset.name().into_owned();
+                    self.title = qualified_name(asset).into_owned();
                 }
                 self.status.clear();
             }
@@ -524,7 +525,7 @@ pub fn process_editor_commands(
                         entity,
                         EditorDocument {
                             asset_type,
-                            title: asset.name().into_owned(),
+                            title: qualified_name(&asset).into_owned(),
                             status: format!("Opening {}…", asset.address),
                             failed: None,
                             current: None,

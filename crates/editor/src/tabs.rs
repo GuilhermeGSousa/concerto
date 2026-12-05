@@ -26,6 +26,7 @@ use concerto_ui::{
 use concerto_window::events::{ScrollDelta, WindowEvent};
 use concerto_window::input::MouseButton;
 
+use crate::import_fold::qualified_name;
 use crate::window_chrome::WindowChromeControl;
 use crate::{
     asset_editor::{
@@ -386,12 +387,12 @@ fn sync_tabs(
         let title = document
             .pending
             .as_ref()
-            .map(|asset| format!("{} ·", asset.name()))
+            .map(|asset| format!("{} ·", qualified_name(asset)))
             .or_else(|| {
                 document
                     .current
                     .as_ref()
-                    .map(|asset| asset.name().into_owned())
+                    .map(|asset| qualified_name(asset).into_owned())
             })
             .unwrap_or_else(|| {
                 if document.status.is_empty() {
