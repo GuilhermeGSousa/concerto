@@ -151,6 +151,7 @@ pub(crate) fn bone_rows(clip: &AnimationClip, skeleton: &[ShownBone]) -> Vec<Tim
         .filter(|id| !named.contains(id))
         .collect();
     unmatched.sort();
+    let every_frame = ClipFacts::of(clip).frames;
     let shown = skeleton.iter().filter_map(|bone| {
         Some(TimelineTrack {
             label: bone.name.as_str().to_owned(),
@@ -165,7 +166,10 @@ pub(crate) fn bone_rows(clip: &AnimationClip, skeleton: &[ShownBone]) -> Vec<Tim
             keys: track_keys(clip.get_channels(&id)?),
         })
     });
-    shown.chain(missing).collect()
+    shown
+        .chain(missing)
+        .filter(|track| every_frame.is_none_or(|frames| track.keys.len() < frames as usize))
+        .collect()
 }
 
 /// What a clip holds, and how much of it the shown skeleton uses.
@@ -618,6 +622,13 @@ mod tests {
         eventful
             .replace_events(vec![typed_key(0.25), named_key(0.5, "footstep")])
             .unwrap();
+        eventful.add_channel(
+            Uuid::from_u128(2),
+            AnimationChannel::new(
+                vec![0.0, 10.0],
+                AnimationChanelOutput::from_translation([[0.0; 3]; 2].into_iter()),
+            ),
+        );
         let walk = write_clip(&mut f, "content/hero/walk.gasset", &eventful);
         let run = write_clip(&mut f, "content/other/run.gasset", &clip_of(20));
 
@@ -630,6 +641,11 @@ mod tests {
         let opened = state(&f, document);
         assert_eq!(opened.shown_scene, Some(scene.id));
         assert_eq!(opened.events.len(), 2);
+        assert_eq!(
+            opened.rows.len(),
+            1,
+            "only the bone that is not keyed on every frame gets a row"
+        );
         assert_eq!(transport(&f, document).duration, 10.0);
         f.frames_until("the head never moved", |f| {
             transport(f, document).time > 0.0
