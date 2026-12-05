@@ -314,12 +314,14 @@ impl InspectionSource<'_> {
     }
     /// The components of `entity` an inspector lists: [`Self::visible_components`] without those marked `Internal`.
     pub fn shown_components(&self, entity: Entity) -> Vec<(TypeId, &'static str)> {
+        let carried = self.visible_components(entity);
         let table = self.table.read();
-        self.visible_components(entity)
+        carried
             .into_iter()
             .filter(|(id, _)| table.get_type_data::<ReflectInternal>(*id).is_none())
             .collect()
     }
+    /// Every reflected component `entity` carries, those marked `Internal` included.
     pub fn visible_components(&self, entity: Entity) -> Vec<(TypeId, &'static str)> {
         let table = self.table.read();
         self.components

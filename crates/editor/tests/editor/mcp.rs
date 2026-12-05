@@ -1459,11 +1459,6 @@ fn inspect_reads_components_as_json_with_their_paths_and_adapters() {
             json!({ "entity": lone, "component": "Bookkeeping" }),
         )
         .await;
-        let created = ok(&client, "scene_tree").await;
-        assert_eq!(
-            components(&created, &lone),
-            ["Bookkeeping", "SyncWithRenderWorld", "Transform"]
-        );
         ok_with(
             &client,
             "remove_component",

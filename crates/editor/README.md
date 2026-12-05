@@ -1150,7 +1150,9 @@ entity lacks, at its `Default` value; a card's ⋯ menu removes one. A type that
 declares `Component` without `Default`, such as `Camera`, is edited and removed
 but never offered. A component declared `#[reflect(Internal)]` is bookkeeping
 that code maintains: it gets no card and Add Component never offers it, though
-`scene_tree`, `set_property` and `remove_component` still reach it. The engine
+`scene_tree` still names it and the tools that take a component by name
+(`inspect`, `set_property`, `add_component`, `remove_component`) reach it as
+they reach any other. The engine
 marks two, `SyncWithRenderWorld` and `SkeletonComponent`.
 
 Left-clicking a mesh in the viewport selects its entity, scrolls the hierarchy

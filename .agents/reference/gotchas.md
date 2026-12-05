@@ -331,7 +331,8 @@ fix the entry in the same commit as the change that made it false.
 - **`#[reflect(Component, Default, SceneComponent)]` names types at the use
   site.** `ReflectComponent` and `ReflectSceneComponent` (from
   `concerto_ecs::reflect`) and `ReflectDefault` (from `concerto_reflect`) must
-  be imported where the derive uses them.
+  be imported where the derive uses them, and `ReflectInternal` (from
+  `concerto_reflect`) where a type declares `Internal`.
 - **Everything a scene component reaches implements `Default`.** Loading starts
   from `T::default()` and writes the stored fields into it, so the component,
   every `Option` and `Vec` element type, and every enum variant's fields need
