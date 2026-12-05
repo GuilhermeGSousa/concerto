@@ -152,15 +152,16 @@ impl MotionMatchingState {
         if to <= from {
             return;
         }
-        let Some((entry, from_time)) = database.clip_time(from) else {
+        let (Some(from), Some(to)) = (database.clip_time(from), database.clip_time(to)) else {
             return;
         };
-        let Some((to_entry, to_time)) = database.clip_time(to) else {
-            return;
-        };
-        if entry != to_entry {
+        if from.span != to.span {
             return;
         }
+        let Some(entry) = database.span_source(from.span).map(|source| source.entry) else {
+            return;
+        };
+        let (from_time, to_time) = (from.seconds, to.seconds);
         let (Some(clip), Some(stored)) = (sources.clips.get(entry), database.entries.get(entry))
         else {
             return;
@@ -257,8 +258,8 @@ impl MotionMatchingState {
         }
         let query = FeatureQuery::new(database).map_err(|error| error.to_string())?;
         let frame = database
-            .ranges()
-            .and_then(|mut ranges| ranges.next())
+            .spans()
+            .and_then(|mut spans| spans.next())
             .map(|range| range.start)
             .ok_or_else(|| "the database has no frames".to_string())?;
         let (pose, velocity) = sources

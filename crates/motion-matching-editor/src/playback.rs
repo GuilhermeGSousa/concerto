@@ -115,13 +115,13 @@ fn stepped(position: f32, delta: f32, rate: f32, range: Range<usize>) -> f32 {
 
 fn looped_range(database: &MotionDatabase, entry: Option<usize>) -> Range<usize> {
     entry
-        .and_then(|entry| database.ranges()?.nth(entry))
+        .and_then(|entry| database.spans()?.nth(entry))
         .unwrap_or(0..database.frame_count().unwrap_or(0))
 }
 
 fn frame_in_entry(database: &MotionDatabase, entry: usize, time: f32) -> Option<usize> {
-    let range = database.ranges()?.nth(entry)?;
-    let (_, start) = database.clip_time(range.start)?;
+    let range = database.spans()?.nth(entry)?;
+    let start = database.clip_time(range.start)?.seconds;
     let along = (time - start) * database.rate / database.speed;
     let last = range.len().checked_sub(1)?;
     Some(range.start + (along.round().max(0.0) as usize).min(last))
@@ -203,8 +203,11 @@ fn play_database(
     }
     if playback.reported != Some(frame) {
         playback.reported = Some(frame);
-        if let Some((entry, time)) = shown.database.clip_time(frame) {
-            progress.write(DatabaseProgress { entry, time });
+        if let Some(time) = shown.database.clip_time(frame) {
+            progress.write(DatabaseProgress {
+                entry: time.span,
+                time: time.seconds,
+            });
         }
     }
 }
@@ -306,7 +309,7 @@ impl DefinitionDocument {
     pub(crate) fn baked_entry(&self) -> Option<usize> {
         let index = self.selected_entry?;
         let database = &self.playback.as_ref()?.database;
-        database.frames_of_entry(index)?;
+        database.frames_of_span(index)?;
         let baked = database.entries.get(index)?;
         let entry = self.entries.get(index)?;
         (entry.clip.id() == baked.clip.id() && entry.mirrored == baked.mirrored).then_some(index)

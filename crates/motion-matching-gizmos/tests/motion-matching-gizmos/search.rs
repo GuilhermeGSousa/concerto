@@ -144,12 +144,12 @@ fn baked(
         entries: vec![
             MotionEntry {
                 clip: walk_handle,
-                range: None,
+                ranges: Vec::new(),
                 mirrored: false,
             },
             MotionEntry {
                 clip: turn_handle,
-                range: None,
+                ranges: Vec::new(),
                 mirrored: false,
             },
         ],

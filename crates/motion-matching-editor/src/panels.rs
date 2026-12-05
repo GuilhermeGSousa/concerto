@@ -170,8 +170,9 @@ fn select_range(document: Entity) -> Listener<TimelineSelected> {
         let Some(index) = state.selected_entry else {
             return;
         };
-        if state.entries[index].range != range {
-            state.entries[index].range = range;
+        let ranges: Vec<TimeRange> = range.into_iter().collect();
+        if state.entries[index].ranges != ranges {
+            state.entries[index].ranges = ranges;
             cmd.insert(Unsaved, document);
         }
     })
@@ -324,7 +325,7 @@ fn pick_clip(document: Entity) -> impl Fn(AssetId) -> Listener<UIItemActivated> 
             if let Some(mut state) = documents.get_entity_mut(document) {
                 state.entries.push(MotionEntry {
                     clip: AssetHandle::weak(id),
-                    range: None,
+                    ranges: Vec::new(),
                     mirrored: false,
                 });
                 state.selected_entry = Some(state.entries.len() - 1);
@@ -980,7 +981,7 @@ fn build_channel_rows(
 }
 
 fn entry_selection(entry: Option<&MotionEntry>, rate: Option<f32>) -> Option<(u32, u32)> {
-    let range = entry?.range?;
+    let range = entry?.ranges.first().copied()?;
     let rate = rate?;
     Some((frame_at(range.start, rate), frame_at(range.end, rate)))
 }
@@ -1045,7 +1046,11 @@ pub(crate) fn sync_definition_panels(
         for (index, (row, entry)) in panels.entry_rows.iter().zip(&state.entries).enumerate() {
             let clip = entry.clip.id();
             write_text(&mut texts, row.name, &asset_name(&assets, clip));
-            write_text(&mut texts, row.range, &range_line(entry.range));
+            write_text(
+                &mut texts,
+                row.range,
+                &range_line(entry.ranges.first().copied()),
+            );
             let (driven, color) =
                 driven_line(state.facts_of(clip), !state.skeleton.id().is_nil(), &theme);
             write_text(&mut texts, row.driven, &driven);

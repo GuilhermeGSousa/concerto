@@ -97,7 +97,7 @@ fn definition_of(channels: Vec<FeatureChannelData>) -> MotionDatabase {
     MotionDatabase {
         entries: vec![MotionEntry {
             clip: Default::default(),
-            range: None,
+            ranges: Vec::new(),
             mirrored: false,
         }],
         rate: 30.0,
@@ -278,7 +278,7 @@ fn query_definition(
     MotionDatabase {
         entries: vec![MotionEntry {
             clip: Default::default(),
-            range: None,
+            ranges: Vec::new(),
             mirrored: false,
         }],
         rate: 30.0,

@@ -72,7 +72,7 @@ pub(crate) fn clip_of(seconds: usize, bones: impl IntoIterator<Item = usize>) ->
 fn entry_of(clip: &AssetEntry, range: Option<TimeRange>) -> MotionEntry {
     MotionEntry {
         clip: AssetHandle::weak(clip.id),
-        range,
+        ranges: range.into_iter().collect(),
         mirrored: false,
     }
 }
@@ -311,15 +311,15 @@ fn the_left_panels_edits_of_the_skeleton_entries_ranges_and_channels_are_saved()
         [
             MotionEntry {
                 clip: AssetHandle::weak(tab.run.id),
-                range: None,
+                ranges: Vec::new(),
                 mirrored: true,
             },
             MotionEntry {
                 clip: AssetHandle::weak(jog.id),
-                range: Some(TimeRange {
+                ranges: vec![TimeRange {
                     start: time_of_frame(3, 30.0),
                     end: time_of_frame(9, 30.0),
-                }),
+                }],
                 mirrored: false,
             },
         ]

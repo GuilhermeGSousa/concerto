@@ -49,15 +49,15 @@ fn definition() -> MotionDatabase {
         entries: vec![
             MotionEntry {
                 clip: AssetHandle::weak(AssetId::from_path("walk")),
-                range: None,
+                ranges: Vec::new(),
                 mirrored: false,
             },
             MotionEntry {
                 clip: AssetHandle::weak(AssetId::from_path("turn")),
-                range: Some(TimeRange {
+                ranges: vec![TimeRange {
                     start: 0.25,
                     end: 1.5,
-                }),
+                }],
                 mirrored: false,
             },
         ],
@@ -129,7 +129,7 @@ fn the_hash_follows_every_input_of_the_bake_but_the_top_level_channel_weights() 
             inputs.definition.entries[0].clip = AssetHandle::weak(AssetId::from_path("run"));
         }),
         change("an entry's range given", |inputs| {
-            inputs.definition.entries[0].range = Some(TimeRange::default());
+            inputs.definition.entries[0].ranges = vec![TimeRange::default()];
         }),
         change("an entry mirrored", |inputs| {
             inputs.definition.entries[0].mirrored = true;

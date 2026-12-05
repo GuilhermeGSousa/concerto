@@ -72,7 +72,7 @@ impl BakedStats {
             .clips()
             .enumerate()
             .map(|(index, clip)| {
-                let frames = database.frames_of_entry(index).unwrap_or(0);
+                let frames = database.frames_of_span(index).unwrap_or(0);
                 EntryStats {
                     clip: clip.id(),
                     frames,

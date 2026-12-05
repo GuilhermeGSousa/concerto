@@ -171,10 +171,10 @@ pub(crate) fn fixture() -> SceneFixture {
 pub(crate) fn entry(seconds: f32) -> MotionEntry {
     MotionEntry {
         clip: AssetHandle::weak(AssetId::new()),
-        range: Some(TimeRange {
+        ranges: vec![TimeRange {
             start: 0.0,
             end: seconds,
-        }),
+        }],
         mirrored: false,
     }
 }
@@ -290,7 +290,7 @@ fn install_alone_plays_a_definitions_preview_and_saves_and_discards_in_the_edito
         skeleton: AssetHandle::weak(skeleton.unwrap()),
         entries: vec![MotionEntry {
             clip: AssetHandle::weak(walk.unwrap()),
-            range: None,
+            ranges: Vec::new(),
             mirrored: false,
         }],
         ..Default::default()

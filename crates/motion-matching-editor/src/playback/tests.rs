@@ -66,7 +66,7 @@ fn skeleton() -> Skeleton {
 fn entry(range: Option<TimeRange>) -> MotionEntry {
     MotionEntry {
         clip: AssetHandle::weak(AssetId::new()),
-        range,
+        ranges: range.into_iter().collect(),
         mirrored: false,
     }
 }
@@ -195,8 +195,8 @@ struct Seek {
 #[test]
 fn a_seek_lands_on_the_entrys_frame_nearest_the_time_at_the_databases_speed_and_stays_inside_it() {
     let two = baked().database;
-    let first = two.ranges().unwrap().next().unwrap();
-    let second = two.ranges().unwrap().nth(1).unwrap();
+    let first = two.spans().unwrap().next().unwrap();
+    let second = two.spans().unwrap().nth(1).unwrap();
     let slow = baked_from(
         vec![entry(Some(TimeRange {
             start: 0.5,
@@ -341,7 +341,7 @@ fn a_scrub_seeks_the_derived_frames_of_the_selected_entry() {
         .expect("the definition derived a database")
         .database
         .clone();
-    let (entry, time) = database.clip_time(preview_frame(&tab)).unwrap();
-    assert_eq!(entry, 1);
-    assert!((1.0..1.5).contains(&time), "{time}");
+    let time = database.clip_time(preview_frame(&tab)).unwrap();
+    assert_eq!(time.span, 1);
+    assert!((1.0..1.5).contains(&time.seconds), "{time:?}");
 }

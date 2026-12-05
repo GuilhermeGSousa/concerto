@@ -93,15 +93,15 @@ fn encoded_definition() -> MotionDatabase {
         entries: vec![
             MotionEntry {
                 clip: AssetHandle::weak(AssetId::from_path("content/hero/walk.gasset")),
-                range: None,
+                ranges: Vec::new(),
                 mirrored: false,
             },
             MotionEntry {
                 clip: AssetHandle::weak(AssetId::from_path("content/hero/run.gasset")),
-                range: Some(TimeRange {
+                ranges: vec![TimeRange {
                     start: 0.5,
                     end: 1.5,
-                }),
+                }],
                 mirrored: true,
             },
         ],
@@ -164,5 +164,26 @@ fn content_asset(kind: &str, version: u32, fixture: &str) -> Vec<u8> {
 fn a_version_2_bake_is_rejected() {
     let bytes = content_asset(MotionDatabase::name(), 2, "MotionDatabase.v2.bin");
 
-    assert!(decode_content_asset::<MotionDatabase>(&bytes).is_err());
+    let error = decode_content_asset::<MotionDatabase>(&bytes).unwrap_err();
+
+    assert!(format!("{error:#}").contains("is a bake"), "{error:#}");
+}
+
+#[test]
+fn a_version_3_database_loads_with_each_range_as_a_list() {
+    let bytes = content_asset(MotionDatabase::name(), 3, "MotionDatabase.v3.bin");
+
+    let (_, database) = decode_content_asset::<MotionDatabase>(&bytes).expect("migrates");
+
+    assert!(database.entries[0].ranges.is_empty());
+    assert!(!database.entries[0].mirrored);
+    assert_eq!(
+        database.entries[1].ranges,
+        [TimeRange {
+            start: 0.5,
+            end: 1.5,
+        }]
+    );
+    assert!(database.entries[1].mirrored);
+    assert_eq!(database, encoded_definition());
 }
