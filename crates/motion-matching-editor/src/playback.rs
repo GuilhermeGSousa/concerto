@@ -38,7 +38,10 @@ use concerto_motion_matching_gizmos::{
     BakedFrame, MotionMatchingDraw, SIMULATION_WIDTH, channel_color,
 };
 
-use crate::{document::DefinitionDocument, panels::shown_index};
+use crate::{
+    document::{DefinitionDocument, Shown},
+    panels::shown_index,
+};
 
 /// A baked database with the skeleton and the clips it samples, as a preview plays it.
 #[derive(Clone)]
@@ -311,7 +314,7 @@ impl DefinitionDocument {
         let database = &self.playback.as_ref()?.database;
         database.frames_of_span(index)?;
         let baked = database.entries.get(index)?;
-        let entry = self.entries.get(index)?;
+        let entry = self.database.entries.get(index)?;
         (entry.clip.id() == baked.clip.id() && entry.mirrored == baked.mirrored).then_some(index)
     }
 
@@ -320,7 +323,7 @@ impl DefinitionDocument {
         values: Option<&InspectedValues>,
         shown: Option<&ShownValue>,
     ) -> Option<usize> {
-        let index = shown_index(values?, shown?)?.checked_sub(1)?;
+        let index = shown_index(values?, shown?)?.checked_sub(Shown::FIRST_CHANNEL_INDEX)?;
         let held = self.channels.get(index)?;
         let baked = self.playback.as_ref()?.database.channels.get(index)?;
         (held.type_name == baked.type_name()).then_some(index)
@@ -349,7 +352,7 @@ fn wanted_clip(state: &DefinitionDocument) -> Option<AssetId> {
     if state.playback.is_some() || state.derive_wanted || state.derive_job.is_some() {
         return None;
     }
-    Some(state.entries.get(state.selected_entry?)?.clip.id())
+    Some(state.database.entries.get(state.selected_entry?)?.clip.id())
 }
 
 fn deliver_clip(job: ClipJob, document: Entity, previews: &mut PreviewSignals) {
@@ -382,7 +385,7 @@ pub(crate) fn follow_playback(
         return;
     };
     for (document, mut state, values, shown) in documents.iter_mut() {
-        let skeleton = state.skeleton.id();
+        let skeleton = state.database.skeleton.id();
         if state
             .playback
             .as_ref()

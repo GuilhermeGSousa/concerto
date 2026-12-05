@@ -27,8 +27,9 @@ to open a clip in a tab lists that crate as well; see its
 
 ## The document
 
-`DefinitionDocument`, in the editor's world, holds the whole definition: the
-skeleton, the entries, a `DatabaseSettings` with the rate, the speed, the
+`DefinitionDocument`, in the editor's world, holds the whole definition: a
+`DatabaseEntries` with the skeleton and the entries, each entry a clip, its
+ranges in seconds and Mirrored, a `DatabaseSettings` with the rate, the speed, the
 simulation bone, the trajectory and the `mirror_axis`, `X` or `Z`, that
 mirrored entries are mirrored across, and one `HeldChannel` per channel, a live
 `FeatureChannel` under the type name a save writes back. It waits for the
@@ -36,12 +37,26 @@ preview, because a game's channel types are only in the preview's type registry.
 The preview `App` holds only the stage, and nothing edits in it. A second
 definition reuses the tab.
 
-Every value is published in `InspectedValues`: `Settings`, then one per channel,
-named by its type's short name and numbered from the second of a type
-(`BoneVelocities`, `BoneVelocities 2`), so MCP reaches each by its `target`. A
+Every value is published in `InspectedValues`: `Database`, `Settings`, then one
+per channel, named by its type's short name and numbered from the second of a
+type (`BoneVelocities`, `BoneVelocities 2`), so MCP reaches each by its `target`.
+`Database` is edited by the inspector's generic editors: the asset picker for
+the skeleton and for each entry's clip, **+** and **−** on the list of entries
+and on each entry's list of ranges, numeric `start` and `end` in seconds, and
+the Mirrored checkbox, which makes the derived database and its playback take
+the clip's poses through the mirror across `mirror_axis`. Over MCP that is
+`list_push` on `entries` or `entries.0.ranges`, `list_remove`, and
+`set_property` on `skeleton`, `entries.0.clip`, `entries.0.ranges.1.start` or
+`entries.0.mirrored`. **+** adds an entry with no clip or a range from 0 to 0;
+both save, and the derive that follows says in the status which entry or range
+it refused, such as `Derive failed: entry 1 has no clip`. An entry with no
+ranges bakes its whole clip. Nothing else reacts to an edit: the skeleton's
+bones and scene and the facts of each entry's clip are read again whenever the
+document holds a skeleton or a clip they were not read for. A
 channel's value finds its channel by a `ChannelId`, so a commit queued against a
 removed channel changes nothing, and can't land on the one that took its place.
-The inspector shows the one value `ShownValue` names, `Settings` at first. A
+The inspector shows the one value `ShownValue` names, `Settings` at first, and
+`Database` once an entry is clicked. A
 document opens with an empty `InspectedValues`, so a refused open or a failed
 preview keeps the inspector under the `inspector` host, with no card.
 
@@ -59,20 +74,18 @@ Discarding unsaved edits puts the document back as it was last read or saved.
 
 The `left` host scrolls and holds:
 
-- **Skeleton**: the asset picker, listing `Skeleton` assets, reading `None` with
-  no skeleton and `Missing` for one gone from the project. A skeleton that cannot
-  be read says why under the picker.
-- **Entries**: a row per entry with its clip's name, its range in seconds or
-  `Whole clip`, and Driven, `60 of 65`: 60 of the skeleton's 65 bones have a
-  channel in the clip. It uses the warning colour when that differs from the
-  clip's bones, so the clip names bones this skeleton does not have. Before the
-  clip has been read it reads `Reading…`, with no skeleton `No skeleton`, and for
-  a clip that cannot be read `Can't read`. A **Mirrored** checkbox ends the line:
-  it sets the entry's `mirrored`, so the derived database and its playback take
-  the clip's poses through the mirror across `mirror_axis`, and it is disabled when the
-  document is read-only. A click selects the entry, **+** opens
-  the asset picker over every clip and appends the pick as a whole clip, and **−**
-  removes the entry. The same clip can be listed twice, once mirrored, to give
+- A skeleton that cannot be read says why in a line at the top.
+- **Entries**: a row per entry with its clip's name, or `No clip`, then
+  `Whole clip`, `1 range` or `3 ranges`, and Driven, `60 of 65`: 60 of the
+  skeleton's 65 bones have a channel in the clip. It uses the warning colour
+  when that differs from the clip's bones, so the clip names bones this
+  skeleton does not have. Before the clip has been read it reads `Reading…`,
+  with no skeleton `No skeleton`, and for a clip that cannot be read
+  `Can't read`. A click selects the entry, which the timeline and the preview
+  follow, and shows `Database` in the inspector, where entries are added,
+  changed and removed. When an entry is removed the selection stays on the
+  entry at its index, moves to the last one when that is gone, and clears with
+  the last entry. The same clip can be listed twice, once mirrored, to give
   the database both sides of the motion.
 - **Settings**: a row that picks `Settings`.
 - **Channels**: a row per channel with its value's name. A click picks it, **−**
@@ -146,7 +159,7 @@ warning.
 preview has the same stage as a clip's. It shows the scene named `scene` in the
 skeleton's folder, read again whenever the skeleton changes, with its bones
 drawn by the `Skeleton` gizmo set to Always. A folder with no such scene leaves the
-stage empty, and a scene that cannot be read says why under the skeleton picker.
+stage empty, and a scene that cannot be read says why at the top of the left panel.
 
 The derive's worker also decodes what the database needs to play from the inputs
 it read: the skeleton and the clips of the definition as last saved, which may no

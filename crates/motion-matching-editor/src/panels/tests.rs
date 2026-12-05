@@ -5,7 +5,6 @@ use concerto_ecs::{
 };
 use concerto_editor::{
     asset_editor::EditorHosts,
-    asset_picker::AssetPickerMenu,
     hosted::testing::SceneFixture,
     name_menu::NameMenu,
     timeline::{FrameSpan, TimelineSelected, time_of_frame},
@@ -232,6 +231,7 @@ impl Tab {
             let state = state(f, document);
             state.facts_job.is_none()
                 && state
+                    .database
                     .entries
                     .iter()
                     .all(|entry| state.facts_of(entry.clip.id()).is_some())
@@ -257,33 +257,10 @@ impl Tab {
 }
 
 #[test]
-fn the_left_panels_edits_of_the_skeleton_entries_ranges_and_channels_are_saved() {
-    let mut f = fixture();
-    let rig = write_asset(
-        &mut f,
-        "content/other/rig.gasset",
-        &skeleton_of(&["Hips", "Spine", "Head"]),
-    );
-    let jog = write_asset(&mut f, "content/hero/jog.gasset", &clip_of(3, 0..3));
-    let mut tab = tab_with(f);
+fn a_range_dragged_on_the_timeline_and_the_left_panels_channel_edits_are_saved() {
+    let mut tab = tab_with(fixture());
     tab.until_read();
 
-    let picker = tab.panels().skeleton_button;
-    tab.click(picker);
-    let item = tab.item_in::<AssetPickerMenu>("rig");
-    tab.activate(item);
-    tab.f.frame();
-    tab.until_read();
-    let add = tab.panels().add_entry;
-    tab.click(add);
-    let item = tab.item_in::<AssetPickerMenu>("jog");
-    tab.activate(item);
-    tab.f.frame();
-    tab.until_read();
-    let remove = tab.panels().entry_rows[0].remove;
-    tab.clicked(remove);
-    let mirrored = tab.panels().entry_rows[0].mirrored;
-    tab.clicked(mirrored);
     let timeline = tab.panels().timeline;
     tab.f.world.trigger_on(
         timeline,
@@ -305,25 +282,14 @@ fn the_left_panels_edits_of_the_skeleton_entries_ranges_and_channels_are_saved()
     save(&mut tab.f, tab.document);
 
     let saved = read_definition(&tab.f.project_root, &tab.asset).unwrap();
-    assert_eq!(saved.skeleton.id(), rig.id);
     assert_eq!(
-        saved.entries,
-        [
-            MotionEntry {
-                clip: AssetHandle::weak(tab.run.id),
-                ranges: Vec::new(),
-                mirrored: true,
-            },
-            MotionEntry {
-                clip: AssetHandle::weak(jog.id),
-                ranges: vec![TimeRange {
-                    start: time_of_frame(3, 30.0),
-                    end: time_of_frame(9, 30.0),
-                }],
-                mirrored: false,
-            },
-        ]
+        saved.entries[0].ranges,
+        [TimeRange {
+            start: time_of_frame(3, 30.0),
+            end: time_of_frame(9, 30.0),
+        }]
     );
+    assert_eq!(saved.entries[1], entry_of(&tab.run, None));
     let channels: Vec<&str> = saved
         .channels
         .iter()

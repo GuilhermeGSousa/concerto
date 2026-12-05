@@ -22,8 +22,8 @@ use concerto_motion_matching::MotionDatabase;
 
 pub use derive::{BakedStats, ChannelStats, EntryStats};
 pub use document::{
-    ChannelId, DatabaseSettings, DefinitionDocument, HeldChannel, MotionDatabaseEditor,
-    read_definition,
+    ChannelId, DatabaseEntries, DatabaseSettings, DefinitionDocument, HeldChannel,
+    MotionDatabaseEditor, read_definition,
 };
 pub use facts::{EntryFacts, read_skeleton};
 pub use playback::{BakedPlayback, DatabaseProgress, SeekDatabase, ShowDatabase};

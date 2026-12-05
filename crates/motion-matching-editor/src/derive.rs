@@ -164,6 +164,10 @@ impl DeriveInput {
     }
 
     fn run_derive(self) -> anyhow::Result<Derived> {
+        let entries = &self.definition.entries;
+        if let Some(entry) = entries.iter().position(|entry| entry.clip.id().is_nil()) {
+            anyhow::bail!("entry {entry} has no clip");
+        }
         let root = ContentAssetRoot::Directory(self.root.clone());
         let ids = self.definition.derived_inputs();
         let inputs = pollster::block_on(DerivedInputs::read(&root, &self.assets, &ids))?;

@@ -38,7 +38,27 @@ use crate::{
     preview::database_preview,
 };
 
+const DATABASE: &str = "Database";
 const SETTINGS: &str = "Settings";
+
+/// A definition's skeleton and entries, as the inspector edits them.
+#[derive(Reflect, Clone, Debug, Default, PartialEq)]
+pub struct DatabaseEntries {
+    /// The skeleton the clips animate.
+    pub skeleton: AssetHandle<Skeleton>,
+    /// The clips to bake, in order.
+    pub entries: Vec<MotionEntry>,
+}
+
+impl DatabaseEntries {
+    /// The skeleton and entries `definition` holds.
+    pub fn of(definition: &MotionDatabase) -> Self {
+        Self {
+            skeleton: definition.skeleton.clone(),
+            entries: definition.entries.clone(),
+        }
+    }
+}
 
 /// A definition's settings that belong to no channel, as the inspector edits them.
 #[derive(Reflect, Clone, Debug, PartialEq)]
@@ -125,10 +145,8 @@ impl HeldChannel {
 /// Everything a definition's tab holds, its settings and channels included.
 #[derive(Component, Default)]
 pub struct DefinitionDocument {
-    /// The skeleton the clips animate.
-    pub skeleton: AssetHandle<Skeleton>,
-    /// The clips to bake, in order, as edited so far.
-    pub entries: Vec<MotionEntry>,
+    /// The skeleton and the entries as edited so far.
+    pub database: DatabaseEntries,
     /// The index of the entry selected in the panel, which the preview plays.
     pub selected_entry: Option<usize>,
     /// The settings as edited so far, or `None` before the definition has loaded.
@@ -157,7 +175,7 @@ pub struct DefinitionDocument {
 impl DefinitionDocument {
     /// What was read of `clip` against the definition's skeleton, once it has been.
     pub fn facts_of(&self, clip: AssetId) -> Option<&EntryFacts> {
-        let skeleton = self.skeleton.id();
+        let skeleton = self.database.skeleton.id();
         self.entry_facts
             .iter()
             .find(|facts| facts.clip == clip && facts.skeleton == skeleton)
@@ -169,8 +187,8 @@ impl DefinitionDocument {
             .clone()
             .context("The preview is not running, so the channels cannot be written")?;
         Ok(MotionDatabase {
-            skeleton: self.skeleton.clone(),
-            entries: self.entries.clone(),
+            skeleton: self.database.skeleton.clone(),
+            entries: self.database.entries.clone(),
             rate: settings.rate,
             speed: settings.speed,
             simulation: settings.simulation,
@@ -214,6 +232,29 @@ impl AssetEditor for MotionDatabaseEditor {
     }
 }
 
+/// Which of a definition's values the inspector shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Shown {
+    Database,
+    Settings,
+    Channel(ChannelId),
+}
+
+impl Shown {
+    pub(crate) const DATABASE_INDEX: usize = 0;
+    pub(crate) const SETTINGS_INDEX: usize = 1;
+    pub(crate) const FIRST_CHANNEL_INDEX: usize = 2;
+}
+
+fn database_value(document: Entity) -> Arc<dyn PropertyTarget> {
+    Arc::new(DocumentValue::<DefinitionDocument> {
+        name: DATABASE.to_owned(),
+        document,
+        read: Box::new(|state| Some(&state.database as _)),
+        edit: Box::new(|state| Some(&mut state.database as _)),
+    })
+}
+
 fn settings_value(document: Entity) -> Arc<dyn PropertyTarget> {
     Arc::new(DocumentValue::<DefinitionDocument> {
         name: SETTINGS.to_owned(),
@@ -241,7 +282,7 @@ fn channel_value(document: Entity, id: ChannelId, name: String) -> Arc<dyn Prope
 }
 
 fn channel_names(channels: &[HeldChannel], registry: &TypeRegistry) -> Vec<String> {
-    let mut seen = HashMap::from([(SETTINGS, 1)]);
+    let mut seen = HashMap::from([(DATABASE, 1), (SETTINGS, 1)]);
     channels
         .iter()
         .map(|channel| {
@@ -264,19 +305,26 @@ pub(crate) fn publish_values(
     document: Entity,
     state: &DefinitionDocument,
     registry: &TypeRegistry,
-    shown: Option<ChannelId>,
+    shown: Shown,
     cmd: &mut CommandQueue,
 ) {
     let names = channel_names(&state.channels, registry);
     let channels = state.channels.iter().zip(names);
-    let values: Vec<_> = std::iter::once(settings_value(document))
+    let values: Vec<_> = [database_value(document), settings_value(document)]
+        .into_iter()
         .chain(channels.map(|(channel, name)| channel_value(document, channel.id, name)))
         .collect();
-    let index = state
-        .channels
-        .iter()
-        .position(|channel| Some(channel.id) == shown)
-        .map_or(0, |index| index + 1);
+    let index = match shown {
+        Shown::Database => Shown::DATABASE_INDEX,
+        Shown::Settings => Shown::SETTINGS_INDEX,
+        Shown::Channel(id) => state
+            .channels
+            .iter()
+            .position(|channel| channel.id == id)
+            .map_or(Shown::SETTINGS_INDEX, |index| {
+                index + Shown::FIRST_CHANNEL_INDEX
+            }),
+    };
     let shown = ShownValue(values[index].clone());
     cmd.insert((InspectedValues(values), shown), document);
     cmd.trigger(RefreshInspector);
@@ -311,8 +359,7 @@ impl DefinitionDocument {
             .is_some()
             .then(|| DatabaseSettings::of(&definition));
         self.channels = channels.unwrap_or_default();
-        self.skeleton = definition.skeleton.clone();
-        self.entries = definition.entries.clone();
+        self.database = DatabaseEntries::of(&definition);
         self.selected_entry = (!definition.entries.is_empty()).then_some(0);
         self.entry_facts.clear();
         self.shown_skeleton = None;
@@ -377,7 +424,7 @@ pub(crate) fn load_definition(
         state.derive_wanted = true;
         previews.trigger(entity, ShowDatabase(None));
         if let Some(types) = types {
-            publish_values(entity, &state, &types.read(), None, &mut cmd);
+            publish_values(entity, &state, &types.read(), Shown::Settings, &mut cmd);
         }
         document.finish_request(&asset, Ok(()));
     }
@@ -411,7 +458,7 @@ pub(crate) fn restore_discarded_edits(
     state.hold_definition(definition, channels);
     state.derive_wanted = true;
     if let Some(types) = types {
-        publish_values(document, &state, &types.read(), None, &mut cmd);
+        publish_values(document, &state, &types.read(), Shown::Settings, &mut cmd);
     }
 }
 

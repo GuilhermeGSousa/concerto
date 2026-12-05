@@ -1,3 +1,4 @@
+mod database;
 mod graph;
 
 use std::{
@@ -406,6 +407,7 @@ fn a_definitions_values_are_reached_by_name_saved_as_written_and_discarded_back_
     assert_eq!(
         value_names(&f, document),
         [
+            "Database",
             "Settings",
             "BonePositions",
             "BoneVelocities",

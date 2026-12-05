@@ -1,6 +1,5 @@
 use std::sync::Arc;
 
-use concerto_animation::clip::AnimationClip;
 use concerto_animation_editor::ClipFacts;
 use concerto_color::Color;
 use concerto_ecs::{
@@ -13,9 +12,7 @@ use concerto_ecs::{
 };
 use concerto_editor::{
     asset_editor::{EditorDocument, EditorHosts, Unsaved},
-    asset_picker::{
-        AssetPickerMenu, asset_name, open_asset_menu, picker_button, picker_caret, picker_label,
-    },
+    asset_picker::asset_name,
     fonts::{self, MEDIUM, button_icon, glyph},
     hosted::HostedApp,
     inspector::{InspectedValues, ShownValue},
@@ -23,14 +20,12 @@ use concerto_editor::{
     preview::PreviewFailed,
     timeline::{FrameSpan, Timeline, TimelineSelected, frame_at, time_of_frame},
 };
-use concerto_foundation::assets::{Asset, AssetId, handle::AssetHandle, registry::AssetRegistry};
-use concerto_mesh::Skeleton;
+use concerto_foundation::assets::registry::AssetRegistry;
 use concerto_motion_matching::{MotionEntry, ReflectFeatureChannel, TimeRange};
 use concerto_reflect::TypeRegistry;
 use concerto_ui::elements::{Label, Listening, Pressable, Text, prelude::*};
 use concerto_ui::{
     anchor::UIAnchoredPanel,
-    checkbox::{UICheckbox, UICheckboxChanged},
     interaction::{Interactable, UIClick, UIDisabled, UIInteractionStyle},
     items::UIItemActivated,
     node::{FlexDirection, UILayout, UINode, UIRect},
@@ -43,7 +38,7 @@ use concerto_window::input::MouseButton;
 
 use crate::{
     derive::BakedStats,
-    document::{ChannelId, DefinitionDocument, HeldChannel, publish_values},
+    document::{ChannelId, DefinitionDocument, HeldChannel, Shown, publish_values},
     facts::EntryFacts,
     playback::scrub_entry,
 };
@@ -52,17 +47,13 @@ const TITLE_HEIGHT: f32 = 16.0;
 const ROW_PADDING: f32 = 4.0;
 const STAT_HEIGHT: f32 = 16.0;
 const STATS_MAX_HEIGHT: f32 = 160.0;
-const CHECKBOX_SIZE: f32 = 12.0;
 
 #[derive(Component)]
 pub(crate) struct DefinitionPanels {
     view: Entity,
     content: Entity,
-    skeleton: Entity,
-    skeleton_button: Entity,
     skeleton_error: Entity,
     entries: Entity,
-    add_entry: Entity,
     entry_rows: Vec<EntryWidgets>,
     settings: Entity,
     channels: Entity,
@@ -80,8 +71,6 @@ struct EntryWidgets {
     name: Entity,
     range: Entity,
     driven: Entity,
-    mirrored: Entity,
-    remove: Entity,
 }
 
 struct ChannelWidgets {
@@ -99,11 +88,8 @@ struct InspectorPanel {
 struct LeftPanel {
     view: Entity,
     content: Entity,
-    skeleton: Entity,
-    skeleton_button: Entity,
     skeleton_error: Entity,
     entries: Entity,
-    add_entry: Entity,
     settings: Entity,
     channels: Entity,
     add_channel: Entity,
@@ -111,13 +97,24 @@ struct LeftPanel {
 
 impl DefinitionDocument {
     fn selected_facts(&self) -> Option<&ClipFacts> {
-        let entry = self.entries.get(self.selected_entry?)?;
+        let entry = self.database.entries.get(self.selected_entry?)?;
         self.facts_of(entry.clip.id())?.read.as_ref().ok()
     }
 
-    fn shown_channel(&self, values: &InspectedValues, shown: &ShownValue) -> Option<ChannelId> {
-        let channel = shown_index(values, shown)?.checked_sub(1)?;
-        self.channels.get(channel).map(|channel| channel.id)
+    fn shown(&self, values: &InspectedValues, shown: &ShownValue) -> Shown {
+        match shown_index(values, shown) {
+            Some(Shown::DATABASE_INDEX) => Shown::Database,
+            Some(index) => index
+                .checked_sub(Shown::FIRST_CHANNEL_INDEX)
+                .and_then(|channel| self.channels.get(channel))
+                .map_or(Shown::Settings, |channel| Shown::Channel(channel.id)),
+            None => Shown::Settings,
+        }
+    }
+
+    fn clamped_selection(&self) -> Option<usize> {
+        let last = self.database.entries.len().checked_sub(1)?;
+        Some(self.selected_entry.unwrap_or(0).min(last))
     }
 
     fn wanted_channel_rows(
@@ -126,7 +123,12 @@ impl DefinitionDocument {
         values: Option<&InspectedValues>,
     ) -> Vec<(Option<ChannelId>, String)> {
         if hosted {
-            let names = values.map_or(&[][..], |values| values.0.get(1..).unwrap_or_default());
+            let names = values.map_or(&[][..], |values| {
+                values
+                    .0
+                    .get(Shown::FIRST_CHANNEL_INDEX..)
+                    .unwrap_or_default()
+            });
             self.channels
                 .iter()
                 .zip(names)
@@ -168,8 +170,8 @@ fn select_range(document: Entity) -> Listener<TimelineSelected> {
             return;
         };
         let ranges = vec![range];
-        if state.entries[index].ranges != ranges {
-            state.entries[index].ranges = ranges;
+        if state.database.entries[index].ranges != ranges {
+            state.database.entries[index].ranges = ranges;
             cmd.insert(Unsaved, document);
         }
     })
@@ -177,160 +179,23 @@ fn select_range(document: Entity) -> Listener<TimelineSelected> {
 }
 
 fn select_entry(document: Entity, index: usize) -> Listener<UIClick> {
-    (move |on: On<UIClick>, mut documents: Query<&mut DefinitionDocument>| {
-        if on.signal().button != MouseButton::Left {
-            return;
-        }
-        if let Some(mut state) = documents.get_entity_mut(document)
-            && state.selected_entry != Some(index)
-        {
-            state.selected_entry = Some(index);
-        }
-    })
-    .into_listener()
-}
-
-fn selection_after_removal(selected: usize, removed: usize, left: usize) -> Option<usize> {
-    if left == 0 {
-        None
-    } else if selected > removed {
-        Some(selected - 1)
-    } else {
-        Some(selected.min(left - 1))
-    }
-}
-
-fn remove_entry(document: Entity, index: usize) -> Listener<UIClick> {
     (move |on: On<UIClick>,
-           mut documents: Query<&mut DefinitionDocument>,
+           mut documents: Query<(&mut DefinitionDocument, Option<&InspectedValues>)>,
            mut cmd: CommandQueue| {
         if on.signal().button != MouseButton::Left {
             return;
         }
-        let Some(mut state) = documents.get_entity_mut(document) else {
+        let Some((mut state, values)) = documents.get_entity_mut(document) else {
             return;
         };
-        if index < state.entries.len() {
-            state.entries.remove(index);
-            let left = state.entries.len();
-            state.selected_entry = state
-                .selected_entry
-                .and_then(|selected| selection_after_removal(selected, index, left));
-            cmd.insert(Unsaved, document);
+        if state.selected_entry != Some(index) {
+            state.selected_entry = Some(index);
+        }
+        if let Some(value) = values.and_then(|values| values.0.get(Shown::DATABASE_INDEX)) {
+            cmd.insert(ShownValue(value.clone()), document);
         }
     })
     .into_listener()
-}
-
-fn toggle_mirrored(document: Entity, index: usize) -> Listener<UICheckboxChanged> {
-    (move |on: On<UICheckboxChanged>,
-           mut documents: Query<&mut DefinitionDocument>,
-           mut cmd: CommandQueue| {
-        let checked = on.signal().checked;
-        if let Some(mut state) = documents.get_entity_mut(document)
-            && let Some(entry) = state.entries.get(index)
-            && entry.mirrored != checked
-        {
-            state.entries[index].mirrored = checked;
-            cmd.insert(Unsaved, document);
-        }
-    })
-    .into_listener()
-}
-
-fn toggle_skeleton_picker(document: Entity) -> Listener<UIClick> {
-    (move |on: On<UIClick>,
-           documents: Query<&DefinitionDocument>,
-           mut menus: Query<(Entity, &mut AssetPickerMenu, &mut UIAnchoredPanel)>,
-           assets: Res<AssetRegistry>,
-           theme: Res<UITheme>,
-           mut cmd: CommandQueue| {
-        if on.signal().button != MouseButton::Left {
-            return;
-        }
-        let current = documents
-            .get_entity(document)
-            .map(|state| state.skeleton.id());
-        open_asset_menu(
-            on.entity(),
-            Skeleton::name(),
-            None,
-            current,
-            pick_skeleton(document),
-            &mut menus,
-            &assets,
-            &theme,
-            &mut cmd,
-        );
-    })
-    .into_listener()
-}
-
-fn pick_skeleton(document: Entity) -> impl Fn(AssetId) -> Listener<UIItemActivated> {
-    move |id| {
-        (move |_: On<UIItemActivated>,
-               mut menus: Query<&mut UIAnchoredPanel, With<AssetPickerMenu>>,
-               mut documents: Query<&mut DefinitionDocument>,
-               mut cmd: CommandQueue| {
-            for mut panel in menus.iter_mut() {
-                panel.open = false;
-            }
-            if let Some(mut state) = documents.get_entity_mut(document)
-                && state.skeleton.id() != id
-            {
-                state.skeleton = AssetHandle::weak(id);
-                cmd.insert(Unsaved, document);
-            }
-        })
-        .into_listener()
-    }
-}
-
-fn toggle_clip_picker(document: Entity) -> Listener<UIClick> {
-    (move |on: On<UIClick>,
-           mut menus: Query<(Entity, &mut AssetPickerMenu, &mut UIAnchoredPanel)>,
-           assets: Res<AssetRegistry>,
-           theme: Res<UITheme>,
-           mut cmd: CommandQueue| {
-        if on.signal().button != MouseButton::Left {
-            return;
-        }
-        open_asset_menu(
-            on.entity(),
-            AnimationClip::name(),
-            None,
-            None,
-            pick_clip(document),
-            &mut menus,
-            &assets,
-            &theme,
-            &mut cmd,
-        );
-    })
-    .into_listener()
-}
-
-fn pick_clip(document: Entity) -> impl Fn(AssetId) -> Listener<UIItemActivated> {
-    move |id| {
-        (move |_: On<UIItemActivated>,
-               mut menus: Query<&mut UIAnchoredPanel, With<AssetPickerMenu>>,
-               mut documents: Query<&mut DefinitionDocument>,
-               mut cmd: CommandQueue| {
-            for mut panel in menus.iter_mut() {
-                panel.open = false;
-            }
-            if let Some(mut state) = documents.get_entity_mut(document) {
-                state.entries.push(MotionEntry {
-                    clip: AssetHandle::weak(id),
-                    ranges: Vec::new(),
-                    mirrored: false,
-                });
-                state.selected_entry = Some(state.entries.len() - 1);
-                cmd.insert(Unsaved, document);
-            }
-        })
-        .into_listener()
-    }
 }
 
 fn pick_value(document: Entity, index: usize) -> Listener<UIClick> {
@@ -386,9 +251,10 @@ fn remove_channel(document: Entity, id: ChannelId) -> Listener<UIClick> {
         let Some(index) = state.channels.iter().position(|channel| channel.id == id) else {
             return;
         };
-        let shown = state
-            .shown_channel(values, shown)
-            .filter(|shown| *shown != id);
+        let shown = match state.shown(values, shown) {
+            Shown::Channel(shown) if shown == id => Shown::Settings,
+            shown => shown,
+        };
         state.channels.remove(index);
         publish_values(document, &state, &types.read(), shown, &mut cmd);
         cmd.insert(Unsaved, document);
@@ -444,7 +310,7 @@ fn pick_channel(document: Entity, name: String) -> Listener<UIItemActivated> {
         let types = types.read();
         match HeldChannel::empty(&name, &types) {
             Ok(channel) => {
-                let shown = state.shown_channel(values, shown);
+                let shown = state.shown(values, shown);
                 state.channels.push(channel);
                 publish_values(document, &state, &types, shown, &mut cmd);
                 cmd.insert(Unsaved, document);
@@ -511,19 +377,14 @@ impl LeftPanel {
         ));
         let content_entity = content.entity();
 
-        content.add_child(title(theme, "Skeleton"));
-        let mut row = content.spawn_child(theme.row().fixed());
-        let mut button =
-            row.spawn_child(picker_button(theme).on_click(toggle_skeleton_picker(document)));
-        let skeleton_button = button.entity();
-        let skeleton = button.spawn_child(picker_label(theme)).entity();
-        button.add_child(picker_caret(theme));
         let skeleton_error = content
             .spawn_child(theme.label("").color(theme.error).hidden().fixed())
             .entity();
 
-        let (add_entry, entries) =
-            section(&mut content, "Entries", toggle_clip_picker(document), theme);
+        content.add_child(title(theme, "Entries"));
+        let entries = content
+            .spawn_child(theme.column().fixed().gap(theme.spacing_xs))
+            .entity();
 
         let mut settings = content.spawn_child(
             theme
@@ -531,7 +392,7 @@ impl LeftPanel {
                 .row()
                 .height(UIValue::Px(theme.control_height))
                 .padding(UIRect::axes(0.0, ROW_PADDING))
-                .on_click(pick_value(document, 0)),
+                .on_click(pick_value(document, Shown::SETTINGS_INDEX)),
         );
         let settings_entity = settings.entity();
         settings.add_child(theme.label("Settings").font_size(theme.font_size_sm).grow());
@@ -550,11 +411,8 @@ impl LeftPanel {
         LeftPanel {
             view: view_entity,
             content: content_entity,
-            skeleton,
-            skeleton_button,
             skeleton_error,
             entries,
-            add_entry,
             settings: settings_entity,
             channels,
             add_channel,
@@ -569,18 +427,15 @@ impl EntryWidgets {
         index: usize,
         theme: &UITheme,
     ) -> Self {
-        let mut row = list.spawn_child(theme.row().fixed().gap(theme.spacing_xs));
-        let mut select = row.spawn_child(
+        let mut select = list.spawn_child(
             theme
                 .pressable()
                 .column()
-                .grow()
-                .shrink(1.0)
-                .min_width(UIValue::Px(0.0))
+                .fixed()
                 .padding(UIRect::axes(2.0, ROW_PADDING))
                 .on_click(select_entry(document, index)),
         );
-        let select_entity = select.entity();
+        let row = select.entity();
         let name = select
             .spawn_child(theme.label("").font_size(theme.font_size_sm).single_line())
             .entity();
@@ -600,46 +455,11 @@ impl EntryWidgets {
         let driven = facts
             .spawn_child(theme.label("").small().no_wrap())
             .entity();
-        let mirrored = facts
-            .spawn_child(
-                theme
-                    .checkbox("", false)
-                    .size(UIValue::Px(CHECKBOX_SIZE), UIValue::Px(CHECKBOX_SIZE))
-                    .padding(0.0)
-                    .margin(UIRect {
-                        left: theme.spacing_sm,
-                        ..UIRect::all(0.0)
-                    })
-                    .radius_sm()
-                    .fixed()
-                    .on_change(toggle_mirrored(document, index)),
-            )
-            .entity();
-        facts.add_child(
-            theme
-                .label("Mirrored")
-                .small()
-                .muted()
-                .no_wrap()
-                .margin(UIRect {
-                    left: theme.spacing_xs,
-                    ..UIRect::all(0.0)
-                }),
-        );
-        let remove = row
-            .spawn_child(icon_button(
-                theme,
-                glyph::MINUS,
-                remove_entry(document, index),
-            ))
-            .entity();
         EntryWidgets {
-            row: select_entity,
+            row,
             name,
             range,
             driven,
-            mirrored,
-            remove,
         }
     }
 }
@@ -674,7 +494,7 @@ impl ChannelWidgets {
                 .min_width(UIValue::Px(0.0))
                 .height(UIValue::Px(theme.control_height))
                 .padding(UIRect::axes(0.0, ROW_PADDING))
-                .on_click(pick_value(document, index + 1)),
+                .on_click(pick_value(document, index + Shown::FIRST_CHANNEL_INDEX)),
         );
         let select_entity = select.entity();
         select.add_child(label);
@@ -752,11 +572,8 @@ pub(crate) fn build_definition_panels(
             DefinitionPanels {
                 view: left.view,
                 content: left.content,
-                skeleton: left.skeleton,
-                skeleton_button: left.skeleton_button,
                 skeleton_error: left.skeleton_error,
                 entries: left.entries,
-                add_entry: left.add_entry,
                 entry_rows: Vec::new(),
                 settings: left.settings,
                 channels: left.channels,
@@ -773,11 +590,21 @@ pub(crate) fn build_definition_panels(
     }
 }
 
-fn range_line(range: Option<TimeRange>) -> String {
-    range.map_or_else(
-        || "Whole clip".to_owned(),
-        |range| format!("{:.2} to {:.2} s", range.start, range.end),
-    )
+fn ranges_line(ranges: usize) -> String {
+    match ranges {
+        0 => "Whole clip".to_owned(),
+        1 => "1 range".to_owned(),
+        ranges => format!("{ranges} ranges"),
+    }
+}
+
+fn clip_line(assets: &AssetRegistry, entry: &MotionEntry) -> String {
+    let clip = entry.clip.id();
+    if clip.is_nil() {
+        "No clip".to_owned()
+    } else {
+        asset_name(assets, clip)
+    }
 }
 
 fn driven_line(facts: Option<&EntryFacts>, skeleton: bool, theme: &UITheme) -> (String, Color) {
@@ -944,14 +771,6 @@ fn write_disabled(
     }
 }
 
-fn write_checked(checkboxes: &mut Query<&mut UICheckbox>, entity: Entity, checked: bool) {
-    if let Some(mut checkbox) = checkboxes.get_entity_mut(entity)
-        && checkbox.checked != checked
-    {
-        checkbox.checked = checked;
-    }
-}
-
 fn channel_rows_match(rows: &[ChannelWidgets], wanted: &[(Option<ChannelId>, String)]) -> bool {
     rows.len() == wanted.len()
         && rows
@@ -991,28 +810,26 @@ pub(crate) fn sync_definition_panels(
     mut documents: Query<(
         Entity,
         &EditorDocument,
-        &DefinitionDocument,
+        &mut DefinitionDocument,
         &mut DefinitionPanels,
         Option<&HostedApp>,
     )>,
     mut timelines: Query<&mut Timeline>,
     mut texts: Query<&mut UIText>,
     mut nodes: Query<&mut UINode>,
-    mut checkboxes: Query<&mut UICheckbox>,
     mut styles: Query<&mut UIInteractionStyle>,
     disabled: Query<&UIDisabled>,
     assets: Res<AssetRegistry>,
     theme: Res<UITheme>,
     mut cmd: CommandQueue,
 ) {
-    for (entity, document, state, mut panels, hosted) in documents.iter_mut() {
+    for (entity, document, mut state, mut panels, hosted) in documents.iter_mut() {
         let read_only = hosted.is_none() || state.loaded.is_none();
+        let selected = state.clamped_selection();
+        if state.selected_entry != selected {
+            state.selected_entry = selected;
+        }
 
-        write_text(
-            &mut texts,
-            panels.skeleton,
-            &asset_name(&assets, state.skeleton.id()),
-        );
         let error = state
             .shown_skeleton
             .as_ref()
@@ -1037,42 +854,28 @@ pub(crate) fn sync_definition_panels(
             panels.shown_stats = state.stats.clone();
         }
 
-        if panels.entry_rows.len() != state.entries.len() {
+        let entries = &state.database.entries;
+        if panels.entry_rows.len() != entries.len() {
             let mut list = cmd.entity(panels.entries).despawn_children();
-            let rows = (0..state.entries.len())
+            let rows = (0..entries.len())
                 .map(|index| EntryWidgets::spawn_entry_row(&mut list, entity, index, &theme))
                 .collect();
             panels.entry_rows = rows;
         }
-        for (index, (row, entry)) in panels.entry_rows.iter().zip(&state.entries).enumerate() {
-            let clip = entry.clip.id();
-            write_text(&mut texts, row.name, &asset_name(&assets, clip));
-            write_text(
-                &mut texts,
-                row.range,
-                &range_line(entry.ranges.first().copied()),
-            );
-            let (driven, color) =
-                driven_line(state.facts_of(clip), !state.skeleton.id().is_nil(), &theme);
+        let skeleton = !state.database.skeleton.id().is_nil();
+        for (index, (row, entry)) in panels.entry_rows.iter().zip(entries).enumerate() {
+            write_text(&mut texts, row.name, &clip_line(&assets, entry));
+            write_text(&mut texts, row.range, &ranges_line(entry.ranges.len()));
+            let (driven, color) = driven_line(state.facts_of(entry.clip.id()), skeleton, &theme);
             write_text(&mut texts, row.driven, &driven);
             write_color(&mut texts, row.driven, color);
-            write_checked(&mut checkboxes, row.mirrored, entry.mirrored);
-            write_selected(
-                &mut styles,
-                &theme,
-                row.row,
-                state.selected_entry == Some(index),
-            );
-            write_disabled(&disabled, &mut cmd, row.remove, read_only);
-            write_disabled(&disabled, &mut cmd, row.mirrored, read_only);
+            write_selected(&mut styles, &theme, row.row, selected == Some(index));
         }
 
         if let Some(mut timeline) = timelines.get_entity_mut(panels.timeline) {
             let facts = state.selected_facts();
             let rate = facts.and_then(|facts| facts.rate);
-            let entry = state
-                .selected_entry
-                .and_then(|index| state.entries.get(index));
+            let entry = selected.and_then(|index| entries.get(index));
             let shown = Timeline {
                 duration: facts.map_or(0.0, |facts| facts.duration),
                 rate,
@@ -1088,12 +891,7 @@ pub(crate) fn sync_definition_panels(
             }
         }
 
-        for button in [
-            panels.skeleton_button,
-            panels.add_entry,
-            panels.add_channel,
-            panels.settings,
-        ] {
+        for button in [panels.add_channel, panels.settings] {
             write_disabled(&disabled, &mut cmd, button, read_only);
         }
     }
@@ -1121,9 +919,15 @@ pub(crate) fn sync_channel_rows(
         let shown = values
             .zip(shown)
             .and_then(|(values, shown)| shown_index(values, shown));
-        write_selected(&mut styles, &theme, panels.settings, shown == Some(0));
+        write_selected(
+            &mut styles,
+            &theme,
+            panels.settings,
+            shown == Some(Shown::SETTINGS_INDEX),
+        );
         for (index, row) in panels.channel_rows.iter().enumerate() {
-            write_selected(&mut styles, &theme, row.row, shown == Some(index + 1));
+            let value = index + Shown::FIRST_CHANNEL_INDEX;
+            write_selected(&mut styles, &theme, row.row, shown == Some(value));
         }
     }
 }
