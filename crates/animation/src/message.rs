@@ -3,7 +3,7 @@ use std::any::{Any, TypeId};
 use concerto_ecs::{
     Entity, Query, Res,
     reflect::AppTypeRegistry,
-    signal::{On, Signal},
+    signal::{EntitySignal, On, Signal},
 };
 use concerto_foundation::assets::handle::AssetHandle;
 use concerto_name::Name;
@@ -36,6 +36,17 @@ pub struct ClipEnded {
 }
 
 impl AnimationMessage for ClipEnded {}
+
+/// Raised by a [`StandingNode`](crate::node::StandingNode) once the pose it passes through stands, once per entry into its state, and triggered on the character.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
+#[reflect(Default)]
+pub struct Stood;
+
+impl Signal for Stood {}
+
+impl EntitySignal for Stood {}
+
+impl AnimationMessage for Stood {}
 
 #[derive(Clone, Copy)]
 pub(crate) struct ReflectAnimationMessage;

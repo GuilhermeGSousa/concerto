@@ -259,7 +259,7 @@ pub fn model_pose(skeleton: &Skeleton, local: &[JointPose]) -> Vec<Transform> {
 }
 
 fn check_window(name: &'static str, window: usize) -> Result<(), BakeError> {
-    if window.is_multiple_of(2) || window <= 3 {
+    if window != 1 && (window.is_multiple_of(2) || window <= 3) {
         return Err(BakeError::InvalidWindow { name, window });
     }
     Ok(())
@@ -418,8 +418,8 @@ impl SimulationBoneSettings {
     ///
     /// # Errors
     ///
-    /// Returns [`BakeError::InvalidWindow`] for a smoothing window that is even
-    /// or not greater than 3, and [`BakeError::MissingJoint`] when the skeleton
+    /// Returns [`BakeError::InvalidWindow`] for a smoothing window other than 1
+    /// that is even or not greater than 3, and [`BakeError::MissingJoint`] when the skeleton
     /// lacks the position or facing joint.
     ///
     /// # Panics
@@ -437,6 +437,7 @@ impl SimulationBoneSettings {
         if model_poses.is_empty() {
             return Ok(Vec::new());
         }
+        let rest = model_pose(skeleton, &skeleton.rest_pose)[facing_joint].rotation;
 
         let xs: Vec<f32> = model_poses
             .iter()
@@ -451,8 +452,7 @@ impl SimulationBoneSettings {
 
         let mut yaws: Vec<f32> = Vec::with_capacity(model_poses.len());
         for pose in model_poses {
-            let direction = pose[facing_joint].rotation * self.facing_axis.vector();
-            let flat = Vec3::new(direction.x, 0.0, direction.z);
+            let flat = self.facing.direction(pose[facing_joint].rotation, rest);
             let previous = yaws.last().copied();
             let yaw = if flat.length() > 1e-6 {
                 let mut yaw = flat.x.atan2(flat.z);

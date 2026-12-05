@@ -10,8 +10,9 @@ use concerto_name::{Name, name};
 use concerto_physics::physics_state::PhysicsState;
 use concerto_physics::ragdoll::RagdollId;
 use concerto_ragdoll::{
-    BalanceNode, BalanceSettings, BodyHit, LimpNode, RagdollBody, ShotNode, ShotSettings,
-    messages::{Shot, Steadied, Toppled},
+    BalanceNode, BalanceSettings, BodyHit, BodySense, LimpNode, RagdollBody, ShotNode,
+    ShotSettings,
+    messages::{Rested, Shot, Steadied, Toppled},
     testing::humanoid_skeleton,
 };
 use glam::Vec3;
@@ -28,6 +29,7 @@ struct Bullet {
 #[derive(Debug)]
 struct Answered {
     entries: Vec<Name>,
+    rested: Vec<bool>,
     animated: bool,
     chest: Vec3,
     bend: f32,
@@ -73,7 +75,10 @@ fn shooting_graph(server: &AssetServer, node: ShotNode) -> AnimationGraph {
     let steady = server.add(AnimationGraph::from_node(AnimationClipNode::new(
         clip.clone(),
     )));
-    let fallen = server.add(over_clip(LimpNode::default(), &clip));
+    let fallen = server.add(over_clip(LimpNode::default().with_rest_seconds(0.5), &clip));
+    let up = server.add(AnimationGraph::from_node(AnimationClipNode::new(
+        clip.clone(),
+    )));
     AnimationGraph::from_node(
         AnimationStateMachine::from_initial_state(name!("walk"), walk, |to| {
             to.to(
@@ -95,16 +100,29 @@ fn shooting_graph(server: &AssetServer, node: ShotNode) -> AnimationGraph {
             );
         })
         .state(name!("steady"), steady, |_| {})
-        .state(name!("fallen"), fallen, |_| {})
+        .state(name!("fallen"), fallen, |to| {
+            to.to(
+                name!("up"),
+                AnimationFSMTrigger::on_message::<Rested>(),
+                0.0,
+            );
+        })
+        .state(name!("up"), up, |to| {
+            to.to(
+                name!("shot"),
+                AnimationFSMTrigger::on_message::<Shot>(),
+                0.0,
+            );
+        })
         .build(),
     )
 }
 
 fn shot(bullets: &[Bullet]) -> Answered {
-    shot_with(ShotNode::default(), bullets)
+    shot_with(ShotNode::default(), bullets, &[])
 }
 
-fn shot_with(node: ShotNode, bullets: &[Bullet]) -> Answered {
+fn shot_with(node: ShotNode, bullets: &[Bullet], again: &[Bullet]) -> Answered {
     let mut stage = Stage::graphed(move |server| shooting_graph(server, node));
     stage.run(10);
     let start = stage.part("pelvis");
@@ -117,8 +135,27 @@ fn shot_with(node: ShotNode, bullets: &[Bullet]) -> Answered {
     let mut chest = Vec3::ZERO;
     let mut bend = 0.0_f32;
     let mut early = Vec3::ZERO;
-    for frame in 0..240 {
+    let mut rested = Vec::new();
+    let mut up_frame = None;
+    for frame in 0..360 {
+        let before = stage.entries().len();
         stage.run(1);
+        if stage.entries().len() > before && stage.entries().last() == Some(&name!("up")) {
+            let at_rest = stage
+                .app
+                .main()
+                .world()
+                .get_component_for_entity::<BodySense>(stage.character)
+                .unwrap()
+                .at_rest;
+            rested.push(at_rest);
+            up_frame.get_or_insert(frame);
+        }
+        if up_frame.is_some_and(|up| frame == up + 30) {
+            for bullet in again {
+                shoot(&mut stage, bullet);
+            }
+        }
         let pelvis = stage.part("pelvis");
         lowest = lowest.min(pelvis.y);
         if frame < 30 {
@@ -141,6 +178,7 @@ fn shot_with(node: ShotNode, bullets: &[Bullet]) -> Answered {
     stage.run(2);
     Answered {
         entries: stage.entries().to_vec(),
+        rested,
         animated: stage.animated(),
         chest,
         bend,
@@ -167,6 +205,7 @@ fn a_shot_body_gives_at_the_wound_and_balances() {
     let unyielding = shot_with(
         ShotNode::default().with_settings(ShotSettings::default().with_slack(1.0)),
         &[bullet("spine_03", 40.0)],
+        &[],
     );
     assert!(
         chest.bend > unyielding.bend * 1.2,
@@ -185,12 +224,33 @@ fn a_shot_body_gives_at_the_wound_and_balances() {
     let heavy = shot(&[bullet("spine_03", 300.0)]);
     assert_eq!(
         heavy.entries,
-        [name!("walk"), name!("shot"), name!("fallen")],
-        "a shot the body cannot take ends the reaction fallen, once and for good: {heavy:?}"
+        [name!("walk"), name!("shot"), name!("fallen"), name!("up")],
+        "a shot the body cannot take ends the reaction fallen, and a fallen body gets up once it rests: {heavy:?}"
+    );
+    assert_eq!(
+        heavy.rested,
+        [true],
+        "the body gets up only once it has been at rest: {heavy:?}"
     );
     assert!(
         heavy.lowest < 0.3,
         "a shot the body cannot take puts it on the ground: {heavy:?}"
+    );
+
+    let twice = shot_with(
+        ShotNode::default(),
+        &[bullet("spine_03", 300.0)],
+        &[bullet("spine_03", 300.0)],
+    );
+    assert_eq!(
+        twice.entries[3..],
+        [name!("up"), name!("shot"), name!("fallen"), name!("up")],
+        "a body shot down a second time falls and gets up again: {twice:?}"
+    );
+    assert_eq!(
+        twice.rested,
+        [true, true],
+        "the second fall also waits for rest: {twice:?}"
     );
 
     let left = shot(&[bullet("thigh_l", 20.0)]);

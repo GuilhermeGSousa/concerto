@@ -41,14 +41,18 @@ pub use channel::{
 };
 pub use database::{BakeError, BakedDatabase, MotionDatabase};
 pub use definition::{
-    JointAxis, MirrorAxis, MotionEntry, SimulationBoneSettings, TimeRange, TrajectorySettings,
+    JointAxis, MirrorAxis, MotionEntry, SimulationBoneSettings, SimulationFacing, TimeRange,
+    TrajectorySettings,
 };
-pub use displacement::{Adjustment, CharacterDisplacement, CharacterLink, Clamp, Synchronization};
+pub use displacement::{
+    Adjustment, CharacterDisplacement, CharacterLink, Clamp, DataFactor, Synchronization,
+};
 pub use features::{
-    reference_channels, BonePositions, BoneVelocities, TrajectoryDirections, TrajectoryPositions,
+    reference_channels, BoneDirections, BonePositions, BoneVelocities, TrajectoryDirections,
+    TrajectoryPositions,
 };
-pub use node::MotionMatchingNode;
+pub use node::{MatchMode, MotionMatchingNode};
 pub use plugin::MotionMatchingPlugin;
-pub use query::FeatureQuery;
+pub use query::{FeatureQuery, PoseQuery, PoseSample};
 pub use simulation::{CharacterSimulation, DesiredMotion, TrajectorySample};
-pub use state::{LastQuery, MotionMatchingState};
+pub use state::{DrawnMatch, LastQuery, MotionMatchingState};

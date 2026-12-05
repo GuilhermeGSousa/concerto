@@ -370,7 +370,7 @@ fn the_player_skeleton_is_matched_to_the_database_by_bone_uuid() {
 }
 
 #[test]
-fn root_motion_reads_forward_for_a_walk_heading_away_from_model_forward() {
+fn root_motion_reads_a_walk_from_its_simulation_bone_whatever_the_heading() {
     let root = Uuid::from_u128(1);
     let rest = Quat::from_rotation_y(0.6);
     for heading in [0.0, FRAC_PI_2, -2.4] {
@@ -400,8 +400,10 @@ fn root_motion_reads_forward_for_a_walk_heading_away_from_model_forward() {
         state.step(&node, state.delta_time, 1.0, &quiet(), fixture.sources());
 
         let motion = state.delta;
+        let simulation = fixture.database.simulation_bone(state.frame).unwrap();
+        let read = simulation.rotation.inverse() * heading * Vec3::new(0.0, 0.0, -0.1);
         assert!(
-            motion.translation.distance(Vec3::new(0.0, 0.0, -0.1)) < 1e-3,
+            motion.translation.distance(read) < 1e-3,
             "{:?}",
             motion.translation
         );
@@ -410,56 +412,7 @@ fn root_motion_reads_forward_for_a_walk_heading_away_from_model_forward() {
 }
 
 #[test]
-fn root_motion_turns_out_the_rest_of_the_skeleton_it_plays_on() {
-    let root = Uuid::from_u128(1);
-    let baked_rest = Quat::from_rotation_y(0.6);
-    let played_rest = Quat::from_rotation_x(FRAC_PI_2);
-    let mut walk = AnimationClip::default();
-    walk.add_channel(
-        root,
-        AnimationChannel::new(
-            vec![0.0, 2.0],
-            AnimationChanelOutput::Translation(vec![Vec3::ZERO, Vec3::new(0.0, 0.0, -2.0)]),
-        ),
-    );
-    walk.add_channel(
-        root,
-        AnimationChannel::new(
-            vec![0.0, 2.0],
-            AnimationChanelOutput::Rotation(vec![baked_rest; 2]),
-        ),
-    );
-    let fixture = fixture_of(baked_rest, walk);
-    let mut rest_pose = vec![concerto_mesh::JointPose::IDENTITY; 3];
-    rest_pose[1].rotation = played_rest;
-    let played = Skeleton::new(
-        vec![glam::Mat4::IDENTITY; 3],
-        vec![None, Some(0), Some(1)],
-        vec!["Spine2".into(), "Root".into(), "Hips".into()],
-        rest_pose,
-        vec![Uuid::from_u128(3), root, Uuid::from_u128(2)],
-    )
-    .unwrap();
-    let node = MotionMatchingNode::default();
-    let mut state = state(&node, 0.1);
-    let sources = Sources {
-        player_skeleton: &played,
-        ..fixture.sources()
-    };
-
-    state.step(&node, state.delta_time, 1.0, &quiet(), sources);
-
-    let expected = played_rest * baked_rest.inverse() * Vec3::new(0.0, 0.0, -0.1);
-    let motion = state.delta;
-    assert!(
-        motion.translation.distance(expected) < 1e-3,
-        "{:?}",
-        motion.translation
-    );
-}
-
-#[test]
-fn root_motion_carries_a_leaning_root_to_where_it_faces_next() {
+fn root_motion_turns_a_leaning_root_about_the_vertical_as_its_simulation_bone_turns() {
     let root = Uuid::from_u128(1);
     let rest = Quat::from_rotation_y(0.6);
     let facing = |time: f32| Quat::from_rotation_y(TURN_RATE * time) * Quat::from_rotation_x(0.4);
@@ -477,9 +430,12 @@ fn root_motion_carries_a_leaning_root_to_where_it_faces_next() {
 
     state.step(&node, state.delta_time, 1.0, &quiet(), fixture.sources());
 
-    let (_, time) = fixture.database.clip_time(state.frame).unwrap();
-    let arrived = facing(time) * state.delta.rotation;
-    assert!(arrived.angle_between(facing(time + dt)) < 1e-3);
+    let turn = Quat::from_rotation_y(TURN_RATE * dt);
+    assert!(
+        state.delta.rotation.angle_between(turn) < 1e-3,
+        "{:?}",
+        state.delta.rotation
+    );
 }
 
 fn started(fixture: &Fixture, node: &MotionMatchingNode) -> MotionMatchingState {
@@ -671,7 +627,7 @@ fn play_comes_out_the_same_at_any_tick_rate() {
     }
 
     assert!(
-        travelled.distance(Vec3::new(0.0, 0.0, -0.5)) < 1e-3,
+        travelled.distance(Vec3::new(0.0, 0.0, 0.5)) < 1e-3,
         "{travelled:?}"
     );
 

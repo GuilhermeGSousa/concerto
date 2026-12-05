@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 use crate::{
     clip::AnimationClip,
-    evaluation::{AnimationGraphContext, RootBone},
+    evaluation::{AnimationGraphContext, DrawnPose, RootBone},
     graph::{AnimationGraph, AnimationGraphState},
     ik::{Hinge, TwoBoneChain},
     node::{AnimationNode, EditorAnimationNode, ReflectAnimationNode},
@@ -932,6 +932,16 @@ impl PoseRetarget {
         Ok(())
     }
 
+    pub(crate) fn retarget_copy(&self, source: &[JointPose], out: &mut Vec<JointPose>) -> bool {
+        out.clear();
+        out.resize(self.target_parents.len(), JointPose::IDENTITY);
+        let retargeted = self.clone().retarget_into(source, out).is_ok();
+        if !retargeted {
+            out.clear();
+        }
+        retargeted
+    }
+
     /// Sets the weight, softness and hinge of the goal `settings` names.
     ///
     /// # Errors
@@ -1121,6 +1131,10 @@ impl std::error::Error for RetargetError {}
 /// Nodes that read the world, such as foot placement, IK and look-at, belong outside it. The
 /// node fails on a nested retarget node or an inner node whose `CreateInput` is not an update
 /// input, and stays failed until the player's graph changes.
+///
+/// The inner frame's root bone attributes, those of its bone 0, become the output's root bone
+/// attributes, as root motion goes root to root; the other bones' attributes are dropped, since
+/// the two skeletons share no bone indices.
 #[derive(Clone, Default, Reflect, Serialize, Deserialize)]
 #[reflect(AnimationNode)]
 pub struct RetargetNode {
@@ -1212,6 +1226,15 @@ impl RetargetNode {
                 ));
             }
         };
+        let reverse = match PoseRetarget::new(&target, target_skeleton, &source, source_skeleton) {
+            Ok(reverse) => reverse,
+            Err(error) => {
+                return Some(Stage::failed(
+                    error,
+                    Some(target.reference_local.into_boxed_slice()),
+                ));
+            }
+        };
 
         let source_root = source_skeleton
             .parents
@@ -1221,6 +1244,7 @@ impl RetargetNode {
         let mut running = Running {
             inner: AnimationGraphState::default(),
             retarget,
+            reverse,
             pool: FramePool::new(source_skeleton.bone_count()),
             source_skeleton: source_rig.skeleton.clone(),
             source_root,
@@ -1277,6 +1301,7 @@ enum Stage {
 struct Running {
     inner: AnimationGraphState,
     retarget: PoseRetarget,
+    reverse: PoseRetarget,
     pool: FramePool,
     source_skeleton: AssetHandle<Skeleton>,
     source_root: usize,
@@ -1305,6 +1330,7 @@ impl Running {
             drive_raised: context.drive_raised,
             raised: Vec::new(),
             entity: context.entity,
+            drawn: DrawnPose::Unavailable,
         }
     }
 
@@ -1348,6 +1374,10 @@ impl Running {
                 warn!("RetargetNode does not retarget its inner pose: {error}");
                 self.warned = true;
             }
+            let bones = output.len();
+            output
+                .attributes_mut()
+                .copy_root_from(frame.attributes(), bones);
             for event in frame.events() {
                 output.push_event(*event);
             }
@@ -1454,6 +1484,7 @@ impl AnimationNode for RetargetNode {
             state.reset_pending = false;
         }
         let mut inner_context = running.inner_context(context, source);
+        inner_context.drawn = context.drawn.retargeted(&running.reverse);
         running.inner.update(delta_time, graphs, &mut inner_context);
         for message in inner_context.into_raised() {
             context.pass_up(message);

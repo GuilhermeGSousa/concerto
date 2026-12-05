@@ -107,6 +107,17 @@ impl EntitySignal for BodyDead {}
 
 impl AnimationMessage for BodyDead {}
 
+/// Raised by a [`LimpNode`](crate::node::LimpNode) once the body has lain at rest for its `rest_seconds`, and triggered on the character.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Reflect)]
+#[reflect(Default)]
+pub struct Rested;
+
+impl Signal for Rested {}
+
+impl EntitySignal for Rested {}
+
+impl AnimationMessage for Rested {}
+
 const PATIENCE: u32 = 10;
 
 #[derive(Clone, Debug)]

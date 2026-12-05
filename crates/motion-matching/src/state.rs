@@ -3,23 +3,25 @@ use std::collections::HashMap;
 use concerto_animation::{
     blackboard::AnimationBlackboard,
     clip::AnimationClip,
+    evaluation::AnimationGraphContext,
     inertialization::{Inertializer, PoseVelocity},
+    message::ClipEnded,
     pose::{AnimationFrame, FiredEvent, Pose, RootMotion},
 };
 use concerto_foundation::{
     math::spring_damper::{angular_velocity, from_scaled_angle_axis},
     transform::Transform,
 };
-use concerto_mesh::skeleton::Skeleton;
+use concerto_mesh::{skeleton::Skeleton, JointPose};
 use glam::{Quat, Vec3};
-use log::error;
+use log::{error, warn};
 use uuid::Uuid;
 
 use crate::{
     channel::BodyMotion,
     database::{BakeError, MotionDatabase},
     node::{trajectory_key, MotionMatchingNode, MotionMatchingTrajectory},
-    query::FeatureQuery,
+    query::{FeatureQuery, PoseSample},
     simulation::TrajectorySample,
 };
 
@@ -36,6 +38,23 @@ pub struct LastQuery {
     pub trajectory: Vec<TrajectorySample>,
     /// The squared distance of the best frame found, or `None` when the search found none.
     pub best_cost: Option<f32>,
+}
+
+/// Where a [`MatchMode::FromDrawnPose`](crate::node::MatchMode::FromDrawnPose) node plays: the entry it matched, its clip time now and the cost of the match.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DrawnMatch {
+    /// The index of the database entry the node plays.
+    pub entry: usize,
+    /// The clip time the node plays now, in seconds.
+    pub clip_time: f32,
+    /// The squared distance from the drawn pose to the frame the node started at, or `None`
+    /// when it started at the database's first frame for want of a match.
+    pub cost: Option<f32>,
+}
+
+struct Start {
+    frame: usize,
+    cost: Option<f32>,
 }
 
 /// The per-player state of a motion matching node.
@@ -65,6 +84,8 @@ pub struct MotionMatchingState {
     root_motion: BodyMotion,
     delta: RootMotion,
     fired: Vec<FiredEvent>,
+    drawn_match: Option<DrawnMatch>,
+    finished: bool,
 }
 
 impl MotionMatchingState {
@@ -95,6 +116,8 @@ impl MotionMatchingState {
             root_motion: BodyMotion::default(),
             delta: RootMotion::IDENTITY,
             fired: Vec::new(),
+            drawn_match: None,
+            finished: false,
         }
     }
 
@@ -126,6 +149,18 @@ impl MotionMatchingState {
     /// The last search's raw query and what it was built from.
     pub fn last_query(&self) -> Option<&LastQuery> {
         self.last_query.as_ref()
+    }
+
+    /// What a [`MatchMode::FromDrawnPose`](crate::node::MatchMode::FromDrawnPose) node matched,
+    /// once it has; always `None` in `Continuous`.
+    pub fn drawn_match(&self) -> Option<&DrawnMatch> {
+        self.drawn_match.as_ref()
+    }
+
+    /// Whether a [`MatchMode::FromDrawnPose`](crate::node::MatchMode::FromDrawnPose) node has
+    /// reached its entry's last frame, which it holds, and raised `ClipEnded`.
+    pub fn is_finished(&self) -> bool {
+        self.finished
     }
 
     pub(crate) fn clear_root_motion(&mut self) {
@@ -188,26 +223,10 @@ impl MotionMatchingState {
     }
 
     fn root_delta(&self, sources: &Sources) -> RootMotion {
-        let skeleton = sources.skeleton;
-        let root = skeleton.parents.iter().position(Option::is_none);
-        let Some((joint, rest)) = root.and_then(|root| {
-            let played = skeleton
-                .bone_ids
-                .get(root)
-                .and_then(|id| self.bone_indices.get(id))
-                .and_then(|index| sources.player_skeleton.rest_pose.get(*index));
-            self.pose
-                .joints()
-                .get(root)
-                .zip(played.or(skeleton.rest_pose.get(root)))
-        }) else {
-            return RootMotion::IDENTITY;
-        };
         let Some(simulation) = sources.database.simulation_bone(self.frame) else {
             return RootMotion::IDENTITY;
         };
-        let simulation = simulation.rotation;
-        let turn_back = (simulation * joint.rotation * rest.rotation.inverse()).inverse();
+        let turn_back = simulation.rotation.inverse();
         let dt = self.delta_time * self.play_rate;
         RootMotion {
             translation: turn_back * (self.root_motion.velocity * dt),
@@ -230,6 +249,12 @@ impl MotionMatchingState {
     }
 
     fn initialise(&mut self, sources: &Sources) -> Result<(), String> {
+        self.prepare(sources)?;
+        let frame = sources.first_frame()?;
+        self.start_at(sources, frame)
+    }
+
+    fn prepare(&mut self, sources: &Sources) -> Result<(), String> {
         let database = sources.database;
         let bone_count = database
             .bone_count()
@@ -256,19 +281,19 @@ impl MotionMatchingState {
             return Err("no bone of the database skeleton is in the player's skeleton".into());
         }
         let query = FeatureQuery::new(database).map_err(|error| error.to_string())?;
-        let frame = database
-            .ranges()
-            .and_then(|mut ranges| ranges.next())
-            .map(|range| range.start)
-            .ok_or_else(|| "the database has no frames".to_string())?;
-        let (pose, velocity) = sources
-            .sample(frame, 0.0)
-            .map_err(|error| error.to_string())?;
-
         self.output = AnimationFrame::new(Pose::from_joints(
             sources.player_skeleton.rest_pose.to_vec(),
         ));
         self.inertializer = Some(Inertializer::new(bone_count));
+        self.query = Some(query);
+        self.bone_indices = bone_indices;
+        Ok(())
+    }
+
+    fn start_at(&mut self, sources: &Sources, frame: usize) -> Result<(), String> {
+        let (pose, velocity) = sources
+            .sample(frame, 0.0)
+            .map_err(|error| error.to_string())?;
         self.blended = pose.clone();
         self.previous_blended = pose.clone();
         self.pose = pose;
@@ -280,9 +305,7 @@ impl MotionMatchingState {
         self.last_delta = 0.0;
         self.velocity_change = 0.0;
         self.rotation_change = 0.0;
-        self.query = Some(query);
-        self.bone_indices = bone_indices;
-        self.root_motion = database.body_motion(frame).unwrap_or_default();
+        self.root_motion = sources.database.body_motion(frame).unwrap_or_default();
         self.scatter(sources);
         self.initialised = true;
         Ok(())
@@ -382,12 +405,12 @@ impl MotionMatchingState {
     fn run(
         &mut self,
         node: &MotionMatchingNode,
-        blackboard: &AnimationBlackboard,
-        sources: Sources,
+        trajectory: Option<&MotionMatchingTrajectory>,
+        sources: &Sources,
     ) -> Result<(), String> {
         let started = self.initialised;
         if !started {
-            self.initialise(&sources)?;
+            self.initialise(sources)?;
         }
         let database = sources.database;
         let dt = self.delta_time;
@@ -406,7 +429,6 @@ impl MotionMatchingState {
         self.frame = (self.frame + whole).min(range.end - 1);
         let advanced = self.frame;
 
-        let trajectory = blackboard.get::<MotionMatchingTrajectory>(trajectory_key());
         let forced = trajectory
             .and_then(|trajectory| trajectory.samples.first())
             .is_some_and(|first| self.forced_search(node, first, dt));
@@ -419,7 +441,7 @@ impl MotionMatchingState {
         let mut better = None;
         if (timer_due || forced || in_range_end) && play_rate > 0.0 {
             if let Some(trajectory) = trajectory {
-                better = self.find_better_frame(node, trajectory, &sources)?;
+                better = self.find_better_frame(node, trajectory, sources)?;
             }
         }
 
@@ -468,14 +490,144 @@ impl MotionMatchingState {
         let delta = if held {
             RootMotion::IDENTITY
         } else {
-            self.root_delta(&sources)
+            self.root_delta(sources)
         };
         self.delta = delta;
-        self.scatter(&sources);
+        self.scatter(sources);
         if started && better.is_none() {
-            self.fire(&sources, previous_frame, advanced);
+            self.fire(sources, previous_frame, advanced);
         }
         Ok(())
+    }
+
+    fn match_drawn(
+        &self,
+        node: &MotionMatchingNode,
+        context: &AnimationGraphContext<'_>,
+        sources: &Sources,
+    ) -> Result<Start, String> {
+        let mut drawn = Vec::new();
+        if !context.drawn_pose(&mut drawn) {
+            return Err("the character has no drawn pose".into());
+        }
+        let bone_count = sources.player_skeleton.bone_count();
+        if drawn.len() != bone_count {
+            return Err(format!(
+                "the drawn pose has {} joints for a skeleton of {bone_count} bones",
+                drawn.len()
+            ));
+        }
+        let skeleton = sources.skeleton;
+        let local: Vec<JointPose> = skeleton
+            .bone_ids
+            .iter()
+            .zip(skeleton.rest_pose.iter())
+            .map(|(id, rest)| {
+                self.bone_indices
+                    .get(id)
+                    .and_then(|index| drawn.get(*index))
+                    .unwrap_or(rest)
+                    .clone()
+            })
+            .collect();
+        let Some(query) = self.query.as_ref() else {
+            return Err("the node has no query".into());
+        };
+        let sample = PoseSample {
+            local_pose: &local,
+            model_velocities: &[],
+        };
+        let built = query
+            .from_pose(sources.database, skeleton, &sample)
+            .map_err(|error| error.to_string())?;
+        let (frame, cost) = sources
+            .database
+            .search(
+                &built.features,
+                None,
+                node.ignore_surrounding,
+                node.ignore_range_end,
+            )
+            .ok_or_else(|| "the search found no frame".to_string())?;
+        Ok(Start {
+            frame,
+            cost: Some(cost),
+        })
+    }
+
+    fn start_from_drawn(
+        &mut self,
+        node: &MotionMatchingNode,
+        context: &AnimationGraphContext<'_>,
+        sources: &Sources,
+    ) -> Result<(), String> {
+        self.prepare(sources)?;
+        let first = sources.first_frame()?;
+        let start = self
+            .match_drawn(node, context, sources)
+            .unwrap_or_else(|reason| {
+                warn!("MotionMatchingNode plays its database's first frame: {reason}");
+                Start {
+                    frame: first,
+                    cost: None,
+                }
+            });
+        self.start_at(sources, start.frame)?;
+        let (entry, clip_time) = sources
+            .database
+            .clip_time(start.frame)
+            .ok_or_else(|| "the matched frame left the database".to_string())?;
+        self.drawn_match = Some(DrawnMatch {
+            entry,
+            clip_time,
+            cost: start.cost,
+        });
+        Ok(())
+    }
+
+    fn play_drawn(
+        &mut self,
+        node: &MotionMatchingNode,
+        context: &mut AnimationGraphContext<'_>,
+        sources: &Sources,
+    ) -> Result<(), String> {
+        if self.initialised {
+            self.run(node, None, sources)?;
+        } else {
+            self.start_from_drawn(node, context, sources)?;
+        }
+        let database = sources.database;
+        let Some(matched) = self.drawn_match.as_mut() else {
+            return Ok(());
+        };
+        if let Some((_, clip_time)) = database.clip_time(self.frame) {
+            matched.clip_time = clip_time;
+        }
+        let entry = matched.entry;
+        let last = database
+            .range_of(self.frame)
+            .is_some_and(|range| self.frame + 1 == range.end);
+        if last {
+            self.end(context, database, entry);
+        }
+        Ok(())
+    }
+
+    fn end(
+        &mut self,
+        context: &mut AnimationGraphContext<'_>,
+        database: &MotionDatabase,
+        entry: usize,
+    ) {
+        if self.finished {
+            return;
+        }
+        self.finished = true;
+        if let Some(entry) = database.entries.get(entry) {
+            context.raise_in_graph(ClipEnded {
+                clip: entry.clip.clone(),
+            });
+        }
     }
 
     pub(crate) fn step(
@@ -492,10 +644,33 @@ impl MotionMatchingState {
         if self.failed {
             return;
         }
-        if let Err(reason) = self.run(node, blackboard, sources) {
+        let trajectory = blackboard.get::<MotionMatchingTrajectory>(trajectory_key());
+        if let Err(reason) = self.run(node, trajectory, &sources) {
             error!("motion matching stopped: {reason}");
             self.failed = true;
             self.initialised = false;
+        }
+    }
+
+    pub(crate) fn step_from_drawn(
+        &mut self,
+        node: &MotionMatchingNode,
+        delta_time: f32,
+        play_rate: f32,
+        context: &mut AnimationGraphContext<'_>,
+        sources: Sources,
+    ) {
+        self.delta_time = delta_time;
+        self.play_rate = play_rate;
+        self.clear_root_motion();
+        if self.failed {
+            return;
+        }
+        if let Err(reason) = self.play_drawn(node, context, &sources) {
+            error!("motion matching stopped: {reason}");
+            self.failed = true;
+            self.initialised = false;
+            self.end(context, sources.database, 0);
         }
     }
 }
@@ -524,6 +699,14 @@ impl MotionMatchingTrajectory {
 }
 
 impl Sources<'_> {
+    fn first_frame(&self) -> Result<usize, String> {
+        self.database
+            .ranges()
+            .and_then(|mut ranges| ranges.next())
+            .map(|range| range.start)
+            .ok_or_else(|| "the database has no frames".to_string())
+    }
+
     fn sample(&self, frame: usize, between: f32) -> Result<(Pose, PoseVelocity), BakeError> {
         let database = self.database;
         let range = database.range_of(frame).ok_or(BakeError::FrameOutOfRange {

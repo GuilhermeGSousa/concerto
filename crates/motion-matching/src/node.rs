@@ -15,6 +15,7 @@ use uuid::Uuid;
 
 use crate::{
     database::MotionDatabase,
+    displacement::DataFactor,
     simulation::TrajectorySample,
     state::{MotionMatchingState, Sources},
 };
@@ -64,7 +65,36 @@ fn sources<'a>(
     })
 }
 
+/// When a [`MotionMatchingNode`] searches its database.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Reflect, serde::Serialize, serde::Deserialize,
+)]
+pub enum MatchMode {
+    /// Searches every `search_period`, and when the trajectory settles, against the predicted
+    /// trajectory.
+    #[default]
+    Continuous,
+    /// On entering its state, matches the drawn pose once, plays that entry to its end and
+    /// raises `ClipEnded`.
+    ///
+    /// The query is built from
+    /// [`AnimationGraphContext::drawn_pose`] with [`FeatureQuery::from_pose`](crate::query::FeatureQuery::from_pose),
+    /// at rest, so the database's windows must be 1 and it must have no trajectory channel. With
+    /// no drawn pose, or one the query cannot be built from, the node plays the database's first
+    /// frame and warns once. A database it cannot play at all stops it, as in `Continuous`, and
+    /// it raises `ClipEnded` naming the first entry's clip, so a state waiting on it still
+    /// leaves.
+    ///
+    /// A player with no `SkeletonComponent` never resolves the node's sources, so the node never
+    /// ends. Inside a `RetargetNode` the inner skeleton always exists.
+    FromDrawnPose,
+}
+
 /// Plays a motion database, jumping to the frame whose features best match the character's predicted trajectory.
+///
+/// Its root motion is the simulation bone's movement, read from the way that bone faced last
+/// frame: a translation on the ground and a turn about the vertical, whichever way the root
+/// leans or lies. The pose is drawn relative to the same bone.
 #[derive(Clone, Reflect, serde::Serialize, serde::Deserialize)]
 #[reflect(AnimationNode, Default)]
 pub struct MotionMatchingNode {
@@ -91,6 +121,8 @@ pub struct MotionMatchingNode {
     pub play_rate: f32,
     /// The `f32` blackboard param the play rate is multiplied by, when it holds one.
     pub play_rate_param: Option<Param<f32>>,
+    /// When the node searches.
+    pub mode: MatchMode,
 }
 
 impl Default for MotionMatchingNode {
@@ -106,6 +138,7 @@ impl Default for MotionMatchingNode {
             blend_halflife: 0.1,
             play_rate: 1.0,
             play_rate_param: None,
+            mode: MatchMode::Continuous,
         }
     }
 }
@@ -175,6 +208,12 @@ impl MotionMatchingNode {
         self.play_rate_param = Some(play_rate_param.into());
         self
     }
+
+    /// Sets when the node searches.
+    pub fn with_mode(mut self, mode: MatchMode) -> Self {
+        self.mode = mode;
+        self
+    }
 }
 
 impl AnimationNode for MotionMatchingNode {
@@ -209,7 +248,14 @@ impl AnimationNode for MotionMatchingNode {
                 let rate = context
                     .blackboard()
                     .effective_play_rate(self.play_rate, self.play_rate_param);
-                state.step(self, delta_time, rate, context.blackboard(), sources)
+                match self.mode {
+                    MatchMode::Continuous => {
+                        state.step(self, delta_time, rate, context.blackboard(), sources)
+                    }
+                    MatchMode::FromDrawnPose => {
+                        state.step_from_drawn(self, delta_time, rate, context, sources)
+                    }
+                }
             }
             None => state.clear_root_motion(),
         }
@@ -225,7 +271,10 @@ impl AnimationNode for MotionMatchingNode {
         _pool: &mut FramePool,
         output: &mut AnimationFrame,
     ) {
-        state.write_output(output);
+        if state.write_output(output) && self.mode == MatchMode::FromDrawnPose {
+            let bones = output.len();
+            output.attributes_mut().channel_mut::<DataFactor>(bones)[0] = DataFactor(1.0);
+        }
         for event in state.fired() {
             output.push_event(*event);
         }
@@ -251,7 +300,29 @@ impl AnimationNode for MotionMatchingNode {
     }
 }
 
-impl EditorAnimationNode for MotionMatchingNode {}
+impl EditorAnimationNode for MotionMatchingNode {
+    fn describe(&self, state: &MotionMatchingState) -> Option<String> {
+        if self.mode != MatchMode::FromDrawnPose {
+            return None;
+        }
+        let Some(matched) = state.drawn_match() else {
+            return Some("waiting for its database and clips to match the drawn pose".into());
+        };
+        let found = match matched.cost {
+            Some(cost) => format!("matched at cost {cost:.3}"),
+            None => "unmatched, from the first frame".into(),
+        };
+        let finished = if state.is_finished() {
+            ", finished"
+        } else {
+            ""
+        };
+        Some(format!(
+            "entry {} at {:.2} s, {found}{finished}",
+            matched.entry, matched.clip_time
+        ))
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -262,7 +333,7 @@ mod tests {
     use concerto_name::name;
     use concerto_reflect::{ReflectedValue, TypeRegistry};
 
-    use super::{MotionMatchingNode, MotionMatchingTrajectory};
+    use super::{MatchMode, MotionMatchingNode, MotionMatchingTrajectory};
     use crate::database::MotionDatabase;
 
     fn registry() -> TypeRegistry {
@@ -270,6 +341,7 @@ mod tests {
         register_animation_types(&mut registry);
         registry.register::<MotionMatchingNode>();
         registry.register::<MotionMatchingTrajectory>();
+        registry.register::<MatchMode>();
         registry.register::<AssetHandle<MotionDatabase>>();
         registry
     }
@@ -293,7 +365,8 @@ mod tests {
             .with_ignore_range_end(9)
             .with_blend_halflife(0.4)
             .with_play_rate(1.5)
-            .with_play_rate_param(name!("speed"));
+            .with_play_rate_param(name!("speed"))
+            .with_mode(MatchMode::FromDrawnPose);
         let graph = AnimationGraph::from_node(node);
 
         let bytes = bincode::serialize(&graph).unwrap();
@@ -314,10 +387,11 @@ mod tests {
             restored.play_rate_param,
             Some(name!("speed")).map(Into::into)
         );
+        assert_eq!(restored.mode, MatchMode::FromDrawnPose);
     }
 
     #[test]
-    fn a_stored_node_without_a_play_rate_loads_at_the_defaults_with_no_warning() {
+    fn a_stored_node_without_a_play_rate_or_a_mode_loads_at_the_defaults_with_no_warning() {
         let registry = registry();
         let node = MotionMatchingNode::default()
             .with_search_period(0.25)
@@ -326,7 +400,8 @@ mod tests {
         let ReflectedValue::Struct(mut fields) = ReflectedValue::encode(&node).unwrap() else {
             panic!("a motion matching node is stored as a struct");
         };
-        fields.retain(|(name, _)| name != "play_rate" && name != "play_rate_param");
+        fields
+            .retain(|(name, _)| name != "play_rate" && name != "play_rate_param" && name != "mode");
         let data = *registry
             .get_type_data::<ReflectAnimationNode>(std::any::TypeId::of::<MotionMatchingNode>())
             .unwrap();
@@ -342,5 +417,6 @@ mod tests {
         assert_eq!(built.search_period, 0.25);
         assert_eq!(built.play_rate, 1.0);
         assert_eq!(built.play_rate_param, None);
+        assert_eq!(built.mode, MatchMode::Continuous);
     }
 }

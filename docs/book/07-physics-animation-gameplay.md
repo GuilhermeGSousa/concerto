@@ -652,11 +652,13 @@ the body instead of driving it:
 - it is in no collision layer while it is carried, so it collides with nothing
   and no query sees it; it gets its own layers back when it is let go;
 - when the amount at the pelvis is back at 0 it is let go where it stands, and
-  the springs restart from the body's velocity and facing, which `Carried`
-  holds, so the first animated frame does not snap. The facing is the way the
-  pelvis points across the hips, so a body on its back or front keeps one
-  heading however it rocks about its spine; only a body on its side takes it
-  from the way the pelvis faces.
+  the springs restart from the body's velocity, which `Carried` holds, and the
+  yaw of the character linked to the capsule, so the first animated frame does
+  not snap. A limp character faces the way `Carried` holds: the way the pelvis
+  points across the hips, so a body on its back or front keeps one heading
+  however it rocks about its spine; only a body on its side takes it from the
+  way the pelvis faces. A capsule no `CharacterLink` names restarts from that
+  facing too.
 
 The capsule is not checked for a clear standing spot when it is let go; a body
 that came to rest inside a wall's reach is pushed out by the solver.
@@ -713,9 +715,10 @@ raise:
 | `BalanceNode`, `StaggerNode`, `ShotNode` | `Steadied` when the body stands still, `Toppled` when it gives up |
 | `FlinchNode` | `Recovered` once the flinch is over |
 | `DyingNode` | `BodyDead` once nothing is left |
+| `LimpNode` | `Rested` once the body has lain at rest for its `rest_seconds`, when set |
 
-`HoldNode` and `LimpNode` raise nothing; a state holding one ends by another
-trigger.
+`HoldNode` raises nothing, and nor does a `LimpNode` with no `rest_seconds`; a
+state holding one ends by another trigger.
 
 `HoldNode` holds the parts on a mask's bones with the muscles of a strength
 `profile`, `braced` by default, and acts on every part that profile does not
@@ -739,7 +742,10 @@ player.set_float_param(name!("leg_hurt"), 0.5);
 
 `LimpNode` lets the whole body go: every part is drawn from physics and held
 with a torque limit of 0, keeping the stiffness its input asked for so a motor
-taking hold again does not jump. Cross-fading into a state with it and back
+taking hold again does not jump. Its `rest_seconds`, `None` by default, is
+the seconds the body must lie at rest, on top of the body's own `at_rest`
+(every part slower than 0.2 m/s for half a second), before it raises `Rested`
+once; each entry into the state counts again. Cross-fading into a state with it and back
 out blends the body down and up again without a cut.
 
 `FlinchNode` is a flinch: its `profile` (`flinch`), `dip`, `neighbour_dip`,
@@ -801,11 +807,24 @@ before `Shot`: the bullet that kills sends both. For the same reason `Death`
 comes before `Steadied` and `Toppled` in the shot state, so a death sent on
 the frame the shot ends still wins. Transitions between two
 physical states can be instant, since nothing drawn changes; those to and
-from the walk blend the amount. Getting up is a transition too: from a state
-with a `LimpNode` over the get-up clip held at its first frame, so the blend
-starts from a lying pose, to the clip itself, cross-fading the amount out.
-While the pelvis has an amount the capsule is carried and takes no root
-motion, so the clip cannot move the character during that blend.
+from the walk blend the amount. Getting up is a transition too. A fallen state holds a `LimpNode` with
+`rest_seconds`, which raises `Rested` once the body has lain at rest that long.
+The machine moves on `Rested` to a state holding a `RetargetNode` over a
+`MotionMatchingNode` in `MatchMode::FromDrawnPose`, which matches the pose the
+body was drawn in and plays that get-up. A `StandingNode` over it raises `Stood`
+once the get-up has stood up, hips high and trunk upright, and the state leaves on `Stood`, with `ClipEnded`
+for a get-up that never stands; the transition's blend cross-fades the amount
+out.
+The get-up sets `DataFactor` 1 on the root bone. A limp body, at 0, sits on its
+carried capsule and faces the way `Carried` holds. A `DataFactor` above 0 moves
+the character by the get-up's root motion, in ground translation and yaw, from
+the start of the fade, while the capsule is still carried. That root motion is
+the simulation bone's own movement: the pose is drawn under it, so a body that
+rolls as it rises turns with the bone rather than spinning in place. Once the
+amount reaches 0 the capsule is let go where the body left it and catches up
+with the character, pulled by a `Synchronization` the factor holds at 1, and
+the transition out to the locomotion blends the factor back to 0, returning the
+character to its own synchronization.
 
 The `ragdoll-behaviours` and `ragdoll-test` examples build such a graph in
 code with every behaviour.
@@ -942,7 +961,9 @@ balance settles and `Toppled` when it gives up.
 
 There is no fall behaviour: a body that loses its balance goes limp. The
 graph moves from a balancing state on `OnMessage` of `Toppled` into a state
-with a `LimpNode`, and the body drops where it stands.
+with a `LimpNode`, and the body drops where it stands. Give that node
+`rest_seconds` and the graph can leave the state on `OnMessage` of `Rested`,
+into a state that gets the body up.
 
 #### Dying
 
@@ -1752,7 +1773,9 @@ triggered once, and it does so for every player, one paused or without a
 events a clip raises stop at the root: they reach the game once, as their
 weighted `AnimationSignal`. `ClipEnded` stops there too and is not a signal,
 so nothing on the character hears it: game code follows the machine's states,
-with `in_state`, rather than the ends of its clips.
+with `in_state`, rather than the ends of its clips. A node that wants a message
+only the graph's transitions see, never triggered on the entity, raises it with
+`AnimationGraphContext::raise_in_graph`, as the clip node does with `ClipEnded`.
 
 What a node raises in `drive` waits on the player, in the order raised, across
 the physics steps until its next update. That update sees it as it sees what
@@ -1792,6 +1815,20 @@ that matters with `on_message_value(&ClipEnded { clip: attack.clone() })`: a
 state that plays a one-shot attack beside a looping breath then stays through
 every wrap of the breath and leaves when the attack ends. The clip is matched
 by its asset id, so a strong or weak handle to it does the same.
+
+`StandingNode` passes its input's pose through and raises `Stood` once that
+pose stands: its `joint`, usually the hips, at `height_share` (0.85) of its
+rest-pose height or higher, measured in model space, and rising slower than
+`rise_speed` (0.15 m/s). With `upper` set, usually the chest, the line from
+`joint` up to it must also lean no more than `max_lean` (0.3 rad) from vertical,
+the same pelvis-to-chest lean a body's `BodySense` measures. Without it, a
+get-up whose hips have reached their height while the trunk still bends forward
+counts as standing, and a `BalanceNode` that takes over that body gives up at
+once. It measures each evaluate and raises from the update
+after, once per entry into its state; `Stood` is also triggered on the
+character. A state over a get-up in a long take leaves on
+`on_message::<Stood>()` when the body has stood up, where `ClipEnded` would wait
+for the take's end.
 
 `AnimationClipNode` also raises each clip event its clock crosses, in key
 order, whatever the clip's weight; the value is the one that later reaches the
@@ -2274,11 +2311,25 @@ skeleton's root, netted against the source rig's reference root joint (see
 [Retargeting a pose](#retargeting-a-pose)). The output pose is then net of
 root motion against the target reference, and the node's root motion is the
 inner graph's, with its translation multiplied by `scale()` and its rotation
-unchanged. Clip events fired in the inner graph reach the player as its own,
+unchanged. The inner frame's root bone attributes, those of its bone 0, become
+the output's root bone attributes, as root motion goes root to root; the other
+bones' attributes are dropped, since the two skeletons share no bone indices.
+Clip events fired in the inner graph reach the player as its own,
 and what the inner graph raises, its clips' `ClipEnded` among it, goes on up
 to the containers above the node. `AnimationPlayer::for_each_state` also visits
 the nodes inside the inner graph, which is how motion matching's gizmos find a
 matcher under a retarget node.
+
+In `update`, `AnimationGraphContext::drawn_pose` gives a node the local pose the
+character's bones were last drawn with, read from their `Transform`s before the
+frame's update, such as the pose a ragdoll left. Inside the inner graph it is
+that pose run through a reverse `PoseRetarget`, from the target rig onto the
+source, which the node builds when it starts. The reverse solve gets none of
+the node's `goals` settings, and scales the root by the two rigs' root heights.
+This is how a motion matcher in `FromDrawnPose` mode, under the retarget node,
+matches a pose drawn on the player's skeleton against a database on the
+source's. Outside `update`, and for a player with no bones to read, there is no
+drawn pose.
 
 Every goal both rigs name is solved at weight 1 and softness 0 unless the
 node's `goals` say otherwise. Each `RetargetGoalSettings` in that list,
