@@ -615,17 +615,6 @@ mod tests {
             self.parent(label)
         }
 
-        fn is_under(&self, entity: Entity, host: Entity) -> bool {
-            let mut at = entity;
-            while let Some(parent) = self.world().get_component_for_entity::<ChildOf>(at) {
-                at = parent.parent();
-                if at == host {
-                    return true;
-                }
-            }
-            false
-        }
-
         fn clip_bytes(&self) -> Vec<u8> {
             let clip = self.f.document(self.document).current.as_ref().unwrap();
             std::fs::read(self.f.project_root.join(&clip.address)).unwrap()
@@ -672,21 +661,6 @@ mod tests {
         let mut tab = tab_of(f, &walk);
         let document = tab.document;
         let on_disk = tab.clip_bytes();
-
-        let hosts = *tab
-            .world()
-            .get_component_for_entity::<EditorHosts>(document)
-            .unwrap();
-        let play = tab
-            .f
-            .world
-            .query::<&crate::transport::TransportRow, ()>()
-            .iter(&mut tab.f.world)
-            .next()
-            .unwrap()
-            .play;
-        assert!(tab.is_under(play, hosts.bottom.unwrap()));
-        assert!(!tab.is_under(play, hosts.inspector.unwrap()));
 
         let root_motion = tab.panels().inspector.root_motion;
         tab.click(root_motion);

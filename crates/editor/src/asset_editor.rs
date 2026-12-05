@@ -35,13 +35,9 @@ pub trait AssetEditor: Send + Sync + 'static {
     fn preview(&self) -> Option<PreviewSpec> {
         None
     }
-    /// Whether this editor's documents get a host in the left panel's region, in place of the hierarchy.
-    fn left_host(&self) -> bool {
-        true
-    }
     /// Whether this editor's documents, when it has a [`preview`](Self::preview), get a `canvas` host in the centre and show the preview in their `left` host.
     ///
-    /// Such a document gets a `left` host whatever [`left_host`](Self::left_host) says. An editor without a preview has a `canvas` host already.
+    /// Such a document gets a `left` host. An editor without a preview has a `canvas` host already.
     fn centre_host(&self) -> bool {
         false
     }
@@ -216,13 +212,6 @@ impl AssetEditorRegistry {
     /// The preview `App` a document of `kind` hosts; a kind with no editor has none.
     pub fn preview(&self, kind: &str) -> Option<PreviewSpec> {
         self.editors.get(kind).and_then(|editor| editor.preview())
-    }
-
-    /// Whether a document of `kind` gets a `left` host; a kind with no editor does.
-    pub fn left_host(&self, kind: &str) -> bool {
-        self.editors
-            .get(kind)
-            .is_none_or(|editor| editor.left_host())
     }
 
     /// Whether a document of `kind` has its `canvas` host in the centre and its preview in its `left` host.
@@ -451,8 +440,7 @@ pub struct EditorHosts {
     /// In the viewport's region, or `None` for a form and for an editor with a preview whose
     /// [`AssetEditor::centre_host`] is `false`.
     pub canvas: Option<Entity>,
-    /// In the left panel's region, or `None` for a form editor and for one whose
-    /// [`AssetEditor::left_host`] is `false`. An editor with a preview whose
+    /// In the left panel's region, or `None` for a form editor. An editor with a preview whose
     /// [`AssetEditor::centre_host`] is `true` always has one, which holds the viewport panel
     /// while the document is active.
     pub left: Option<Entity>,

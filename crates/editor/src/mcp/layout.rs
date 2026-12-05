@@ -113,7 +113,7 @@ fn refused(panel: LayoutPanel, state: PanelState) -> ToolError {
     };
     let sized_on = match panel {
         LayoutPanel::Browser => {
-            "a tab whose asset editor shares the bottom strip, such as a clip or a rig"
+            "a tab whose asset editor has a bottom panel in use, such as a clip"
         }
         _ => "a scene or a preview tab",
     };

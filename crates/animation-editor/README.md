@@ -121,7 +121,7 @@ frame at the current time, and stops at either end of the clip. Play at the end
 of a clip that does not loop starts again from 0. Without a frame rate the step
 buttons are disabled, and a clip with no duration disables the whole transport.
 
-Scrubbing the timeline it pauses the clip, which stays
+Scrubbing the timeline pauses the clip, and it stays
 paused after release. It has no range selection: a drag on its track selects
 no frames. Opening another clip reuses the document, so it resets the time and
 starts playing, and keeps the scene pick, the rate, the toggles, the loop flag

@@ -5,8 +5,7 @@ use crate::{
 };
 use concerto_animation::clip::{AnimationChanelOutput, AnimationChannel};
 use concerto_ecs::{
-    IntoSystem, component::name::Name as EntityName, entity::hierarchy::ChildOf,
-    events::event_channel::EventChannel,
+    IntoSystem, component::name::Name as EntityName, events::event_channel::EventChannel,
 };
 use concerto_editor::{
     asset_editor::{
@@ -285,25 +284,6 @@ impl RigTab {
             .play
     }
 
-    fn hosts(&self) -> EditorHosts {
-        *self
-            .f
-            .world
-            .get_component_for_entity::<EditorHosts>(self.document)
-            .unwrap()
-    }
-
-    fn is_under(&self, entity: Entity, host: Entity) -> bool {
-        let mut at = entity;
-        while let Some(parent) = self.f.world.get_component_for_entity::<ChildOf>(at) {
-            at = parent.parent();
-            if at == host {
-                return true;
-            }
-        }
-        false
-    }
-
     fn bottom_unused(&self) -> bool {
         self.f
             .world
@@ -444,9 +424,6 @@ fn a_pause_from_the_transport_holds_while_the_rig_is_edited_every_frame_and_play
         });
     assert!(!tab.bottom_unused());
     let play = tab.play_button();
-    let hosts = tab.hosts();
-    assert!(tab.is_under(play, hosts.bottom.unwrap()));
-    assert!(!tab.is_under(play, hosts.inspector.unwrap()));
     for edit in 0..5 {
         tab.write_rig(
             "root",

@@ -113,7 +113,7 @@ pub fn spawn_panel(cmd: &mut CommandQueue, parent: Entity, theme: &UITheme) -> E
         .spawn_child((
             UINode::default()
                 .with_flex_grow(1.0)
-                .with_min_size(UIValue::Px(240.0), UIValue::Px(180.0)),
+                .with_min_size(UIValue::Px(160.0), UIValue::Px(120.0)),
             UIMaterial {
                 corner_radius: theme.radius_lg,
                 ..UIMaterial::flat(SKY)
