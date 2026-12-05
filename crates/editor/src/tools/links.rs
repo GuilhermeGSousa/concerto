@@ -4,10 +4,13 @@ use std::any::TypeId;
 use anyhow::{Context, bail};
 use concerto_app::{App, edit_time::AtEditTime, schedule_groups::Update};
 use concerto_ecs::{
-    Entity, Query, World,
+    Changed, Entity, Or, Query, Res, ResMut, Resource, With, World,
     command::CommandQueue,
-    component::name::Name,
-    entity::hierarchy::ChildOf,
+    component::{name::Name, removed::RemovedComponents},
+    entity::{
+        EntityHashSet,
+        hierarchy::{ChildOf, Children},
+    },
     events::{Event, event_reader::EventReader},
     reflect::{AppTypeRegistry, ReflectSceneComponent, SceneCapture},
     signal::{On, Signal},
@@ -25,6 +28,7 @@ use crate::tools::{
     edits::{ComponentEdit, ComponentEdited},
     entity_ops::{EntityEdit, EntityEdited, in_open_scene, scene_member, scene_member_by},
     scene::{SceneRoot, SceneStatus, report_edit, write},
+    selection::{Select, Selection},
 };
 
 /// Removes the change at `index` from a link's own changes, and spawns the link again without it.
@@ -99,11 +103,165 @@ pub(crate) fn added_component(
     })
 }
 
+/// Opens or closes the listing of a link's linked nodes in the hierarchy.
+///
+/// Trigger it in the edit `App`. A link that holds an entity of the user's own stays open.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ShowLinkedNodes {
+    /// The entity that carries the `SceneLink`.
+    pub link: Entity,
+    /// Whether the link's linked nodes are listed.
+    pub shown: bool,
+}
+
+impl Signal for ShowLinkedNodes {}
+
+/// Which links list their linked nodes: the ones the user opened, and the ones holding an entity of the user's own.
+#[derive(Resource, Default, Clone, PartialEq, Debug)]
+pub struct OpenLinks {
+    pub(crate) shown: EntityHashSet,
+    pub(crate) holding: EntityHashSet,
+}
+
+impl OpenLinks {
+    /// Whether `link` lists its linked nodes.
+    pub fn is_open(&self, link: Entity) -> bool {
+        self.is_user_opened(link) || self.is_held_open(link)
+    }
+
+    /// Whether the user opened `link`.
+    pub fn is_user_opened(&self, link: Entity) -> bool {
+        self.shown.contains(&link)
+    }
+
+    /// Whether `link` is open because an entity of the user's own sits under one of its nodes.
+    pub fn is_held_open(&self, link: Entity) -> bool {
+        self.holding.contains(&link)
+    }
+
+    pub(crate) fn selected_for<'a>(
+        &self,
+        hit: Entity,
+        node: impl Fn(Entity) -> Option<&'a LinkedNode>,
+    ) -> Entity {
+        let mut selected = hit;
+        let mut current = hit;
+        while let Some(linked) = node(current) {
+            if !self.is_open(linked.link) {
+                selected = linked.link;
+            }
+            current = linked.link;
+        }
+        selected
+    }
+
+    pub(crate) fn lift_selection<'a>(
+        &self,
+        selected: Option<Entity>,
+        node: impl Fn(Entity) -> Option<&'a LinkedNode>,
+        cmd: &mut CommandQueue,
+    ) {
+        if let Some(selected) = selected
+            && let lifted = self.selected_for(selected, node)
+            && lifted != selected
+        {
+            cmd.trigger(Select(Some(lifted)));
+        }
+    }
+
+    pub(crate) fn open_above<'a>(
+        &mut self,
+        entity: Entity,
+        node: impl Fn(Entity) -> Option<&'a LinkedNode>,
+    ) {
+        let mut current = entity;
+        while let Some(linked) = node(current) {
+            if !self.is_open(linked.link) {
+                self.shown.insert(linked.link);
+            }
+            current = linked.link;
+        }
+    }
+}
+
 pub(crate) fn build_tools(app: &mut App) {
     app.register_event::<LinkChangeRemoved>()
+        .insert_resource(OpenLinks::default())
         .add_listener(record_link_edits.at_edit_time())
         .add_listener(remove_link_change.at_edit_time())
-        .add_system(Update, note_link_edits.at_edit_time());
+        .add_listener(show_linked_nodes.at_edit_time())
+        .add_system(Update, note_link_edits.at_edit_time())
+        .add_system(Update, hold_links_with_own_entities.at_edit_time());
+}
+
+fn show_linked_nodes(
+    on: On<ShowLinkedNodes>,
+    mut open: ResMut<OpenLinks>,
+    selection: Option<Res<Selection>>,
+    nodes: Query<&LinkedNode>,
+    mut cmd: CommandQueue,
+) {
+    let ShowLinkedNodes { link, shown } = *on.signal();
+    if shown != open.is_user_opened(link) {
+        if shown {
+            open.shown.insert(link);
+        } else {
+            open.shown.remove(&link);
+            open.lift_selection(
+                selection.and_then(|selection| selection.entity()),
+                |entity| nodes.get_entity(entity),
+                &mut cmd,
+            );
+        }
+    }
+}
+
+fn hold_links_with_own_entities(
+    nodes: Query<&LinkedNode>,
+    holders: Query<(&LinkedNode, &Children)>,
+    links: Query<Entity, With<SceneLink>>,
+    changed: Query<Entity, Or<(Changed<LinkedNode>, Changed<SceneLink>, Changed<Children>)>>,
+    mut removed: RemovedComponents<Children>,
+    open: Option<ResMut<OpenLinks>>,
+    selection: Option<Res<Selection>>,
+    mut cmd: CommandQueue,
+) {
+    let Some(mut open) = open else {
+        return;
+    };
+    let removed = removed.read().count() > 0;
+    if !removed && changed.iter().next().is_none() {
+        return;
+    }
+    let mut holding = EntityHashSet::default();
+    for (node, children) in holders.iter() {
+        if children
+            .iter()
+            .any(|child| nodes.get_entity(*child).is_none())
+        {
+            let mut link = node.link;
+            holding.insert(link);
+            while let Some(outer) = nodes.get_entity(link) {
+                link = outer.link;
+                holding.insert(link);
+            }
+        }
+    }
+    let shown: EntityHashSet = open
+        .shown
+        .iter()
+        .copied()
+        .filter(|link| links.get_entity(*link).is_some())
+        .collect();
+    if open.holding != holding || open.shown != shown {
+        open.holding = holding;
+        open.shown = shown;
+        open.lift_selection(
+            selection.and_then(|selection| selection.entity()),
+            |entity| nodes.get_entity(entity),
+            &mut cmd,
+        );
+    }
 }
 
 pub(crate) fn refusal(world: &World, entity: Entity, edit: LinkedEdit) -> Option<String> {
@@ -323,4 +481,81 @@ fn remove_change(world: &mut World, request: &RemoveLinkChange) -> anyhow::Resul
     }
     world.insert(SceneLinkState::Waiting, request.link);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use concerto_ecs::entity::EntityHashMap;
+    use concerto_scene::node_id::NodeId;
+
+    struct Pick {
+        hit: usize,
+        open: Vec<usize>,
+        selected: usize,
+    }
+
+    #[test]
+    fn selected_for_answers_the_outermost_closed_link() {
+        let mut world = World::new();
+        let entities: Vec<Entity> = (0..6).map(|_| world.spawn(())).collect();
+        let node = |link: usize| LinkedNode {
+            link: entities[link],
+            node: NodeId(1),
+        };
+        let nodes: EntityHashMap<LinkedNode> = [(2, node(1)), (4, node(3)), (5, node(4))]
+            .into_iter()
+            .map(|(index, linked)| (entities[index], linked))
+            .collect();
+        let picks = [
+            Pick {
+                hit: 0,
+                open: vec![],
+                selected: 0,
+            },
+            Pick {
+                hit: 2,
+                open: vec![],
+                selected: 1,
+            },
+            Pick {
+                hit: 2,
+                open: vec![1],
+                selected: 2,
+            },
+            Pick {
+                hit: 5,
+                open: vec![3],
+                selected: 4,
+            },
+            Pick {
+                hit: 5,
+                open: vec![4],
+                selected: 3,
+            },
+            Pick {
+                hit: 5,
+                open: vec![],
+                selected: 3,
+            },
+            Pick {
+                hit: 5,
+                open: vec![3, 4],
+                selected: 5,
+            },
+        ];
+        for pick in picks {
+            let open = OpenLinks {
+                shown: pick.open.iter().map(|index| entities[*index]).collect(),
+                holding: EntityHashSet::default(),
+            };
+            assert_eq!(
+                open.selected_for(entities[pick.hit], |entity| nodes.get(&entity)),
+                entities[pick.selected],
+                "hit {} with {:?} open",
+                pick.hit,
+                pick.open
+            );
+        }
+    }
 }

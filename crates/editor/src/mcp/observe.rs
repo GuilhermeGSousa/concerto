@@ -39,6 +39,7 @@ use super::{
 use crate::{
     asset_editor::{ActiveEditor, EditorDocument, Unsaved},
     entity_ids::{SceneEntities, resolve},
+    hierarchy::playing,
     hosted::{EditTarget, EditWorld, HostedApp, PausedPlay, PlayState},
     import_fold::{ImportFolds, is_import_face},
     inspector::{
@@ -48,7 +49,7 @@ use crate::{
     links::{change_lines, link_row, state_text},
     placement::PlaceableKinds,
     project::ProjectState,
-    tools::{camera::FlyCamera, scene::SceneRoot, selection::Selection},
+    tools::{camera::FlyCamera, links::OpenLinks, scene::SceneRoot, selection::Selection},
 };
 
 /// What the editor has open: the project, its documents, the active one and its values, the selection, the panels' sizes, the viewport's size, and whether it is busy.
@@ -894,6 +895,8 @@ fn inspect(
     names: EditWorld<Query<&Name>>,
     links: EditWorld<Query<(&SceneLink, &SceneLinkState)>>,
     scenes: EditWorld<Option<Res<AssetStore<Scene>>>>,
+    open: EditWorld<Option<Res<OpenLinks>>>,
+    (active, states): (Res<ActiveEditor>, Query<&PlayState>),
     registry: Res<InspectorRegistry>,
 ) {
     for (arguments, reply) in calls.read() {
@@ -903,6 +906,13 @@ fn inspect(
         let answer = resolve(entity, &entities).and_then(|entity| {
             let link = links.get_entity(entity).map(|(link, state)| LinkLines {
                 state: state_text(state),
+                nodes: if playing(&active, &states)
+                    || open.as_deref().is_some_and(|open| open.is_open(entity))
+                {
+                    "shown"
+                } else {
+                    "hidden"
+                },
                 changes: change_lines(link, state, &source.types(), scenes.as_deref()),
             });
             inspection(&source, &registry, &names, entity, &arguments, link)
@@ -916,6 +926,7 @@ fn inspect(
 
 struct LinkLines {
     state: String,
+    nodes: &'static str,
     changes: Vec<String>,
 }
 
@@ -983,6 +994,7 @@ fn inspection(
     answer.insert("components".into(), components.into());
     if let Some(link) = link {
         answer.insert("state".into(), link.state.into());
+        answer.insert("nodes".into(), link.nodes.into());
         answer.insert("changes".into(), link.changes.into());
     }
     Ok(Value::Object(answer).to_string())

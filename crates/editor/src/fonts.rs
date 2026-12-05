@@ -286,6 +286,8 @@ pub mod glyph {
     pub const DATABASE: char = '\u{E1DE}';
     /// `link-simple` — a placed scene.
     pub const LINK_SIMPLE: char = '\u{E2E6}';
+    /// `check` — a ticked menu item.
+    pub const CHECK: char = '\u{E182}';
     /// `pencil-simple` — a linked node its link changes.
     pub const PENCIL_SIMPLE: char = '\u{E3B4}';
 }
