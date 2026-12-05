@@ -95,8 +95,9 @@ The `left` host scrolls and holds:
   `ShownValue`, and removing the shown one goes back to `Settings`.
 
 `ShownValue` is the only record of which row is picked. An edit in the inspector,
-or any change in `left`, marks the document `Unsaved`. Picking an entry does not
-touch the inspector. With a failed preview there are no live channels: the
+or a change in `left` that changes the definition, marks the document `Unsaved`;
+picking an entry or a channel changes only what is shown, and does not. Picking
+an entry shows the `Database` value in the inspector. With a failed preview there are no live channels: the
 inspector shows no card, `left` lists what the file holds, its controls are
 disabled, only an entry can still be selected, and Save is refused with a status.
 

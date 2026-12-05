@@ -154,13 +154,13 @@ definition that is refused before the first span.
 | `TrajectoryTooShort` | `FeatureQuery::build` was given fewer trajectory samples than the database's `sample_count` |
 | `RangeTooShort` | a range, or a whole clip, bakes fewer than 2 frames; it names the `entry` and the `range` in it, `None` for a whole clip |
 | `InvalidRange` | a range outside its clip, or with `start >= end`; it names the `entry` and the `range` in it, `None` for a whole clip of no length |
-
-Both read `entry 2, range 1: …`, or `entry 2: …` for a whole clip, with
-indices counted from 0.
 | `InvalidWindow` | a window that is even or at most 3 |
 | `InvalidRate`, `InvalidSpeed`, `InvalidSampleDt` | `rate`, `speed` or `trajectory.sample_dt` not finite and positive |
 | `Mirror` | a `MirrorError`: the skeleton cannot be mirrored across `mirror_axis`, in `bake` or `pose` |
 | `NotBaked` | `pose` or a `FeatureQuery` was given a database with no baked part, or one whose channels can't normalise |
+
+`RangeTooShort` and `InvalidRange` read `entry 2, range 1: …`, or `entry 2: …` for a whole clip, with
+indices counted from 0.
 
 ### Mirroring
 

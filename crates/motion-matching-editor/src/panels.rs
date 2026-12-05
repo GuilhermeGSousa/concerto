@@ -635,8 +635,8 @@ fn driven_line(facts: Option<&EntryFacts>, skeleton: bool, theme: &UITheme) -> (
     (format!("{} of {}", read.driven, read.skeleton_bones), color)
 }
 
-pub(crate) struct StatLine {
-    pub(crate) name: String,
+struct StatLine {
+    name: String,
     value: String,
     warning: bool,
 }
@@ -672,7 +672,7 @@ impl SpanStats {
 }
 
 impl BakedStats {
-    pub(crate) fn stat_lines(&self, assets: &AssetRegistry) -> Vec<StatLine> {
+    fn stat_lines(&self, assets: &AssetRegistry) -> Vec<StatLine> {
         let mut lines = vec![
             StatLine::new("Frames", self.frames.to_string()),
             StatLine::new("Memory", memory_line(self.bytes)),

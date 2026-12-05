@@ -263,8 +263,7 @@ fn finish_derive(
                 editor.status.clear();
             }
             state.stats = Some(derived.stats);
-            state.playback = Some(derived.playback.clone());
-            previews.trigger(document, ShowDatabase(Some(derived.playback)));
+            state.show_rederived(document, derived.playback, previews);
         }
         Err(error) => {
             show_derive_line(editor, &mut job_line, format!("Derive failed: {error:#}"));

@@ -521,9 +521,15 @@ fn release_track(timeline: Entity) -> Listener<UIPointerUp> {
             }
             return;
         };
+        let selectable = timelines
+            .get_entity(timeline)
+            .is_some_and(|view| view.selectable);
         let span = frame_under(timeline, on.entity(), signal.position, &timelines, &layouts)
             .map_or(dragged, |frame| FrameSpan::between(start, frame));
         **drag = TimelineDrag::default();
+        if !selectable {
+            return;
+        }
         cmd.entity(timeline).trigger(TimelineSelected { span });
     })
     .into_listener()
@@ -1424,6 +1430,21 @@ mod tests {
                 last: 300
             }]
         );
+
+        f.press(track, frame_x(10));
+        f.drag(track, frame_x(20), 10.0);
+        f.world
+            .get_component_for_entity_mut::<Timeline>(f.timeline)
+            .unwrap()
+            .selectable = false;
+        f.release(track, frame_x(20));
+        assert_eq!(f.heard().selected.len(), 2);
+        f.world
+            .get_component_for_entity_mut::<Timeline>(f.timeline)
+            .unwrap()
+            .selectable = true;
+        f.release(track, frame_x(20));
+        assert_eq!(f.heard().selected.len(), 2);
     }
 
     #[test]

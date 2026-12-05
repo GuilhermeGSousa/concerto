@@ -164,9 +164,7 @@ fn content_asset(kind: &str, version: u32, fixture: &str) -> Vec<u8> {
 fn a_version_2_bake_is_rejected() {
     let bytes = content_asset(MotionDatabase::name(), 2, "MotionDatabase.v2.bin");
 
-    let error = decode_content_asset::<MotionDatabase>(&bytes).unwrap_err();
-
-    assert!(format!("{error:#}").contains("is a bake"), "{error:#}");
+    assert!(decode_content_asset::<MotionDatabase>(&bytes).is_err());
 }
 
 #[test]

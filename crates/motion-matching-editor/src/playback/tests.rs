@@ -25,7 +25,7 @@ use super::*;
 use crate::{
     database_preview,
     panels::tests::{Tab, bone_id, skeleton_of, tab_of},
-    tests::{fixture, state},
+    tests::{fixture, save, state},
 };
 
 const NEAR: f32 = 1e-3;
@@ -387,4 +387,18 @@ fn a_scrub_seeks_the_derived_frames_of_the_selected_entry() {
     let time = shown(&tab);
     assert_eq!(time.span, 1);
     assert!((4.4..5.0).contains(&time.seconds), "{time:?}");
+
+    tab.state_mut().database.entries[0].ranges.pop();
+    save(&mut tab.f, tab.document);
+    tab.until_settled();
+    let database = state(&tab.f, tab.document)
+        .playback
+        .as_ref()
+        .expect("the definition derived again")
+        .database
+        .clone();
+    let source = database
+        .span_source(database.clip_time(preview_frame(&tab)).unwrap().span)
+        .unwrap();
+    assert_eq!(source.entry, 0);
 }

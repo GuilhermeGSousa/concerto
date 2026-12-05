@@ -308,17 +308,6 @@ fn a_range_dragged_on_the_timeline_and_the_left_panels_channel_edits_are_saved()
             },
         ]
     );
-    tab.state_mut().selected_entry = None;
-    tab.f.world.trigger_on(
-        timeline,
-        TimelineSelected {
-            span: FrameSpan { first: 1, last: 2 },
-        },
-    );
-    tab.f.frame();
-    tab.f.frame();
-    assert_eq!(tab.state().database.entries[0].ranges, appended);
-    assert_eq!(tab.state().database.entries[1].ranges, []);
 
     let add = tab.panels().add_channel;
     tab.click(add);

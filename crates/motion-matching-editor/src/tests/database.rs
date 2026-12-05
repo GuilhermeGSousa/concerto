@@ -5,7 +5,7 @@ use std::{
 };
 
 use concerto_app::{App, schedule_groups::LateUpdate};
-use concerto_ecs::{Query, Res};
+use concerto_ecs::Query;
 use concerto_foundation::assets::{
     AssetId,
     content::{decode_content_asset, save_content_asset_into},
@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 
 use super::graph::{Client, PATIENCE, SIZE, call, game, ok, until_idle};
 use crate::{
-    DefinitionDocument,
+    DefinitionDocument, SpanStats,
     panels::tests::{clip_of, skeleton_of},
 };
 
@@ -32,20 +32,19 @@ const DATABASE: &str = "content/hero/database.gasset";
 struct Seen {
     entries: usize,
     selected: Option<usize>,
-    stats: Vec<String>,
+    spans: Vec<SpanStats>,
 }
 
 static SEEN: Mutex<Option<Seen>> = Mutex::new(None);
 
-fn record_document(documents: Query<&DefinitionDocument>, assets: Res<AssetRegistry>) {
+fn record_document(documents: Query<&DefinitionDocument>) {
     let seen = documents.iter().next().map(|state| Seen {
         entries: state.database.entries.len(),
         selected: state.selected_entry,
-        stats: state
+        spans: state
             .stats
             .iter()
-            .flat_map(|stats| stats.stat_lines(&assets))
-            .map(|line| line.name)
+            .flat_map(|stats| stats.spans.clone())
             .collect(),
     });
     *SEEN.lock().unwrap() = seen;
@@ -175,17 +174,17 @@ async fn edit_a_database(client: Client, project: &Project) {
     let derived = Seen {
         entries: 1,
         selected: Some(0),
-        stats: [
-            "Frames",
-            "Memory",
-            "walk · 0.00–0.50 s",
-            "Shorter than the 1.00 s trajectory",
-            "walk · 0.60–1.00 s",
-            "Shorter than the 1.00 s trajectory",
-            "BonePositions",
-        ]
-        .map(str::to_owned)
-        .to_vec(),
+        spans: walk
+            .ranges
+            .iter()
+            .zip([27, 21])
+            .map(|(range, frames)| SpanStats {
+                clip: walk.clip.id(),
+                range: Some(*range),
+                frames,
+                short: true,
+            })
+            .collect(),
     };
     until_seen(&client, &derived).await;
 
@@ -195,7 +194,7 @@ async fn edit_a_database(client: Client, project: &Project) {
     let unclipped = Seen {
         entries: 2,
         selected: Some(0),
-        stats: Vec::new(),
+        spans: Vec::new(),
     };
     until_seen(&client, &unclipped).await;
     let status = ok(&client, "status", json!({})).await;
@@ -212,7 +211,7 @@ async fn edit_a_database(client: Client, project: &Project) {
         let cleared = Seen {
             entries: left,
             selected: (left > 0).then_some(0),
-            stats: Vec::new(),
+            spans: Vec::new(),
         };
         until_seen(&client, &cleared).await;
     }

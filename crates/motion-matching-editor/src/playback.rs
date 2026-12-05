@@ -341,6 +341,42 @@ impl DefinitionDocument {
             .next()
     }
 
+    pub(crate) fn show_rederived(
+        &mut self,
+        document: Entity,
+        derived: BakedPlayback,
+        previews: &mut PreviewSignals,
+    ) {
+        let source = self.baked_span_at(self.time).and_then(|span| {
+            self.playback
+                .as_ref()
+                .and_then(|playback| playback.database.span_source(span))
+        });
+        self.playback = Some(derived.clone());
+        previews.trigger(document, ShowDatabase(Some(derived)));
+        self.sought_span = self.first_baked_span();
+        let Some(first) = self.sought_span else {
+            return;
+        };
+        let kept = source.and_then(|source| {
+            let database = &self.playback.as_ref()?.database;
+            database
+                .spans_of_entry(self.baked_entry()?)
+                .find(|span| database.span_source(*span) == Some(source))
+        });
+        let seek = match kept {
+            Some(span) => SeekDatabase {
+                span,
+                time: self.time,
+            },
+            None => SeekDatabase {
+                span: first,
+                time: 0.0,
+            },
+        };
+        previews.trigger(document, seek);
+    }
+
     fn baked_span_at(&self, time: f32) -> Option<usize> {
         span_at(&self.playback.as_ref()?.database, self.baked_entry()?, time)
     }
