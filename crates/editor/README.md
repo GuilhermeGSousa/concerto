@@ -1657,6 +1657,12 @@ bottom host the Asset Browser takes the whole strip. The `left` host stands in
 panel, and `canvas` in `Centre`. Chatter stays visible on every tab. A Scene
 document gets no `bottom` host.
 
+An editor that returns `false` from `AssetEditor::left_host`, which is `true`
+unless it says otherwise, gets no `left` host. On its tabs `Left` collapses, so
+`status` reports `left hidden` and `set_panel_size` refuses it. An animation
+graph's tab does this, since everything it would hold is a card in the
+inspector.
+
 An editor that returns `true` from `AssetEditor::form`, which is `false` unless
 it says otherwise, shows its `InspectedValues` as the tab's main content. Its
 documents get no `canvas` and no `left` host, only `inspector`, and `bottom` if
