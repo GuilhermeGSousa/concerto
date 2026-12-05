@@ -32,6 +32,7 @@ use concerto_window::input::MouseButton;
 
 use crate::fonts::{glyph, icon};
 use crate::hosted::EditTarget;
+use crate::import_fold::qualified_name;
 use crate::inspector::{
     EditContext, EditError, ErasedEditor, PropertyCommit, PropertyCommits, PropertyRow,
     PropertyRowValue,
@@ -142,14 +143,14 @@ fn held(values: &Query<&PropertyRowValue>, row: Entity) -> Option<AssetId> {
         .and_then(|value| value.downcast::<AssetId>().copied())
 }
 
-/// The name of the asset `id` names, `None` for a nil id and `Missing` for one not in `registry`.
+/// The [`qualified_name`] of the asset `id` names, `None` for a nil id and `Missing` for one not in `registry`.
 pub fn asset_name(registry: &AssetRegistry, id: AssetId) -> String {
     if id.is_nil() {
         return "None".into();
     }
     registry
         .get(id)
-        .map_or_else(|| "Missing".into(), |entry| entry.name().into())
+        .map_or_else(|| "Missing".into(), |entry| qualified_name(entry).into())
 }
 
 /// A picker's button, which takes the free space of the row it sits in.
