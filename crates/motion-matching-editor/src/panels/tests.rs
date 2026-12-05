@@ -8,7 +8,7 @@ use concerto_editor::{
     asset_picker::AssetPickerMenu,
     hosted::testing::SceneFixture,
     name_menu::NameMenu,
-    timeline::{TimelineSelected, time_of_frame},
+    timeline::{FrameSpan, TimelineSelected, time_of_frame},
 };
 use concerto_foundation::assets::{handle::AssetHandle, registry::AssetEntry};
 use concerto_mesh::{JointPose, Skeleton};
@@ -288,7 +288,7 @@ fn the_left_panels_edits_of_the_skeleton_entries_ranges_and_channels_are_saved()
     tab.f.world.trigger_on(
         timeline,
         TimelineSelected {
-            range: Some((3, 9)),
+            span: FrameSpan { first: 3, last: 9 },
         },
     );
     tab.f.frame();

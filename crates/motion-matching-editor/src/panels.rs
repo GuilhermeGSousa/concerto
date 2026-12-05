@@ -21,7 +21,7 @@ use concerto_editor::{
     inspector::{InspectedValues, ShownValue},
     name_menu::{NameMenu, close_menu, open_name_menu},
     preview::PreviewFailed,
-    timeline::{Timeline, TimelineSelected, frame_at, time_of_frame},
+    timeline::{FrameSpan, Timeline, TimelineSelected, frame_at, time_of_frame},
 };
 use concerto_foundation::assets::{Asset, AssetId, handle::AssetHandle, registry::AssetRegistry};
 use concerto_mesh::Skeleton;
@@ -142,10 +142,10 @@ impl DefinitionDocument {
     }
 }
 
-fn range_of(first: u32, last: u32, rate: f32, duration: f32) -> TimeRange {
+fn range_of(span: FrameSpan, rate: f32, duration: f32) -> TimeRange {
     TimeRange {
-        start: time_of_frame(first, rate).min(duration),
-        end: time_of_frame(last, rate).min(duration),
+        start: time_of_frame(span.first, rate).min(duration),
+        end: time_of_frame(span.last, rate).min(duration),
     }
 }
 
@@ -163,14 +163,11 @@ fn select_range(document: Entity) -> Listener<TimelineSelected> {
             return;
         };
         let duration = facts.duration;
-        let range = on
-            .signal()
-            .range
-            .map(|(first, last)| range_of(first, last, rate, duration));
+        let range = range_of(on.signal().span, rate, duration);
         let Some(index) = state.selected_entry else {
             return;
         };
-        let ranges: Vec<TimeRange> = range.into_iter().collect();
+        let ranges = vec![range];
         if state.entries[index].ranges != ranges {
             state.entries[index].ranges = ranges;
             cmd.insert(Unsaved, document);
@@ -725,7 +722,7 @@ fn build_bottom(host: &mut EntityCommandQueue, document: Entity, theme: &UITheme
             duration: 0.0,
             rate: None,
             time: 0.0,
-            selection: None,
+            spans: Vec::new(),
             selectable: true,
             markers: Vec::new(),
             selected_marker: None,
@@ -980,10 +977,14 @@ fn build_channel_rows(
         .collect()
 }
 
-fn entry_selection(entry: Option<&MotionEntry>, rate: Option<f32>) -> Option<(u32, u32)> {
-    let range = entry?.ranges.first().copied()?;
-    let rate = rate?;
-    Some((frame_at(range.start, rate), frame_at(range.end, rate)))
+fn entry_spans(entry: Option<&MotionEntry>, rate: Option<f32>) -> Vec<FrameSpan> {
+    let (Some(range), Some(rate)) = (entry.and_then(|entry| entry.ranges.first()), rate) else {
+        return Vec::new();
+    };
+    vec![FrameSpan {
+        first: frame_at(range.start, rate),
+        last: frame_at(range.end, rate),
+    }]
 }
 
 pub(crate) fn sync_definition_panels(
@@ -1076,7 +1077,7 @@ pub(crate) fn sync_definition_panels(
                 duration: facts.map_or(0.0, |facts| facts.duration),
                 rate,
                 time: state.time,
-                selection: entry_selection(entry, rate),
+                spans: entry_spans(entry, rate),
                 selectable: true,
                 markers: Vec::new(),
                 selected_marker: None,

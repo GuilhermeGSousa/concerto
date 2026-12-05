@@ -347,7 +347,7 @@ fn build_bottom(host: &mut EntityCommandQueue, document: Entity, theme: &UITheme
             duration: 0.0,
             rate: None,
             time: 0.0,
-            selection: None,
+            spans: Vec::new(),
             selectable: false,
             markers: Vec::new(),
             selected_marker: None,
