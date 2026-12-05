@@ -882,6 +882,12 @@ the project until the project changes or the editor quits; it has a Play button 
 tabs have a close button. An asset editor says whether its tabs can be closed
 with `AssetEditor::closable`, which is true unless it says otherwise; the Scene
 editor's is false. `AssetEditorCommand::Close` still closes a Scene document.
+
+A tab's title and an asset field name an asset with `qualified_name`: the file
+name after the folder that holds it, `UAL1/rig` or `enemies/graph`, so two
+assets with the same file name read apart. An import's scene reads as the
+Asset Browser shows it, by its source's name, and an asset directly under the
+content root by its file name alone.
 Tabs scroll horizontally with the wheel or trackpad, and the active tab is
 revealed.
 
