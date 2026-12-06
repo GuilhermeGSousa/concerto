@@ -136,7 +136,9 @@ snapped to a frame when the clip has a rate. A refused move leaves the marker
 where it was and puts the reason in the status.
 
 Under the lane, one read-only row per bone the clip drives shows a tick at each
-key, and keys closer than a few pixels join into a bar. A row's keys are the
+key, and keys closer than a few pixels join into a bar. A bone with a key on
+every frame, as every bone of a baked clip has, gets no row: it would be one
+solid bar. A row's keys are the
 clip's key times for that bone over all its channels, translation, rotation and
 scale together. The rows are named from the skeleton the preview shows, the
 first rooted skeleton of the shown scene: first each bone of that skeleton the
@@ -356,10 +358,9 @@ tab clean, and it lasts while the tab is open:
   to none and the status says why. Going up or down a level, loading and
   Discard set it back to none.
 
-The `left` host, titled Preview, holds the controls that write `Preview`: the
-scene picker and the Skeleton checkbox the clip tab has, with the error of a
-scene that failed to load under them, a Play checkbox, and the speeds 0.25×,
-0.5×, 1× and 2×, the one equal to `speed` selected. Right-clicking a node of a
+The tab has no `left` host: `Preview` is edited in its card in the inspector,
+and the `Left` region is hidden. The error of a scene that failed to load shows
+in the `inspector` host, under the tab's status. Right-clicking a node of a
 pose graph offers Preview from here, which sets `from`; the row over the canvas
 then reads `Previewing node 3, a LayerNode` beside a Whole graph button that
 sets it back.
@@ -405,10 +406,6 @@ is out of view, and is never saved. An edit is sent to the preview with
 `SetGraphParam`, and every value is sent again after each `ShowGraphs`. A name
 the graph reads as two types is two fields, `speed (f32)` and `speed (bool)`.
 The players keep one value per name, so the one set last wins.
-
-Under the controls, the `left` host's Parameters section lists each parameter
-as `name · type · value`, a name read as several types in the warning colour
-with `read as several types`, or `None` when the graph names none.
 
 A `Param<T>` field of a node, such as a blend space's `input.param`, is edited
 by `ParamNameEditor<T>`: a text field for the name and a button that lists the

@@ -4,9 +4,10 @@ use concerto_foundation::transform::Transform;
 use concerto_mesh::{JointPose, Skeleton};
 use concerto_motion_matching::bake::{model_pose, model_velocities, reexpress_roots, sample_pose};
 use concerto_motion_matching::{
-    BakeError, BodyMotion, ChannelSource, FeatureChannel, FeatureChannelData, FrameContext,
-    JointAxis, MotionDatabase, MotionEntry, ReflectFeatureChannel, SimulationBoneSettings,
-    SimulationFacing, TimeRange, TrajectorySample, TrajectorySettings,
+    BakeError, BodyMotion, ChannelSource, ClipTime, FeatureChannel, FeatureChannelData,
+    FrameContext, JointAxis, MotionDatabase, MotionEntry, ReflectFeatureChannel,
+    SimulationBoneSettings, SimulationFacing, SpanSource, TimeRange, TrajectorySample,
+    TrajectorySettings,
 };
 use concerto_reflect::Reflect;
 use glam::{Mat4, Quat, Vec3};
@@ -50,16 +51,20 @@ fn walk_clip(duration: f32) -> AnimationClip {
     clip
 }
 
-fn entry(range: Option<TimeRange>) -> MotionEntry {
+fn entry(ranges: impl IntoIterator<Item = TimeRange>) -> MotionEntry {
     MotionEntry {
         clip: Default::default(),
-        range,
+        ranges: ranges.into_iter().collect(),
         mirrored: false,
     }
 }
 
+fn span(start: f32, end: f32) -> TimeRange {
+    TimeRange { start, end }
+}
+
 fn within(start: f32, end: f32) -> Option<TimeRange> {
-    Some(TimeRange { start, end })
+    Some(span(start, end))
 }
 
 fn body_skeleton() -> Skeleton {
@@ -233,21 +238,39 @@ fn an_end_to_end_bake_lays_out_bones_ranges_and_channels() {
     let skeleton = body_skeleton();
     let first = walk_clip(1.0);
     let second = walk_clip(2.0);
+    let third = walk_clip(3.0);
     let definition = baking_definition(
-        vec![entry(None), entry(within(0.5, 1.5))],
+        vec![
+            entry(None),
+            entry(within(0.5, 1.5)),
+            entry([span(0.0, 1.0), span(2.0, 3.0)]),
+        ],
         vec![probe(2.0), pair()],
     );
+    assert_eq!(definition.planned_spans(), 4);
 
-    let database = baked(&definition, &skeleton, &[&first, &second]);
+    let database = baked(&definition, &skeleton, &[&first, &second, &third]);
 
     assert_eq!(database.bone_count().unwrap(), 3);
-    assert_eq!(database.frame_count().unwrap(), 60);
+    assert_eq!(database.frame_count().unwrap(), 120);
     assert_eq!(database.rate, 30.0);
-    assert_eq!(database.clips().count(), 2);
-    assert_eq!(database.entry_of(29), Some(0));
-    assert_eq!(database.entry_of(30), Some(1));
+    assert_eq!(database.clips().count(), 3);
+    assert_eq!(database.span_of(29), Some(0));
+    assert_eq!(database.span_of(30), Some(1));
     assert_eq!(database.range_of(30), Some(30..60));
-    assert_eq!(database.clip_time(30), Some((1, 0.5)));
+    let time = |span, seconds| Some(ClipTime { span, seconds });
+    assert_eq!(database.clip_time(30), time(1, 0.5));
+    assert_eq!(database.span_count(), Some(4));
+    let source = |entry, range| Some(SpanSource { entry, range });
+    assert_eq!(database.span_source(0), source(0, None));
+    assert_eq!(database.span_source(1), source(1, Some(0)));
+    assert_eq!(database.span_source(2), source(2, Some(0)));
+    assert_eq!(database.span_source(3), source(2, Some(1)));
+    assert_eq!(database.span_source(4), None);
+    assert_eq!(database.spans_of_entry(2).collect::<Vec<_>>(), [2, 3]);
+    assert_eq!(database.frames_of_span(3), Some(30));
+    assert_eq!(database.clip_time(60), time(2, 0.0));
+    assert_eq!(database.clip_time(90), time(3, 2.0));
     assert_eq!(database.feature_dims().unwrap(), 5);
     assert_eq!(database.features(31).unwrap()[1], 3.0);
     assert_eq!(database.features(31).unwrap()[2], 3.0);
@@ -304,7 +327,7 @@ fn a_pose_is_expressed_relative_to_the_simulation_bone() {
 
     let pose = database.pose(20, &skeleton, &[&clip]).unwrap();
 
-    let (_, time) = database.clip_time(20).unwrap();
+    let time = database.clip_time(20).unwrap().seconds;
     let model = model_pose(&skeleton, &sample_pose(&skeleton, &clip, time));
     let root = Transform::from_translation_rotation_scale(
         pose[0].translation,
@@ -328,12 +351,13 @@ fn clip_time_follows_speed_and_rate() {
     let database = baked(&definition, &skeleton, &[&first, &second]);
 
     assert_eq!(database.frame_count().unwrap(), 15 + 15);
-    assert_eq!(database.clip_time(0), Some((0, 0.0)));
-    assert_eq!(database.clip_time(3), Some((0, 0.2)));
-    assert_eq!(database.clip_time(15), Some((1, 0.5)));
-    let (entry, time) = database.clip_time(18).unwrap();
-    assert_eq!(entry, 1);
-    assert!((time - 0.7).abs() < 1e-5);
+    let time = |span, seconds| Some(ClipTime { span, seconds });
+    assert_eq!(database.clip_time(0), time(0, 0.0));
+    assert_eq!(database.clip_time(3), time(0, 0.2));
+    assert_eq!(database.clip_time(15), time(1, 0.5));
+    let time = database.clip_time(18).unwrap();
+    assert_eq!(time.span, 1);
+    assert!((time.seconds - 0.7).abs() < 1e-5);
     assert_eq!(database.clip_time(30), None);
 }
 
@@ -674,10 +698,10 @@ fn diagonal_turning_clip(duration: f32) -> AnimationClip {
     clip
 }
 
-fn mirrored(range: Option<TimeRange>) -> MotionEntry {
+fn mirrored(ranges: impl IntoIterator<Item = TimeRange>) -> MotionEntry {
     MotionEntry {
         mirrored: true,
-        ..entry(range)
+        ..entry(ranges)
     }
 }
 
@@ -689,14 +713,23 @@ fn reflect_x(vector: Vec3) -> Vec3 {
 fn a_mirrored_entry_bakes_the_mirrored_simulation_bone() {
     let skeleton = symmetric_skeleton();
     let clip = diagonal_turning_clip(2.0);
-    let definition = baking_definition(vec![entry(None), mirrored(None)], Vec::new());
+    let ranges = [span(0.0, 0.8), span(1.0, 2.0)];
+    let definition = baking_definition(
+        vec![entry(None), entry(ranges), mirrored(None), mirrored(ranges)],
+        Vec::new(),
+    );
 
-    let database = baked(&definition, &skeleton, &[&clip, &clip]);
+    let database = baked(&definition, &skeleton, &[&clip; 4]);
 
-    let frames = database.frames_of_entry(0).unwrap();
-    assert_eq!(database.frames_of_entry(1), Some(frames));
+    assert_eq!(database.spans_of_entry(3).collect::<Vec<_>>(), [4, 5]);
+    let frames = database.spans().unwrap().nth(2).unwrap().end;
+    assert_eq!(database.frame_count(), Some(frames * 2));
     let mut travelled = 0.0f32;
     for frame in 0..frames {
+        assert_eq!(
+            database.frames_of_span(database.span_of(frame).unwrap()),
+            database.frames_of_span(database.span_of(frames + frame).unwrap())
+        );
         let original = database.simulation_bone(frame).unwrap();
         let mirror = database.simulation_bone(frames + frame).unwrap();
         travelled = travelled.max(original.translation.x.abs());
@@ -725,10 +758,10 @@ fn a_mirrored_frames_pose_is_the_mirrored_sampled_pose_under_its_simulation_bone
     let database = baked(&definition, &skeleton, &clips);
     let mirror = PoseMirror::new(&skeleton, Vec3::X).unwrap();
 
-    for frame in database.ranges().unwrap().nth(1).unwrap() {
-        let (entry, time) = database.clip_time(frame).unwrap();
-        assert_eq!(entry, 1);
-        let sampled = sample_pose(&skeleton, &clip, time);
+    for frame in database.spans().unwrap().nth(1).unwrap() {
+        let time = database.clip_time(frame).unwrap();
+        assert_eq!(time.span, 1);
+        let sampled = sample_pose(&skeleton, &clip, time.seconds);
         let mut expected = sampled.clone();
         mirror.mirror_into(&sampled, &mut expected).unwrap();
         let model = model_pose(&skeleton, &expected);
@@ -755,12 +788,45 @@ fn a_definition_the_bake_cannot_honour_is_refused() {
         Refused {
             name: "a range past the clip's end",
             definition: baking_definition(vec![entry(within(0.5, 1.5))], Vec::new()),
-            refusal: |error| matches!(error, BakeError::InvalidRange { entry: 0 }),
+            refusal: |error| {
+                matches!(
+                    error,
+                    BakeError::InvalidRange {
+                        entry: 0,
+                        range: Some(0)
+                    }
+                )
+            },
+        },
+        Refused {
+            name: "a second range from 0 to 0",
+            definition: baking_definition(
+                vec![entry([span(0.0, 1.0), span(0.0, 0.0)])],
+                Vec::new(),
+            ),
+            refusal: |error| {
+                matches!(
+                    error,
+                    BakeError::InvalidRange {
+                        entry: 0,
+                        range: Some(1)
+                    }
+                )
+            },
         },
         Refused {
             name: "a range under two frames",
             definition: baking_definition(vec![entry(within(0.0, 0.02))], Vec::new()),
-            refusal: |error| matches!(error, BakeError::RangeTooShort { entry: 0, .. }),
+            refusal: |error| {
+                matches!(
+                    error,
+                    BakeError::RangeTooShort {
+                        entry: 0,
+                        range: Some(0),
+                        ..
+                    }
+                )
+            },
         },
         Refused {
             name: "a simulation joint the skeleton lacks",

@@ -331,7 +331,8 @@ fix the entry in the same commit as the change that made it false.
 - **`#[reflect(Component, Default, SceneComponent)]` names types at the use
   site.** `ReflectComponent` and `ReflectSceneComponent` (from
   `concerto_ecs::reflect`) and `ReflectDefault` (from `concerto_reflect`) must
-  be imported where the derive uses them.
+  be imported where the derive uses them, and `ReflectInternal` (from
+  `concerto_reflect`) where a type declares `Internal`.
 - **Everything a scene component reaches implements `Default`.** Loading starts
   from `T::default()` and writes the stored fields into it, so the component,
   every `Option` and `Vec` element type, and every enum variant's fields need
@@ -370,11 +371,14 @@ fix the entry in the same commit as the change that made it false.
   load requested from inside another plugin's
   `build` sees a partial registry, since plugins register their types in
   `build`, before `Startup`.
-- **An asset's bytes do not change with its in-memory type.** The
-  `check_encoding` fixtures under each crate's `tests/encoding` fail when they
-  do. Keep the old layout with a private mirror struct behind a hand-written
-  `Serialize` and `Deserialize`. Bumping `FORMAT_VERSION` is no way out for
-  data a type registry would compute: `Asset::migrate` gets no registry.
+- **An asset type's fields are stored by name, its plain types are not.** A
+  type that derives `Tagged` reads files written before a field was added,
+  removed, renamed or reordered; a new field needs `#[tagged(default)]`, or
+  every older file fails to load. A plain bincode type nested in it, such as
+  `Vertex`, has no such tolerance: changing its layout raises the `VERSION`
+  and `OLDEST_VERSION` of each asset that holds it. `Asset::fix_up` gets no
+  type registry, so data a registry would compute is built in `on_load`. See
+  "Changing an asset type" in `docs/asset-importing.md`.
 - **An `AssetStore<A>` reads as changed when an asset of type `A` is
   inserted, removed or edited through `ResMut`.** A system that only drains or
   inspects a store through `ResMut` marks it changed on every run; take the
@@ -393,13 +397,13 @@ fix the entry in the same commit as the change that made it false.
   until `build.rs` next reruns, which only a change to `content/` or
   `content.toml` causes.
 - **A cooked section is trusted as it is.** A load applies it without checking
-  its key. A change to how a derived input decodes or migrates, made without
+  its key. A change to how a derived input decodes or is fixed up, made without
   raising `DERIVED_VERSION`, leaves a staged cooked blob (and a cached one)
   derived by the old code; cook again, or delete `derived-cache/`.
 - **Cooked files hold no uncooked section.** A cook drops every one, so a
   cooked asset whose blob is refused cannot derive: its load fails. A cook
-  writes a payload as it is, so a version-2 `Texture`, whose payload holds its
-  source, ships it until its source is imported again; the cook warns.
+  writes a payload as it is, so the bytes of a field that was removed or
+  deprecated ship until the asset is saved again.
 - **Large scenes take a long time to load in a debug build.** A scene
   such as Sponza can need more than 40 seconds before anything but the clear
   colour and the grid appears. That looks exactly like a broken renderer.

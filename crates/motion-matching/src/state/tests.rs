@@ -125,12 +125,12 @@ fn playback_at_speed_two_advances_two_clip_seconds_per_second() {
     let node = MotionMatchingNode::default();
     let mut state = state(&node, 0.0);
     state.step(&node, state.delta_time, 1.0, &quiet(), fixture.sources());
-    let (_, start) = fixture.database.clip_time(state.frame).unwrap();
+    let start = fixture.database.clip_time(state.frame).unwrap().seconds;
 
     state.delta_time = 0.5;
     state.step(&node, state.delta_time, 1.0, &quiet(), fixture.sources());
 
-    let (_, end) = fixture.database.clip_time(state.frame).unwrap();
+    let end = fixture.database.clip_time(state.frame).unwrap().seconds;
     assert!((end - start - 1.0).abs() < 1e-3, "{start} -> {end}");
 }
 
@@ -151,7 +151,7 @@ fn a_standing_trajectory_moves_the_playhead_into_the_turn_clip() {
         fixture.sources(),
     );
 
-    assert_eq!(fixture.database.entry_of(state.frame), Some(1));
+    assert_eq!(fixture.database.span_of(state.frame), Some(1));
     assert!((state.search_timer - node.search_period).abs() < 1e-6);
 }
 
@@ -236,7 +236,7 @@ fn no_search_runs_before_the_timer_is_due() {
         fixture.sources(),
     );
 
-    assert_eq!(fixture.database.entry_of(state.frame), Some(0));
+    assert_eq!(fixture.database.span_of(state.frame), Some(0));
 }
 
 #[test]
@@ -257,7 +257,7 @@ fn the_last_ignore_range_end_frames_force_a_search_before_the_timer_is_due() {
         fixture.sources(),
     );
 
-    assert_eq!(fixture.database.entry_of(state.frame), Some(1));
+    assert_eq!(fixture.database.span_of(state.frame), Some(1));
 }
 
 #[test]
@@ -322,7 +322,7 @@ fn the_output_pose_on_a_transition_frame_equals_the_pose_before_it() {
         fixture.sources(),
     );
 
-    assert_ne!(fixture.database.entry_of(state.frame), Some(0));
+    assert_ne!(fixture.database.span_of(state.frame), Some(0));
     assert_ne!(state.frame, frame_before);
     for (joint, before) in state.blended.joints().iter().zip(before) {
         assert!(joint.translation.distance(before.translation) < 1e-4);
@@ -575,7 +575,7 @@ fn a_search_jump_forward_within_an_entry_fires_nothing() {
         fixture.sources(),
     );
 
-    assert_eq!(fixture.database.entry_of(state.frame), Some(0));
+    assert_eq!(fixture.database.span_of(state.frame), Some(0));
     assert!(state.frame > 3, "{}", state.frame);
     assert!(state.fired.is_empty(), "{:?}", state.fired);
 }
@@ -591,7 +591,7 @@ fn turned_after_walking(fixture: &Fixture, ticks_per_frame: usize) -> Vec<JointP
     }
     state.search_timer = 0.0;
     state.step(&node, 0.0, 1.0, &trajectory(0.0, 2), fixture.sources());
-    assert_eq!(fixture.database.entry_of(state.frame), Some(1));
+    assert_eq!(fixture.database.span_of(state.frame), Some(1));
     for _ in 0..ticks {
         state.step(&node, dt, 1.0, &quiet(), fixture.sources());
     }

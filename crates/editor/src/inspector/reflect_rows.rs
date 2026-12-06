@@ -3,7 +3,7 @@ use super::*;
 use super::sync::{
     BuildPropertyWidget, CardRows, LabelColumn, body_node, build_row_widgets, show_properties,
 };
-use concerto_ecs::{Changed, entity::hierarchy::ChildOf, reflect::AppTypeRegistry};
+use concerto_ecs::{Changed, reflect::AppTypeRegistry};
 use concerto_reflect::Reflect;
 use std::sync::Arc;
 
@@ -141,7 +141,6 @@ fn sync_reflect_rows(
 fn build_reflect_rows_widgets(
     rows: Query<(
         Entity,
-        &ChildOf,
         Option<&PropertyRow>,
         Option<&PropertyRowValue>,
         &BuildPropertyWidget,
@@ -151,11 +150,8 @@ fn build_reflect_rows_widgets(
     theme: Res<UITheme>,
     mut cmd: CommandQueue,
 ) {
-    for (entity, parent, row, value, build) in rows.iter() {
-        let Some((widget, _)) = widgets
-            .iter()
-            .find(|(_, shown)| shown.body == parent.parent())
-        else {
+    for (entity, row, value, build) in rows.iter() {
+        let Some((widget, _)) = widgets.iter().find(|(_, shown)| shown.body == build.body) else {
             continue;
         };
         let types = widget.types.read();

@@ -5,7 +5,6 @@ mod glam_encoding;
 mod links;
 mod node_id;
 mod place_assets;
-mod scene_serialization;
 mod scene_skeleton;
 mod spawn_scene;
 mod startup_scene;

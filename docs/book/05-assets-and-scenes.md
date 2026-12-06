@@ -28,9 +28,7 @@ materials and skeletons are stored inside that file. Each is still an asset
 with its own id, named by the file, `#`, and its name in the source:
 `content/hero/scene.gasset#mesh/0`. Textures, animations and the outputs of a
 source with no scene are a file each. The scene file belongs to the import and
-is read-only; to build on it, place it in a scene of your own. A project
-imported before this, with a file per mesh, is converted by
-`cargo run -p concerto-import --bin pack-imports -- <project directory>`.
+is read-only; to build on it, place it in a scene of your own.
 
 ## Naming an asset in code
 

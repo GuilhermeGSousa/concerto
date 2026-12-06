@@ -19,29 +19,17 @@ struct Wheel {
     rim: u32,
 }
 
-#[derive(Deserialize)]
-struct WheelV1 {
-    spokes: u32,
-}
-
 impl Asset for Wheel {
-    const FORMAT_VERSION: u32 = 2;
+    const VERSION: u32 = 3;
+    const OLDEST_VERSION: u32 = 2;
 
     fn name() -> &'static str {
         "Wheel"
     }
 
-    fn migrate(version: u32, payload: &[u8]) -> anyhow::Result<Self> {
-        match version {
-            1 => {
-                let old: WheelV1 = bincode::deserialize(payload)?;
-                Ok(Wheel {
-                    spokes: old.spokes,
-                    rim: 0,
-                })
-            }
-            _ => anyhow::bail!("no migration from {version}"),
-        }
+    fn fix_up(&mut self, stored: u32) -> anyhow::Result<()> {
+        self.rim = stored * 100;
+        Ok(())
     }
 }
 
@@ -73,11 +61,8 @@ fn decoded<A: Asset + std::fmt::Debug>(bytes: &[u8]) -> Result<String, String> {
 }
 
 #[test]
-fn a_payload_decodes_at_its_version_migrates_from_an_older_one_and_is_refused_otherwise() {
-    #[derive(Serialize)]
-    struct Old {
-        spokes: u32,
-    }
+fn a_payload_decodes_at_its_version_is_fixed_up_from_an_older_one_and_is_refused_otherwise() {
+    let wheel = bincode::serialize(&Wheel { spokes: 36, rim: 1 }).unwrap();
     let cases = [
         Decode {
             name: "the version the derive's attribute names",
@@ -90,23 +75,37 @@ fn a_payload_decodes_at_its_version_migrates_from_an_older_one_and_is_refused_ot
             expected: Some(format!("{:?}", Spring { coils: 5 })),
         },
         Decode {
-            name: "an older version goes through migrate",
-            bytes: content_asset(
-                "Wheel",
-                1,
-                &bincode::serialize(&Old { spokes: 36 }).unwrap(),
-            ),
+            name: "the current version is not fixed up",
+            bytes: content_asset("Wheel", 3, &wheel),
             decode: decoded::<Wheel>,
-            expected: Some(format!("{:?}", Wheel { spokes: 36, rim: 0 })),
+            expected: Some(format!("{:?}", Wheel { spokes: 36, rim: 1 })),
         },
         Decode {
-            name: "an older version without a migration",
+            name: "an older version is decoded, then fixed up",
+            bytes: content_asset("Wheel", 2, &wheel),
+            decode: decoded::<Wheel>,
+            expected: Some(format!(
+                "{:?}",
+                Wheel {
+                    spokes: 36,
+                    rim: 200
+                }
+            )),
+        },
+        Decode {
+            name: "an older version without a fix-up decodes as it is",
             bytes: content_asset(
                 "Spring",
                 2,
                 &bincode::serialize(&Spring { coils: 5 }).unwrap(),
             ),
             decode: decoded::<Spring>,
+            expected: Some(format!("{:?}", Spring { coils: 5 })),
+        },
+        Decode {
+            name: "a version older than the oldest read",
+            bytes: content_asset("Wheel", 1, &wheel),
+            decode: decoded::<Wheel>,
             expected: None,
         },
         Decode {

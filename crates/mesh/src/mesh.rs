@@ -9,7 +9,7 @@ use glam::{Mat4, Vec2, Vec3};
 use crate::vertex::Vertex;
 
 /// An indexed triangle mesh.
-#[derive(Asset, serde::Serialize, serde::Deserialize)]
+#[derive(Asset, concerto_asset_format::Tagged)]
 pub struct Mesh {
     /// The vertices, in mesh-local space.
     pub vertices: Vec<Vertex>,

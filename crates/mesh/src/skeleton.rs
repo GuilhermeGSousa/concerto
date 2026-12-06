@@ -1,3 +1,4 @@
+use concerto_asset_format::Tagged;
 use concerto_ecs::{
     component::scene::SceneEntityRef,
     reflect::{ReflectComponent, ReflectSceneComponent},
@@ -5,7 +6,9 @@ use concerto_ecs::{
 };
 use concerto_foundation::assets::{handle::AssetHandle, Asset, AssetId, LoadableAsset};
 use concerto_name::Name;
-use concerto_reflect::{FromType, JsonLeaf, Reflect, ReflectDefault, ReflectJson, TypeData};
+use concerto_reflect::{
+    FromType, JsonLeaf, Reflect, ReflectDefault, ReflectInternal, ReflectJson, TypeData,
+};
 use glam::{Mat4, Quat, Vec3};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -123,7 +126,7 @@ impl JsonLeaf for JointName {
 /// Bone hierarchy, names, rest pose and bind data.
 ///
 /// Every slice has one entry per bone, and each bone's parent comes before it.
-#[derive(Asset, Serialize, Deserialize)]
+#[derive(Asset, Tagged)]
 pub struct Skeleton {
     /// The matrix from mesh space to each bone's space in the bind pose.
     pub inverse_bindposes: Box<[Mat4]>,
@@ -272,7 +275,7 @@ fn skeleton_of<T: SkeletonSource>(value: &dyn Reflect) -> Option<AssetId> {
 ///
 /// The importer fills it.
 #[derive(Component, Clone, Reflect, Default)]
-#[reflect(Component, SceneComponent)]
+#[reflect(Component, SceneComponent, Internal)]
 pub struct SkeletonComponent {
     /// The skeleton asset.
     pub skeleton: AssetHandle<Skeleton>,

@@ -3,15 +3,14 @@ mod derive;
 mod settings;
 
 use anyhow::Context;
+use concerto_asset_format::Tagged;
 use concerto_foundation::{
     assets::{
-        content::ContentAssetHeader,
         derived::{DerivedData, DerivedInputs},
         Asset, AssetId, LoadableAsset, UncookedData,
     },
     hash::Fnv1a,
 };
-use serde::{Deserialize, Serialize};
 
 pub use blob::TextureLevels;
 pub(crate) use derive::ResolvedTexture;
@@ -21,7 +20,7 @@ pub use wgpu_types::TextureFormat;
 pub(crate) use blob::{block_extent, block_row_bytes, block_rows};
 
 /// Whether a texture is sampled from its levels or drawn into by a camera.
-#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Tagged, Clone, Copy, PartialEq, Eq, Debug)]
 pub enum TextureKind {
     /// Sampled by shaders from levels imported or built in code.
     Sampled,
@@ -35,7 +34,7 @@ pub enum TextureKind {
 }
 
 /// How a texture's source bytes are encoded.
-#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Tagged, Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SourceEncoding {
     /// A PNG file.
     Png,
@@ -44,7 +43,7 @@ pub enum SourceEncoding {
 }
 
 /// The image file a texture was imported from, as it was imported.
-#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
+#[derive(Tagged, Clone, PartialEq, Eq, Debug)]
 pub struct TextureSource {
     /// The file's bytes.
     pub bytes: Vec<u8>,
@@ -94,7 +93,7 @@ impl TextureSource {
 }
 
 /// What a texture's payload keeps of its source: enough for the derive key and the size.
-#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Tagged, Clone, Copy, PartialEq, Eq, Debug)]
 pub struct SourceSummary {
     /// The source image width in pixels.
     pub width: u32,
@@ -108,7 +107,7 @@ pub struct SourceSummary {
 ///
 /// The sampled levels of an imported texture are derived data; the source
 /// image itself is the file's uncooked data.
-#[derive(Serialize, Deserialize)]
+#[derive(Tagged)]
 pub struct Texture {
     /// Whether it is sampled or drawn into.
     pub kind: TextureKind,
@@ -118,41 +117,13 @@ pub struct Texture {
     pub settings: TextureSettings,
     /// What it keeps of the image it was imported from; `None` for a texture built in code.
     pub source: Option<SourceSummary>,
-    #[serde(skip)]
+    #[tagged(skip)]
     levels: Option<TextureLevels>,
 }
 
-#[derive(Deserialize)]
-struct TextureV2 {
-    kind: TextureKind,
-    role: TextureRole,
-    settings: TextureSettings,
-    source: Option<TextureSource>,
-}
-
 impl Asset for Texture {
-    const FORMAT_VERSION: u32 = 3;
-
     fn name() -> &'static str {
         "Texture"
-    }
-
-    fn migrate(version: u32, payload: &[u8]) -> anyhow::Result<Self> {
-        anyhow::ensure!(
-            version == 2,
-            "{} version {version} has no migration to version {}; re-import its source, or re-create it if it was authored in the editor",
-            Self::name(),
-            Self::FORMAT_VERSION
-        );
-        let old: TextureV2 =
-            bincode::deserialize(payload).context("failed to decode a version-2 Texture")?;
-        Ok(Self {
-            kind: old.kind,
-            role: old.role,
-            settings: old.settings,
-            source: old.source.as_ref().map(TextureSource::summary),
-            levels: None,
-        })
     }
 }
 
@@ -237,21 +208,6 @@ impl DerivedData for Texture {
 
     fn is_derived(&self) -> bool {
         matches!(self.kind, TextureKind::Sampled)
-    }
-
-    fn file_is_derived(header: &ContentAssetHeader, payload: &[u8]) -> anyhow::Result<bool> {
-        if header.kind_version < 2 {
-            return Ok(false);
-        }
-        anyhow::ensure!(
-            header.kind_version <= Self::FORMAT_VERSION,
-            "Texture payload is version {}, newer than this build's version {}",
-            header.kind_version,
-            Self::FORMAT_VERSION
-        );
-        let kind: TextureKind =
-            bincode::deserialize(payload).context("failed to read a Texture's kind")?;
-        Ok(matches!(kind, TextureKind::Sampled))
     }
 
     fn derived_inputs(&self) -> Vec<AssetId> {

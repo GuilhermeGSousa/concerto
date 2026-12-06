@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use concerto_app::{
@@ -11,7 +11,7 @@ use concerto_foundation::{
         Asset, AssetId, ContentAssetRoot,
         asset_server::AssetServer,
         asset_store::AssetStore,
-        content::{check_encoding, save_content_asset_into},
+        content::save_content_asset_into,
         derived::{DerivedData, DerivedDataCache, DerivedInputs},
         handle::AssetHandle,
         registry::AssetRegistry,
@@ -338,25 +338,6 @@ fn changing_the_settings_derives_a_new_blob() {
     assert_ne!(
         navmesh.derived_key(&inputs).unwrap(),
         wider.derived_key(&inputs).unwrap()
-    );
-}
-
-#[test]
-fn the_navmesh_encoding_is_unchanged() {
-    let navmesh =
-        navmesh_of(&[AssetId::from_simple_hex("6a1f0c7e2b9d4e8f9a3c5d7e1f2a4b6c").unwrap()])
-            .with_settings(
-                NavMeshSettings::new()
-                    .with_agent_radius(0.4)
-                    .with_agent_height(1.7)
-                    .with_max_slope(40.0)
-                    .with_step_height(0.3)
-                    .with_cell_size(0.15)
-                    .with_cell_height(0.1),
-            );
-    check_encoding(
-        &navmesh,
-        Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/encoding")),
     );
 }
 

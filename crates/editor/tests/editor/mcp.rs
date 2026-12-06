@@ -52,7 +52,7 @@ use concerto_foundation::{
 use concerto_import::ImportedSource as Imported;
 use concerto_mcp::{AppMcpExt, McpTool, Needs, ToolCalls, host::run_with};
 use concerto_mesh::Aabb;
-use concerto_reflect::{Reflect, ReflectDefault};
+use concerto_reflect::{Reflect, ReflectDefault, ReflectInternal};
 use concerto_render::{
     assets::texture::{Compression, MaxSize, Texture, TextureSettings},
     components::{camera::Camera, light::Light},
@@ -114,11 +114,24 @@ struct Samples {
     gain: f32,
 }
 
+#[derive(Component, Reflect, Default)]
+#[reflect(Component, Default, SceneComponent, Internal)]
+struct Bookkeeping {
+    count: u32,
+}
+
 fn sample_the_sword(named: Query<(Entity, &Name), Without<Samples>>, mut cmd: CommandQueue) {
     for (entity, name) in named.iter() {
         if name.as_str() == "Sword" {
             let values = (0..100).map(|value| value as f32).collect();
-            cmd.insert((Samples { values, gain: 0.5 }, Unreadable), entity);
+            cmd.insert(
+                (
+                    Samples { values, gain: 0.5 },
+                    Unreadable,
+                    Bookkeeping::default(),
+                ),
+                entity,
+            );
         }
     }
 }
@@ -287,6 +300,7 @@ fn game(app: &mut App) {
     app.register_plugin(concerto::DefaultPlugins)
         .register_type::<Unreadable>()
         .register_type::<Samples>()
+        .register_type::<Bookkeeping>()
         .register_type::<other::Samples>()
         .register_type::<Gait>()
         .insert_resource(EditFrames::default())
@@ -509,7 +523,7 @@ fn write_scene(root: &Path, address: &str, id: AssetId, scene: &Scene) {
         address,
         id,
         Scene::name(),
-        Scene::FORMAT_VERSION,
+        Scene::VERSION,
         None,
         &bincode::serialize(scene).unwrap(),
     );
@@ -1388,6 +1402,7 @@ fn component_names(inspection: &Value) -> Vec<&str> {
 struct Inspections {
     closed: Value,
     hero: String,
+    sword: String,
     tree: String,
     inspections: Vec<Value>,
     errors: Vec<Value>,
@@ -1418,7 +1433,7 @@ fn inspect_reads_components_as_json_with_their_paths_and_adapters() {
                 serde_json::from_str::<Value>(&ok_with(client, "inspect", arguments).await).unwrap()
             }
         };
-        let inspections = vec![
+        let mut inspections = vec![
             read(json!({ "entity": hero })).await,
             read(json!({ "entity": bulb, "components": ["light"] })).await,
             read(json!({
@@ -1427,7 +1442,31 @@ fn inspect_reads_components_as_json_with_their_paths_and_adapters() {
             }))
             .await,
             read(json!({ "entity": sword, "components": ["Samples", "Unreadable"] })).await,
+            read(json!({ "entity": sword })).await,
+            read(json!({ "entity": sword, "components": ["Bookkeeping"] })).await,
         ];
+        ok_with(
+            &client,
+            "set_property",
+            json!({ "entity": sword, "component": "Bookkeeping", "path": "count", "value": 3 }),
+        )
+        .await;
+        inspections.push(read(json!({ "entity": sword, "components": ["Bookkeeping"] })).await);
+        let lone = second_word(&ok(&client, "create_entity").await);
+        ok_with(
+            &client,
+            "add_component",
+            json!({ "entity": lone, "component": "Bookkeeping" }),
+        )
+        .await;
+        ok_with(
+            &client,
+            "remove_component",
+            json!({ "entity": lone, "component": "Transform" }),
+        )
+        .await;
+        inspections.push(read(json!({ "entity": lone })).await);
+        inspections.push(read(json!({ "entity": lone, "components": ["Bookkeeping"] })).await);
         let errors = vec![
             error_with(&client, "inspect", json!({ "entity": "999999v1" })).await,
             error_with(
@@ -1441,6 +1480,7 @@ fn inspect_reads_components_as_json_with_their_paths_and_adapters() {
         Inspections {
             closed,
             hero,
+            sword,
             tree,
             inspections,
             errors,
@@ -1452,6 +1492,7 @@ fn inspect_reads_components_as_json_with_their_paths_and_adapters() {
     let Inspections {
         closed,
         hero,
+        sword,
         tree,
         inspections,
         errors,
@@ -1518,6 +1559,31 @@ fn inspect_reads_components_as_json_with_their_paths_and_adapters() {
     assert_eq!(unreadable["value"], Value::Null);
     assert_eq!(unreadable["unavailable"], true);
     assert!(unreadable.get("paths").is_none(), "{unreadable}");
+
+    let sword_whole = &inspections[4];
+    assert!(!component_names(sword_whole).contains(&"Bookkeeping"));
+    assert!(
+        sword_whole["internal"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("Bookkeeping"))
+    );
+    assert!(components(&tree, &sword).contains(&"Bookkeeping"));
+    assert_eq!(
+        inspected(&inspections[5], "Bookkeeping")["value"]["count"],
+        0
+    );
+    assert_eq!(
+        inspected(&inspections[6], "Bookkeeping")["value"]["count"],
+        3
+    );
+    assert!(component_names(&inspections[7]).is_empty());
+    assert_eq!(
+        inspections[7]["internal"],
+        json!(["Bookkeeping", "SyncWithRenderWorld"])
+    );
+    assert_eq!(component_names(&inspections[8]), ["Bookkeeping"]);
+    assert!(inspections[0].get("internal").is_none());
 
     assert_eq!(errors[0]["code"], "unknown_entity");
     assert_eq!(errors[1]["code"], "unknown_component");
@@ -3041,6 +3107,8 @@ struct Links {
     own: String,
     copied: String,
     refused: Vec<Value>,
+    switched: Vec<String>,
+    not_a_link: Value,
     saved: String,
     saved_file: Vec<u8>,
     removed: String,
@@ -3143,9 +3211,41 @@ fn links_are_placed_edited_saved_and_followed_over_mcp() {
             )
             .await;
             ok_with(&client, "delete_entity", json!({ "entity": at("Helper") })).await;
+            let mut switched = Vec::new();
+            for shown in [true, false] {
+                switched.push(
+                    ok_with(
+                        &client,
+                        "show_linked_nodes",
+                        json!({ "entity": link, "shown": shown }),
+                    )
+                    .await,
+                );
+                let nodes = until_with(&client, "inspect", json!({ "entity": link }), |text| {
+                    text.contains(if shown { "\"shown\"" } else { "\"hidden\"" })
+                })
+                .await;
+                switched.push(serde_json::from_str::<Value>(&nodes).unwrap()["nodes"].to_string());
+            }
             let own = second_word(
                 &ok_with(&client, "create_entity", json!({ "parent": at("Anchor") })).await,
             );
+            let held = until_with(
+                &client,
+                "show_linked_nodes",
+                json!({ "entity": link, "shown": false }),
+                |reply| reply.contains("stays open"),
+            )
+            .await;
+            switched.push(held);
+            let held_nodes = ok_with(&client, "inspect", json!({ "entity": link })).await;
+            switched.push(serde_json::from_str::<Value>(&held_nodes).unwrap()["nodes"].to_string());
+            let not_a_link = error_with(
+                &client,
+                "show_linked_nodes",
+                json!({ "entity": at("Anchor"), "shown": true }),
+            )
+            .await;
             let duplicated = ok_with(&client, "duplicate_entity", json!({ "entity": own })).await;
             let copy = duplicated
                 .rsplit(" as ")
@@ -3287,6 +3387,8 @@ fn links_are_placed_edited_saved_and_followed_over_mcp() {
                 own,
                 copied,
                 refused,
+                switched,
+                not_a_link,
                 saved,
                 saved_file,
                 removed,
@@ -3317,6 +3419,8 @@ fn links_are_placed_edited_saved_and_followed_over_mcp() {
         own,
         copied,
         refused,
+        switched,
+        not_a_link,
         saved,
         saved_file,
         removed,
@@ -3336,6 +3440,25 @@ fn links_are_placed_edited_saved_and_followed_over_mcp() {
     } = served.result;
     assert!(placed.starts_with("placed props as entity "), "{placed}");
     assert_eq!(spawned_at, "5.00");
+    let link_id = placed.rsplit(' ').next().unwrap();
+    assert_eq!(
+        switched,
+        [
+            format!("Showing the nodes of {link_id} props."),
+            "\"shown\"".to_owned(),
+            format!("Hiding the nodes of {link_id} props."),
+            "\"hidden\"".to_owned(),
+            format!(
+                "{link_id} props stays open: an entity of your own sits under one of its nodes."
+            ),
+            "\"shown\"".to_owned(),
+        ]
+    );
+    assert_eq!(not_a_link["code"], "not_a_link", "{not_a_link}");
+    assert!(
+        not_a_link["message"].as_str().unwrap().contains("[link → "),
+        "{not_a_link}"
+    );
     let link_rows: Vec<&str> = top
         .lines()
         .filter(|line| line.contains("[link → "))

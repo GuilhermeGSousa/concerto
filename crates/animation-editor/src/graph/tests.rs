@@ -161,7 +161,7 @@ fn write_broken_graph(root: &Path) {
         asset_id: AssetId::new(),
         references: vec![],
         kind: AnimationGraph::name().into(),
-        kind_version: AnimationGraph::FORMAT_VERSION,
+        kind_version: AnimationGraph::VERSION,
         provenance: None,
         uncooked: None,
         derived: None,
@@ -381,6 +381,7 @@ fn a_graph_is_created_wired_edited_saved_and_restored_by_a_discard_over_mcp() {
         walk.after_adding
     );
     assert!(walk.values.contains("values: Node"), "{}", walk.values);
+    assert!(walk.values.contains("left hidden"), "{}", walk.values);
     assert_eq!(
         walk.inspected,
         "Locomotion\n\

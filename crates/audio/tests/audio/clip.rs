@@ -10,11 +10,8 @@ use concerto_app::{
 use concerto_asset_import::{EmittedSubAsset, ImportContext, ImportError, Importer, NoSettings};
 use concerto_audio::{AudioBackend, AudioClip, AudioImporter, AudioPlugin};
 use concerto_foundation::assets::{
-    Asset, AssetId, ContentAssetRoot,
-    asset_server::AssetServer,
-    asset_store::AssetStore,
-    content::{ContentAssetHeader, check_encoding},
-    registry::AssetRegistry,
+    Asset, AssetId, ContentAssetRoot, asset_server::AssetServer, asset_store::AssetStore,
+    content::ContentAssetHeader, registry::AssetRegistry,
 };
 
 pub(crate) fn fixture(name: &str) -> Vec<u8> {
@@ -24,10 +21,6 @@ pub(crate) fn fixture(name: &str) -> Vec<u8> {
             .join(name),
     )
     .unwrap_or_else(|error| panic!("failed to read fixture {name}: {error}"))
-}
-
-fn encoding_dir() -> &'static Path {
-    Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/encoding"))
 }
 
 pub(crate) fn import(
@@ -110,15 +103,6 @@ fn load(project: &Path, ids: &[AssetId]) -> Vec<Option<Loaded>> {
             })
         })
         .collect()
-}
-
-#[test]
-fn audio_clip_encoding_matches_its_fixture() {
-    let project = tempfile::tempdir().unwrap();
-    let imported = import(project.path(), "tone.wav", &fixture("tone.wav")).unwrap();
-    let clip: AudioClip = bincode::deserialize(&imported.bytes).unwrap();
-
-    check_encoding(&clip, encoding_dir());
 }
 
 enum Outcome {

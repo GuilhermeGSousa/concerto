@@ -95,8 +95,8 @@ pub(crate) struct UITreeCaret {
 #[derive(Component)]
 pub(crate) struct UITreeConnector;
 
-const TICK_TO_CARET: f32 = 6.0;
-const TICK_TO_CONTENT: f32 = 22.0;
+const CARET_REACH: f32 = 10.0;
+const CONTENT_GAP: f32 = 2.0;
 const CONNECTOR_THICKNESS: f32 = 1.0;
 
 pub(crate) struct TreeNode {
@@ -673,9 +673,9 @@ impl TreeRow {
             .collect::<Vec<_>>();
         segments.push(vertical(own, if self.last { centre } else { row_height }));
         let tick = if self.has_children {
-            TICK_TO_CARET
+            (theme.tree_indent - CARET_REACH).max(0.0)
         } else {
-            TICK_TO_CONTENT
+            theme.tree_indent + theme.tree_caret_column / 2.0 - CONTENT_GAP
         };
         segments.push(UIBox {
             min: Vec2::new(line_x(own), centre),
@@ -872,9 +872,9 @@ mod tests {
     #[test]
     fn row_content_is_indented_by_depth_without_a_cap() {
         let mut harness = Harness::new();
-        assert_eq!(content_inset(&mut harness, 3), 4.0 + 48.0 + 16.0);
+        assert_eq!(content_inset(&mut harness, 3), 4.0 + 30.0 + 16.0);
         let mut harness = Harness::new();
-        assert_eq!(content_inset(&mut harness, 20), 4.0 + 320.0 + 16.0);
+        assert_eq!(content_inset(&mut harness, 20), 4.0 + 200.0 + 16.0);
     }
 
     #[test]
@@ -1125,7 +1125,7 @@ mod tests {
                 row: tree_row(1, false, false, &[]),
                 segments: vec![
                     segment(12.0, 0.0, 1.0, 24.0),
-                    segment(12.0, 12.0, 22.0, 1.0),
+                    segment(12.0, 12.0, 16.0, 1.0),
                 ],
             },
             Case {
@@ -1133,7 +1133,7 @@ mod tests {
                 row: tree_row(1, false, true, &[]),
                 segments: vec![
                     segment(12.0, 0.0, 1.0, 12.0),
-                    segment(12.0, 12.0, 22.0, 1.0),
+                    segment(12.0, 12.0, 16.0, 1.0),
                 ],
             },
             Case {
@@ -1141,8 +1141,8 @@ mod tests {
                 row: tree_row(3, false, false, &[true, false]),
                 segments: vec![
                     segment(12.0, 0.0, 1.0, 24.0),
-                    segment(44.0, 0.0, 1.0, 24.0),
-                    segment(44.0, 12.0, 22.0, 1.0),
+                    segment(32.0, 0.0, 1.0, 24.0),
+                    segment(32.0, 12.0, 16.0, 1.0),
                 ],
             },
             Case {

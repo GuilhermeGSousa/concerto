@@ -31,6 +31,23 @@ pub fn shown_name(asset: &AssetEntry) -> Cow<'_, str> {
         .map_or_else(|| asset.name(), Cow::Borrowed)
 }
 
+/// The name `asset` goes by where its folder is not in view, in a tab or an asset field: [`shown_name`] for an import's scene, otherwise the file name after the folder that holds it, as `UAL1/rig`.
+///
+/// An asset directly under the content root has no folder to show and reads as its file name.
+pub fn qualified_name(asset: &AssetEntry) -> Cow<'_, str> {
+    if is_import_face(asset) {
+        return shown_name(asset);
+    }
+    let folder = Path::new(asset.folder())
+        .file_name()
+        .and_then(|folder| folder.to_str())
+        .filter(|_| asset.folder().contains('/'));
+    match folder {
+        Some(folder) => Cow::Owned(format!("{folder}/{}", asset.name())),
+        None => asset.name(),
+    }
+}
+
 /// The imports of a registry that have a scene, each folded into that scene, its face, with the rest of its output as the face's parts.
 pub struct ImportFolds<'a> {
     faces: HashMap<&'a str, &'a AssetEntry>,

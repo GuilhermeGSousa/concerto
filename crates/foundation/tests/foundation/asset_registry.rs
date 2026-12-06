@@ -9,7 +9,6 @@ fn entry(id: AssetId, address: &str, kind: &str) -> AssetEntry {
         id,
         address: address.into(),
         kind: kind.into(),
-        kind_version: None,
         provenance: None,
         embedded_in: None,
     }
@@ -49,7 +48,6 @@ fn from_content_tree_indexes_every_gasset_by_its_header_id_and_follows_a_moved_f
         std::fs::create_dir_all(dir.join("content/hero")).unwrap();
         std::fs::write(dir.join(&address), header.write(b"payload").unwrap()).unwrap();
         expected.push(AssetEntry {
-            kind_version: Some(1),
             provenance,
             ..entry(id, &address, kind)
         });
@@ -105,7 +103,6 @@ fn header(id: AssetId, kind: &str, sub_asset: &str) -> ContentAssetHeader {
 
 fn as_registry_text_holds(entry: &AssetEntry) -> AssetEntry {
     AssetEntry {
-        kind_version: None,
         provenance: None,
         ..entry.clone()
     }

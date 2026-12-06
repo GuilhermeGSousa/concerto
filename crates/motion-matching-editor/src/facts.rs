@@ -103,7 +103,7 @@ pub(crate) fn follow_skeleton(
         return;
     };
     for (document, mut state, mut bones) in documents.iter_mut() {
-        let id = state.skeleton.id();
+        let id = state.database.skeleton.id();
         if state
             .shown_skeleton
             .as_ref()
@@ -146,7 +146,7 @@ fn read_facts(
 impl DefinitionDocument {
     fn unread_clips(&self, skeleton: AssetId) -> Vec<AssetId> {
         let mut unread = Vec::new();
-        for entry in &self.entries {
+        for entry in &self.database.entries {
             let clip = entry.clip.id();
             let read = self
                 .entry_facts
@@ -195,7 +195,7 @@ pub(crate) fn read_entry_facts(
         {
             state.entry_facts.extend(read);
         }
-        let skeleton = state.skeleton.id();
+        let skeleton = state.database.skeleton.id();
         if state.facts_job.is_some() {
             continue;
         }

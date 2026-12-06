@@ -38,7 +38,10 @@ use concerto_motion_matching_gizmos::{
     BakedFrame, MotionMatchingDraw, SIMULATION_WIDTH, channel_color,
 };
 
-use crate::{document::DefinitionDocument, panels::shown_index};
+use crate::{
+    document::{DefinitionDocument, Shown},
+    panels::shown_index,
+};
 
 /// A baked database with the skeleton and the clips it samples, as a preview plays it.
 #[derive(Clone)]
@@ -60,11 +63,12 @@ pub struct ShowDatabase(pub Option<BakedPlayback>);
 
 impl Signal for ShowDatabase {}
 
-/// Moves the preview to the baked frame of `entry` nearest to `time` in its clip, in seconds.
+/// Moves the preview to the baked frame of `span` nearest to `time` in its clip, in seconds,
+/// and loops that span.
 pub struct SeekDatabase {
-    /// The index of the entry in the database.
-    pub entry: usize,
-    /// The time in the entry's clip, in seconds.
+    /// The index of the baked span in the database.
+    pub span: usize,
+    /// The time in the span's clip, in seconds.
     pub time: f32,
 }
 
@@ -75,14 +79,14 @@ pub struct ShowChannel(pub Option<usize>);
 
 impl Signal for ShowChannel {}
 
-/// Which entry the shown baked frame belongs to and where it sits in the clip.
+/// Which baked span the shown frame belongs to and where it sits in the clip.
 ///
 /// Written when the frame changes.
 #[derive(Event, Clone, Debug, PartialEq)]
 pub struct DatabaseProgress {
-    /// The index of the entry in the database.
-    pub entry: usize,
-    /// The time in the entry's clip, in seconds.
+    /// The index of the baked span in the database.
+    pub span: usize,
+    /// The time in the span's clip, in seconds.
     pub time: f32,
 }
 
@@ -113,18 +117,31 @@ fn stepped(position: f32, delta: f32, rate: f32, range: Range<usize>) -> f32 {
     start + (position - start + delta * rate) % range.len() as f32
 }
 
-fn looped_range(database: &MotionDatabase, entry: Option<usize>) -> Range<usize> {
-    entry
-        .and_then(|entry| database.ranges()?.nth(entry))
+fn looped_range(database: &MotionDatabase, span: Option<usize>) -> Range<usize> {
+    span.and_then(|span| database.spans()?.nth(span))
         .unwrap_or(0..database.frame_count().unwrap_or(0))
 }
 
-fn frame_in_entry(database: &MotionDatabase, entry: usize, time: f32) -> Option<usize> {
-    let range = database.ranges()?.nth(entry)?;
-    let (_, start) = database.clip_time(range.start)?;
+fn frame_in_span(database: &MotionDatabase, span: usize, time: f32) -> Option<usize> {
+    let range = database.spans()?.nth(span)?;
+    let start = database.clip_time(range.start)?.seconds;
     let along = (time - start) * database.rate / database.speed;
     let last = range.len().checked_sub(1)?;
     Some(range.start + (along.round().max(0.0) as usize).min(last))
+}
+
+fn clip_distance(database: &MotionDatabase, span: usize, time: f32) -> Option<f32> {
+    let range = database.spans()?.nth(span)?;
+    let start = database.clip_time(range.start)?.seconds;
+    let end = database.clip_time(range.end.checked_sub(1)?)?.seconds;
+    Some((start - time).max(time - end).max(0.0))
+}
+
+fn span_at(database: &MotionDatabase, entry: usize, time: f32) -> Option<usize> {
+    let distance = |span: &usize| clip_distance(database, *span, time).unwrap_or(f32::INFINITY);
+    database
+        .spans_of_entry(entry)
+        .min_by(|a, b| distance(a).total_cmp(&distance(b)))
 }
 
 impl BakedPlayback {
@@ -203,8 +220,11 @@ fn play_database(
     }
     if playback.reported != Some(frame) {
         playback.reported = Some(frame);
-        if let Some((entry, time)) = shown.database.clip_time(frame) {
-            progress.write(DatabaseProgress { entry, time });
+        if let Some(time) = shown.database.clip_time(frame) {
+            progress.write(DatabaseProgress {
+                span: time.span,
+                time: time.seconds,
+            });
         }
     }
 }
@@ -291,14 +311,14 @@ fn show_database(on: On<ShowDatabase>, mut playback: ResMut<DatabasePlayback>) {
 }
 
 fn seek_database(on: On<SeekDatabase>, mut playback: ResMut<DatabasePlayback>) {
-    let SeekDatabase { entry, time } = *on.signal();
+    let SeekDatabase { span, time } = *on.signal();
     let frame = playback
         .shown
         .as_ref()
-        .and_then(|shown| frame_in_entry(&shown.database, entry, time));
+        .and_then(|shown| frame_in_span(&shown.database, span, time));
     if let Some(frame) = frame {
         playback.position = frame as f32;
-        playback.looped = Some(entry);
+        playback.looped = Some(span);
     }
 }
 
@@ -306,10 +326,67 @@ impl DefinitionDocument {
     pub(crate) fn baked_entry(&self) -> Option<usize> {
         let index = self.selected_entry?;
         let database = &self.playback.as_ref()?.database;
-        database.frames_of_entry(index)?;
+        database.spans_of_entry(index).next()?;
         let baked = database.entries.get(index)?;
-        let entry = self.entries.get(index)?;
+        let entry = self.database.entries.get(index)?;
         (entry.clip.id() == baked.clip.id() && entry.mirrored == baked.mirrored).then_some(index)
+    }
+
+    fn first_baked_span(&self) -> Option<usize> {
+        let entry = self.baked_entry()?;
+        self.playback
+            .as_ref()?
+            .database
+            .spans_of_entry(entry)
+            .next()
+    }
+
+    pub(crate) fn show_rederived(
+        &mut self,
+        document: Entity,
+        derived: BakedPlayback,
+        previews: &mut PreviewSignals,
+    ) {
+        let source = self.baked_span_at(self.time).and_then(|span| {
+            self.playback
+                .as_ref()
+                .and_then(|playback| playback.database.span_source(span))
+        });
+        self.playback = Some(derived.clone());
+        previews.trigger(document, ShowDatabase(Some(derived)));
+        self.sought_span = self.first_baked_span();
+        let Some(first) = self.sought_span else {
+            return;
+        };
+        let kept = source.and_then(|source| {
+            let database = &self.playback.as_ref()?.database;
+            database
+                .spans_of_entry(self.baked_entry()?)
+                .find(|span| database.span_source(*span) == Some(source))
+        });
+        let seek = match kept {
+            Some(span) => SeekDatabase {
+                span,
+                time: self.time,
+            },
+            None => SeekDatabase {
+                span: first,
+                time: 0.0,
+            },
+        };
+        previews.trigger(document, seek);
+    }
+
+    fn baked_span_at(&self, time: f32) -> Option<usize> {
+        span_at(&self.playback.as_ref()?.database, self.baked_entry()?, time)
+    }
+
+    fn plays_selected_entry(&self, span: usize) -> bool {
+        let source = self
+            .playback
+            .as_ref()
+            .and_then(|playback| playback.database.span_source(span));
+        source.is_some_and(|source| self.baked_entry() == Some(source.entry))
     }
 
     fn picked_channel(
@@ -317,7 +394,7 @@ impl DefinitionDocument {
         values: Option<&InspectedValues>,
         shown: Option<&ShownValue>,
     ) -> Option<usize> {
-        let index = shown_index(values?, shown?)?.checked_sub(1)?;
+        let index = shown_index(values?, shown?)?.checked_sub(Shown::FIRST_CHANNEL_INDEX)?;
         let held = self.channels.get(index)?;
         let baked = self.playback.as_ref()?.database.channels.get(index)?;
         (held.type_name == baked.type_name()).then_some(index)
@@ -335,8 +412,8 @@ pub(crate) fn scrub_entry(document: Entity) -> Listener<TimelineScrubbed> {
         state.time = time;
         if state.playback.is_none() {
             previews.trigger(document, SeekClip(time));
-        } else if let Some(entry) = state.baked_entry() {
-            previews.trigger(document, SeekDatabase { entry, time });
+        } else if let Some(span) = state.baked_span_at(time) {
+            previews.trigger(document, SeekDatabase { span, time });
         }
     })
     .into_listener()
@@ -346,7 +423,7 @@ fn wanted_clip(state: &DefinitionDocument) -> Option<AssetId> {
     if state.playback.is_some() || state.derive_wanted || state.derive_job.is_some() {
         return None;
     }
-    Some(state.entries.get(state.selected_entry?)?.clip.id())
+    Some(state.database.entries.get(state.selected_entry?)?.clip.id())
 }
 
 fn deliver_clip(job: ClipJob, document: Entity, previews: &mut PreviewSignals) {
@@ -379,7 +456,7 @@ pub(crate) fn follow_playback(
         return;
     };
     for (document, mut state, values, shown) in documents.iter_mut() {
-        let skeleton = state.skeleton.id();
+        let skeleton = state.database.skeleton.id();
         if state
             .playback
             .as_ref()
@@ -395,11 +472,11 @@ pub(crate) fn follow_playback(
             previews.trigger(document, ShowChannel(picked));
         }
 
-        let sought = state.baked_entry();
-        if state.sought_entry != sought {
-            state.sought_entry = sought;
-            if let Some(entry) = sought {
-                previews.trigger(document, SeekDatabase { entry, time: 0.0 });
+        let sought = state.first_baked_span();
+        if state.sought_span != sought {
+            state.sought_span = sought;
+            if let Some(span) = sought {
+                previews.trigger(document, SeekDatabase { span, time: 0.0 });
             }
         }
 
@@ -441,7 +518,7 @@ pub(crate) fn follow_preview_time(
     }
     for (document, progress) in baked.read() {
         if let Some(mut state) = documents.get_entity_mut(document)
-            && state.baked_entry() == Some(progress.entry)
+            && state.plays_selected_entry(progress.span)
         {
             state.time = progress.time;
         }

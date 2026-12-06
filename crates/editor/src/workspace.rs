@@ -40,8 +40,9 @@ pub(crate) fn create_editor_hosts(
         if doc.asset_type != concerto_scene::scene::Scene::name() {
             let previewing = editors.preview(doc.asset_type).is_some();
             let form = editors.form(doc.asset_type);
+            let left = editors.left_host(doc.asset_type);
             for (index, base) in bases.iter().copied().enumerate() {
-                if (index == 0 && previewing) || (index < 2 && form) {
+                if (index == 0 && previewing) || (index < 2 && form) || (index == 1 && !left) {
                     continue;
                 }
                 let Some((node, parent)) = base.and_then(|base| nodes.get_entity(base)) else {
@@ -314,7 +315,6 @@ mod tests {
             id: AssetId::new(),
             address: "notes.gasset".into(),
             kind: "Notes".into(),
-            kind_version: None,
             provenance: None,
         };
         let mut content = AssetRegistry::default();

@@ -10,6 +10,7 @@ license.workspace = true
 test-support = []
 
 [dependencies]
+concerto-asset-format.workspace = true
 concerto-app.workspace = true
 concerto-foundation.workspace = true
 concerto-ecs.workspace = true

@@ -14,16 +14,16 @@ use rmcp::{
 };
 use serde_json::{Value, json};
 
-const SIZE: (u32, u32) = (800, 600);
-const PATIENCE: Duration = Duration::from_secs(120);
+pub(super) const SIZE: (u32, u32) = (800, 600);
+pub(super) const PATIENCE: Duration = Duration::from_secs(120);
 
-type Client = RunningService<RoleClient, ()>;
+pub(super) type Client = RunningService<RoleClient, ()>;
 
-fn game(app: &mut App) {
+pub(super) fn game(app: &mut App) {
     app.register_plugin(concerto::DefaultPlugins);
 }
 
-async fn call(client: &Client, tool: &'static str, arguments: Value) -> CallToolResult {
+pub(super) async fn call(client: &Client, tool: &'static str, arguments: Value) -> CallToolResult {
     client
         .call_tool(
             CallToolRequestParams::new(tool)
@@ -33,7 +33,7 @@ async fn call(client: &Client, tool: &'static str, arguments: Value) -> CallTool
         .unwrap()
 }
 
-async fn ok(client: &Client, tool: &'static str, arguments: Value) -> String {
+pub(super) async fn ok(client: &Client, tool: &'static str, arguments: Value) -> String {
     let result = call(client, tool, arguments).await;
     assert_eq!(result.is_error, Some(false), "{tool}: {result:?}");
     result
@@ -43,7 +43,7 @@ async fn ok(client: &Client, tool: &'static str, arguments: Value) -> String {
         .collect()
 }
 
-async fn until_idle(client: &Client) {
+pub(super) async fn until_idle(client: &Client) {
     let started = Instant::now();
     loop {
         let status = ok(client, "status", json!({})).await;

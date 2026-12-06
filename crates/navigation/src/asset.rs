@@ -1,3 +1,4 @@
+use concerto_asset_format::Tagged;
 use std::collections::HashMap;
 
 use anyhow::Context;
@@ -12,7 +13,6 @@ use concerto_foundation::{
 use concerto_mesh::Mesh;
 use concerto_reflect::{Reflect, ReflectDefault, ReflectedValue};
 use concerto_scene::scene::Scene;
-use serde::{Deserialize, Serialize};
 
 use crate::{
     navmesh::{NavMeshData, NavMeshGeometry, NavMeshSettings},
@@ -34,7 +34,7 @@ impl LiveNavMesh {
 }
 
 /// A navmesh baked from the static colliders of `scenes` for the agent `settings` describes.
-#[derive(Reflect, Serialize, Deserialize, Clone, Debug, Default)]
+#[derive(Reflect, Tagged, Clone, Debug, Default)]
 #[reflect(Default)]
 pub struct NavMesh {
     /// The scenes whose static colliders are baked.
@@ -42,7 +42,7 @@ pub struct NavMesh {
     /// The agent size and slope limits the mesh is baked for.
     pub settings: NavMeshSettings,
     #[reflect(skip)]
-    #[serde(skip)]
+    #[tagged(skip)]
     live: Option<LiveNavMesh>,
 }
 

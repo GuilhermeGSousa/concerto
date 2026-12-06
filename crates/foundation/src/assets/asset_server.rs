@@ -234,7 +234,6 @@ pub(crate) struct AssetServerData {
     asset_load_event_receiver: Receiver<AssetLoadEvent>,
     content: RwLock<ContentState>,
     type_registry: RwLock<AppTypeRegistry>,
-    format_versions: RwLock<HashMap<&'static str, u32>>,
     derived_hooks: RwLock<HashMap<TypeId, DerivedHook>>,
     #[cfg(not(target_arch = "wasm32"))]
     cook_hooks: RwLock<HashMap<&'static str, CookHook>>,
@@ -276,7 +275,6 @@ impl AssetServer {
                 registry: Arc::default(),
             }),
             type_registry: RwLock::new(AppTypeRegistry::default()),
-            format_versions: RwLock::new(HashMap::new()),
             derived_hooks: RwLock::new(HashMap::new()),
             #[cfg(not(target_arch = "wasm32"))]
             cook_hooks: RwLock::new(HashMap::new()),
@@ -406,21 +404,11 @@ impl AssetServer {
         pending.cancel();
     }
 
-    /// Registers the asset type `A` with its store, so handles to `A` can be loaded and added, and
-    /// records its `FORMAT_VERSION`.
-    ///
-    /// # Panics
-    ///
-    /// Panics if a thread panicked while holding one of the server's locks.
+    /// Registers the asset type `A` with its store, so handles to `A` can be loaded and added.
     pub fn register_asset<A: Asset>(&mut self, asset: &AssetStore<A>) {
         self.data
             .handle_provider
             .register_asset::<A>(asset.clone_drop_sender());
-        self.data
-            .format_versions
-            .write()
-            .unwrap()
-            .insert(A::name(), A::FORMAT_VERSION);
     }
 
     /// Registers `A` as [`register_asset`](Self::register_asset) does, and derives its blob on every load.
@@ -655,15 +643,6 @@ impl AssetServer {
     /// Panics if a thread panicked while holding one of the server's locks.
     pub fn derived_cache(&self) -> DerivedDataCache {
         self.data.derived_cache.read().unwrap().clone()
-    }
-
-    /// The `FORMAT_VERSION` of the registered asset type named `kind`.
-    ///
-    /// # Panics
-    ///
-    /// Panics if a thread panicked while holding one of the server's locks.
-    pub fn format_version(&self, kind: &str) -> Option<u32> {
-        self.data.format_versions.read().unwrap().get(kind).copied()
     }
 
     /// Whether `A` was registered, without which [`load`](Self::load) and [`add`](Self::add) panic.
@@ -1197,7 +1176,6 @@ mod tests {
             id,
             address: "content/hero/scene.gasset".into(),
             kind: "Scene".into(),
-            kind_version: None,
             provenance: None,
         }
     }

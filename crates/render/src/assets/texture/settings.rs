@@ -1,8 +1,8 @@
+use concerto_asset_format::Tagged;
 use concerto_reflect::{Reflect, ReflectDefault};
-use serde::{Deserialize, Serialize};
 
 /// What a texture holds, set by its importer; it picks `Auto`'s compression and the default colour space.
-#[derive(Reflect, Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[derive(Reflect, Clone, Copy, PartialEq, Eq, Debug, Default, Tagged)]
 pub enum TextureRole {
     /// Colour, such as albedo: sRGB by default, and BC7 with alpha or BC1 without.
     #[default]
@@ -14,7 +14,7 @@ pub enum TextureRole {
 }
 
 /// The block compression a texture's levels are derived in.
-#[derive(Reflect, Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[derive(Reflect, Clone, Copy, PartialEq, Eq, Debug, Default, Tagged)]
 pub enum Compression {
     /// Picked from the texture's [`TextureRole`] and whether it has alpha.
     #[default]
@@ -32,7 +32,7 @@ pub enum Compression {
 }
 
 /// Whether a texture's colour channels are sRGB-encoded or linear.
-#[derive(Reflect, Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[derive(Reflect, Clone, Copy, PartialEq, Eq, Debug, Default, Tagged)]
 pub enum ColorSpace {
     /// sRGB-encoded, as colour images are; the GPU decodes it to linear when sampling.
     #[default]
@@ -42,7 +42,7 @@ pub enum ColorSpace {
 }
 
 /// The largest side a texture's first level may have.
-#[derive(Reflect, Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[derive(Reflect, Clone, Copy, PartialEq, Eq, Debug, Default, Tagged)]
 pub enum MaxSize {
     /// No limit.
     #[default]
@@ -71,7 +71,7 @@ impl MaxSize {
 }
 
 /// How a texture's sampled levels are derived from its source.
-#[derive(Reflect, Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[derive(Reflect, Clone, Copy, PartialEq, Eq, Debug, Tagged)]
 #[reflect(Default)]
 pub struct TextureSettings {
     /// The block compression of the derived levels.

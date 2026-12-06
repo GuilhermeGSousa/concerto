@@ -39,10 +39,10 @@ pub use channel::{
     BodyMotion, ChannelSource, DynCloneChannel, FeatureChannel, FeatureChannelData, FeatureShape,
     FrameContext, ReflectFeatureChannel,
 };
-pub use database::{BakeError, BakedDatabase, MotionDatabase};
+pub use database::{BakeError, BakedDatabase, ClipTime, MotionDatabase};
 pub use definition::{
-    JointAxis, MirrorAxis, MotionEntry, SimulationBoneSettings, SimulationFacing, TimeRange,
-    TrajectorySettings,
+    JointAxis, MirrorAxis, MotionEntry, SimulationBoneSettings, SimulationFacing, SpanSource,
+    TimeRange, TrajectorySettings,
 };
 pub use displacement::{
     Adjustment, CharacterDisplacement, CharacterLink, Clamp, DataFactor, Synchronization,

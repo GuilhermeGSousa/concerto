@@ -17,6 +17,7 @@ use std::path::Path;
 
 use concerto_foundation::assets::registry::{AssetEntry, AssetRegistry};
 
+use crate::import_fold::qualified_name;
 use crate::inspected_asset::InspectedAssetEditor;
 use crate::project::AssetsWritten;
 use crate::scene::{SaveFailed, SceneSaved};
@@ -32,6 +33,10 @@ pub trait AssetEditor: Send + Sync + 'static {
     /// The preview `App` this editor's documents host, if any.
     fn preview(&self) -> Option<PreviewSpec> {
         None
+    }
+    /// Whether this editor's documents get a host in the left panel's region, in place of the hierarchy.
+    fn left_host(&self) -> bool {
+        true
     }
     /// Whether this editor's documents get a host in the bottom strip, beside the Asset Browser.
     fn bottom_host(&self) -> bool {
@@ -206,6 +211,13 @@ impl AssetEditorRegistry {
         self.editors.get(kind).and_then(|editor| editor.preview())
     }
 
+    /// Whether a document of `kind` gets a `left` host; a kind with no editor does.
+    pub fn left_host(&self, kind: &str) -> bool {
+        self.editors
+            .get(kind)
+            .is_none_or(|editor| editor.left_host())
+    }
+
     /// Whether a document of `kind` gets a `bottom` host; a kind with no editor does not.
     pub fn bottom_host(&self, kind: &str) -> bool {
         self.editors
@@ -289,7 +301,7 @@ impl EditorDocument {
                 self.current = self.pending.take();
                 self.failed = None;
                 if let Some(asset) = &self.current {
-                    self.title = asset.name().into_owned();
+                    self.title = qualified_name(asset).into_owned();
                 }
                 self.status.clear();
             }
@@ -422,7 +434,7 @@ pub struct EditorOwned(pub Entity);
 pub struct EditorHosts {
     /// In the viewport's region, or `None` for an editor with a preview or a form.
     pub canvas: Option<Entity>,
-    /// In the left panel's region, or `None` for a form editor.
+    /// In the left panel's region, or `None` for a form editor and for one whose [`AssetEditor::left_host`] is `false`.
     pub left: Option<Entity>,
     /// In the inspector's region.
     pub inspector: Option<Entity>,
@@ -513,7 +525,7 @@ pub fn process_editor_commands(
                         entity,
                         EditorDocument {
                             asset_type,
-                            title: asset.name().into_owned(),
+                            title: qualified_name(&asset).into_owned(),
                             status: format!("Opening {}…", asset.address),
                             failed: None,
                             current: None,
@@ -610,7 +622,6 @@ mod tests {
             id: AssetId::from_path(path),
             address: path.into(),
             kind: "TestAsset".into(),
-            kind_version: None,
             provenance: Some(concerto_foundation::assets::content::ImportProvenance {
                 source: path.into(),
                 sub_asset: String::new(),

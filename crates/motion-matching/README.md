@@ -64,8 +64,9 @@ cached under the same key, before the handle reads as loaded:
 - `derive(&inputs, progress)`: decodes the skeleton and clips, calls
   `bake_with_progress`, and encodes the `BakedDatabase` with bincode.
 - `apply_derived(&blob)`: decodes it into `baked`, refusing a blob whose
-  channel or entry count differs from the definition's.
-- `DERIVED_VERSION` is 1.
+  channel count differs from the definition's, or whose span count differs
+  from `planned_spans()`.
+- `DERIVED_VERSION` is 3, so a blob cached before spans is not reused.
 
 `is_baked()` says whether the part is there. Code that bakes inline, such as a
 test or an `AssetServer::add` caller, attaches it with
@@ -82,7 +83,7 @@ the database; it needs no handles of its own to the clips for it to play.
 | Field | Meaning | Default |
 |---|---|---|
 | `skeleton` | the skeleton the clips animate | none |
-| `entries` | `MotionEntry`s: a clip, an optional `TimeRange` in seconds and `mirrored` (`false`); no range means the whole clip | empty |
+| `entries` | `MotionEntry`s: a clip, `ranges`, a list of `TimeRange`s in seconds, and `mirrored` (`false`); no range means the whole clip | empty |
 | `rate` | frames per second of the database | 60 |
 | `speed` | clip seconds consumed per second of database time | 1.1 |
 | `simulation` | `SimulationBoneSettings` | see below |
@@ -90,7 +91,13 @@ the database; it needs no handles of its own to the clips for it to play.
 | `channels` | `FeatureChannelData`s, in feature order: see [Loading channels](#loading-channels) | `reference_channels()` |
 | `mirror_axis` | a `MirrorAxis`, `X` or `Z`: the horizontal model-space axis normal to the plane mirrored entries are mirrored across | `MirrorAxis::X` |
 
-An entry bakes `floor((end - start) * rate / speed)` frames.
+The bake lays its frames out in spans: one per range of each entry, in entry
+and range order, and one for an entry with no range, covering its whole clip.
+A span is a continuous run of frames of one clip and bakes
+`floor((end - start) * rate / speed)` frames. Ranges of one entry may overlap;
+each is checked on its own. A clip is listed twice only to bake it both plain
+and mirrored. `planned_spans()` is the number of spans the definition asks
+for.
 
 `SimulationBoneSettings`: `position_joint` (`"Spine2"`) and `facing_joint`
 (`"Hips"`) are `JointName`s; `facing` (`SimulationFacing::Along(JointAxis::Y)`)
@@ -98,9 +105,9 @@ is how the facing joint turns the simulation bone; `position_window` (31) and
 `facing_window` (61) are Savitzky-Golay windows. The simulation bone is the
 position joint's ground projection smoothed, with the smoothed yaw of the
 facing joint. A window of 1 means no smoothing; any other window must be odd
-and greater than 3. A window longer than an entry's range is clamped to the
-largest odd size that fits the range; a range too short for a window above 3
-is left unsmoothed.
+and greater than 3. A window longer than a span is clamped to the largest odd
+size that fits the span; a span too short for a window above 3 is left
+unsmoothed.
 
 `SimulationFacing` has two rules:
 
@@ -121,7 +128,7 @@ is left unsmoothed.
 `TrajectorySettings` defaults match `CharacterSimulation`'s `sample_dt` and
 `sample_count`. Offline, sample `k` sits `round(sample_dt * (k + 1) * rate)`
 frames ahead: offsets are rounded to whole database frames. A sample past the
-end of an entry's range is clamped to the range's last frame.
+end of a span is clamped to the span's last frame.
 
 ### Bake
 
@@ -131,12 +138,12 @@ let baked: BakedDatabase = database.bake(&skeleton, &clips)?;
 
 `bake` reads the persisted fields of a `MotionDatabase` and returns only the
 computed part. `clips` holds one resolved clip per entry, in order. The
-channels must be loaded. Each entry is baked on its own, so no frame blends across two
-entries.
+channels must be loaded. Each span is baked on its own, so no frame blends across two
+spans, of one entry or of two.
 
-`bake_with_progress` takes one more argument, `on_entry(finished, total)`,
-called after each entry with `finished` counting from 1. It is not called for a
-definition that is refused before the first entry.
+`bake_with_progress` takes one more argument, `on_span(finished, total)`,
+called after each span with `finished` counting from 1. It is not called for a
+definition that is refused before the first span.
 
 `bake` returns `BakeError`:
 
@@ -154,12 +161,15 @@ definition that is refused before the first entry.
 | `ChannelCountMismatch` | a `FeatureQuery` was used with a database of a different channel count |
 | `TrajectoryTooShort` | `FeatureQuery::build` was given fewer trajectory samples than the database's `sample_count`, or `FeatureQuery::from_pose` was asked of a database with trajectory channels |
 | `SmoothedSimulation` | `FeatureQuery::from_pose` was asked of a database whose windows are not both 1 |
-| `RangeTooShort` | an entry bakes fewer than 2 frames |
-| `InvalidRange` | a range outside its clip, or with `start >= end` |
+| `RangeTooShort` | a range, or a whole clip, bakes fewer than 2 frames; it names the `entry` and the `range` in it, `None` for a whole clip |
+| `InvalidRange` | a range outside its clip, or with `start >= end`; it names the `entry` and the `range` in it, `None` for a whole clip of no length |
 | `InvalidWindow` | a window other than 1 that is even or at most 3 |
 | `InvalidRate`, `InvalidSpeed`, `InvalidSampleDt` | `rate`, `speed` or `trajectory.sample_dt` not finite and positive |
 | `Mirror` | a `MirrorError`: the skeleton cannot be mirrored across `mirror_axis`, in `bake` or `pose` |
 | `NotBaked` | `pose` or a `FeatureQuery` was given a database with no baked part, or one whose channels can't normalise |
+
+`RangeTooShort` and `InvalidRange` read `entry 2, range 1: …`, or `entry 2: …` for a whole clip, with
+indices counted from 0.
 
 ### Mirroring
 
@@ -187,13 +197,10 @@ original's forward only when the facing joint's rest axis, its model-space rest
 rotation times the `Along` axis, lies in the plane; the bake does not check this.
 With no mirrored entry no mirror is built.
 
-`MotionDatabase` is at version 4, and implements `Asset` by hand. A version 3
-file loads with its `facing_axis` read as `SimulationFacing::Along(facing_axis)`,
-and is written as version 4 the next time it is saved. A
-`MotionDatabase` file at version 1 or 2 is an old bake and fails to load with
-"a baked motion database is now derived from its definition; delete this
-file". A file of the old `MotionDatabaseDefinition` kind is not read: re-create
-it in the editor as a `MotionDatabase`.
+`MotionDatabase` implements `Asset` by hand and stores its fields by name; see
+"Changing an asset type" in `docs/asset-importing.md`. A file saved before
+`SimulationBoneSettings` had `facing` loads it as the default,
+`Along(JointAxis::Y)`, and ignores the `facing_axis` it stored.
 
 ### Feature channels
 
@@ -432,12 +439,16 @@ a database-only bone numbering: every bone index is a skeleton joint index.
 
 - `clips()`: one clip handle per entry, in entry order.
 - `bone_count()`: the skeleton's bone count at bake time.
-- `frame_count()`; `entry_of(frame)`, `range_of(frame)`: the entry holding a
-  frame and its half-open frame range; `ranges()`: every entry's range;
-  `frames_of_entry(index)`: the frames an entry baked, or `None` past the last
-  entry.
-- `clip_time(frame)`: the entry and the clip time in seconds the frame plays,
-  `clip_start + (frame - range_start) * speed / rate`.
+- `frame_count()`; `span_of(frame)`, `range_of(frame)`: the span holding a
+  frame and its half-open frame range; `spans()`: every span's frame range;
+  `span_count()`; `frames_of_span(span)`: the frames a span baked, or `None`
+  past the last span.
+- `span_source(span)`: a `SpanSource { entry, range }`, the entry the span was
+  baked from and the index of the range in it, `None` for a whole clip;
+  `spans_of_entry(entry)`: the spans of an entry, in the order of its ranges,
+  and none while the database is not baked.
+- `clip_time(frame)`: a `ClipTime { span, seconds }`, the span and the clip
+  time the frame plays, `clip_start + (frame - span_start) * speed / rate`.
 - `trajectory_samples(frame)`: the trajectory samples of `frame` as the bake saw
   them, clamped to its range's last frame. `TrajectorySettings::frame_offset(sample, rate)`
   is the rounded offset the bake and this share.
@@ -448,14 +459,14 @@ a database-only bone numbering: every bone index is a skeleton joint index.
 - `features(frame)`, `feature_dims()`: `feature_dims()` values per frame;
   `channel_range(index)`: the feature indices channel `index` wrote.
 - `deviations()`: each channel's mean standard deviation, in channel order.
-- `size_in_bytes()`: the bytes held by the feature, simulation and range arrays.
+- `size_in_bytes()`: the bytes held by the feature, simulation and span arrays.
 
 The frame accessors return `None` for a frame outside `0..frame_count()`, and
 `pose` returns `Err(FrameOutOfRange)`.
 
-`pose(frame, &skeleton, &clips)` samples the frame's local pose from
-`clips[entry]` at `clip_time`, passes it through the mirror if the entry is
-mirrored, and re-expresses each parentless joint relative to the simulation
+`pose(frame, &skeleton, &clips)` samples the frame's local pose from the clip
+of the frame's entry, `clips[span_source(span).entry]`, at `clip_time`, passes
+it through the mirror if the entry is mirrored, and re-expresses each parentless joint relative to the simulation
 bone. `clips` is one clip per entry, as given to `bake`. It returns
 `Err(NotBaked)`, `Err(BoneCountMismatch)`, `Err(ClipCountMismatch)`,
 `Err(FrameOutOfRange)` or `Err(Mirror)` instead of panicking.
@@ -594,11 +605,11 @@ root-motion pass, which `update_animation_players` runs after the walk, takes th
 node's root motion and writes it to `AnimationRootBone`. `animate_targets` then
 only copies the pose the step left. No other system declares the `MotionDatabase` store.
 
-Clip events fire from the clip time crossed within an entry. A step whose
-playhead advances, with no search jump, fires the events of the entry's clip in
+Clip events fire from the clip time crossed within a span. A step whose
+playhead advances, with no search jump, fires the events of the span's clip in
 `(clip_time(previous), clip_time(advanced)]`, each as a `FiredEvent` naming that
 clip and key at weight 1. A search jump fires nothing, whether it lands in the
-same entry or another, and so do a held frame and the first step. A mirrored
+same span or another, and so do a held frame and the first step. A mirrored
 entry fires its events as authored, with `mirrored: true`; the game decides what
 a mirrored event means, such as swapping a left footstep for a right one. The
 node's `update` clears what it fired before anything else, so a frame with a

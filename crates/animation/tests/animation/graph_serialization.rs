@@ -1,17 +1,11 @@
-use std::path::Path;
-
 use concerto_animation::TransitionBlender;
-use concerto_animation::clip::{
-    Additive, AdditiveBase, AnimationChanelOutput, AnimationChannel, AnimationClip, ClipEventData,
-    ClipRange,
-};
+use concerto_animation::clip::{AnimationClip, ClipEventData};
 use concerto_animation::evaluation::AnimationGraphContext;
 use concerto_animation::event::{AnimationEvent, ClipEvent, ReflectClipEvent};
 use concerto_animation::graph::{
     AnimationGraph, AnimationNodeData, AnimationNodeIndex, ConnectError,
 };
 use concerto_animation::ik::Hinge;
-use concerto_animation::mask::{BoneMask, BoneMaskBranch};
 use concerto_animation::message::{ClipEnded, MessageType};
 use concerto_animation::node::blend_space::BlendSpace2DNode;
 use concerto_animation::node::state_machine::{AnimationFSMTrigger, AnimationStateMachine};
@@ -22,18 +16,12 @@ use concerto_animation::node::{
 };
 use concerto_animation::plugin::register_animation_types;
 use concerto_animation::pose::{AnimationFrame, EvaluatedFrame, FramePool};
-use concerto_animation::retarget::{
-    BoneCorrection, ReferencePose, RetargetChain, RetargetGoal, RetargetGoalSettings, RetargetNode,
-    RetargetRig,
-};
+use concerto_animation::retarget::{RetargetGoalSettings, RetargetNode, RetargetRig};
 use concerto_ecs::reflect::AppTypeRegistry;
 use concerto_ecs::world::World;
 use concerto_foundation::assets::AssetId;
 use concerto_foundation::assets::asset_server::{AssetServer, handle_asset_load_events};
 use concerto_foundation::assets::asset_store::AssetStore;
-use concerto_foundation::assets::content::{
-    ContentAssetHeader, check_encoding, decode_content_asset,
-};
 use concerto_foundation::assets::handle::{AssetHandle, LiveLeaves};
 use concerto_name::{Name, name};
 use concerto_reflect::{Reflect, ReflectedValue, TypeRegistry, ValueWarning};
@@ -81,10 +69,6 @@ struct Impact {
 }
 
 impl ClipEvent for Impact {}
-
-fn encoding_dir() -> &'static Path {
-    Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/encoding"))
-}
 
 fn clip(name: &str) -> AssetHandle<AnimationClip> {
     AssetHandle::weak(AssetId::from_path(name))
@@ -515,93 +499,6 @@ fn a_stored_play_rate_param_loads_as_no_param_when_missing_or_a_string() {
     }
 }
 
-#[test]
-fn animation_clip_encoding_matches_its_fixture() {
-    let mut clip = AnimationClip::default();
-    clip.add_channel(
-        Uuid::from_u128(7),
-        AnimationChannel::new(
-            vec![0.0, 0.5],
-            AnimationChanelOutput::Rotation(vec![
-                glam::Quat::IDENTITY,
-                glam::Quat::from_xyzw(0.0, 0.6, 0.0, 0.8),
-            ]),
-        ),
-    );
-    clip.set_frame_rate(30.0);
-    clip.add_event(
-        0.25,
-        AnimationEvent {
-            name: name!("footstep_left"),
-        },
-    );
-    clip.set_additive(Additive::LocalSpace(
-        AdditiveBase::new(AssetHandle::weak(AssetId::from_bytes(
-            Uuid::from_u128(11).into_bytes(),
-        )))
-        .with_base_range(ClipRange::new(0.0, 1.0))
-        .with_range(ClipRange::new(0.25, 0.5))
-        .with_root(Uuid::from_u128(7)),
-    ));
-
-    check_encoding(&clip, encoding_dir());
-}
-
-#[test]
-fn a_version_1_clip_migrates_to_a_clip_with_no_events() {
-    let payload = std::fs::read(encoding_dir().join("AnimationClip.v1.bin")).unwrap();
-    let header = ContentAssetHeader {
-        asset_id: AssetId::from_path("content/clips/turn.gasset"),
-        references: Vec::new(),
-        kind: "AnimationClip".to_string(),
-        kind_version: 1,
-        provenance: None,
-        uncooked: None,
-        derived: None,
-        embedded: Vec::new(),
-    };
-    let bytes = header.write(&payload).unwrap();
-
-    let (_, clip) = decode_content_asset::<AnimationClip>(&bytes).expect("migrates");
-
-    assert_eq!(clip.additive(), &Additive::None);
-    assert!(clip.events().is_empty());
-    assert_eq!(clip.duration(), 0.5);
-    assert_eq!(clip.frame_rate(), Some(30.0));
-    assert_eq!(
-        clip.get_channels(&Uuid::from_u128(7)).map(Vec::len),
-        Some(1)
-    );
-}
-
-#[test]
-fn a_version_2_clip_migrates_to_a_clip_that_is_not_additive() {
-    let payload = std::fs::read(encoding_dir().join("AnimationClip.v2.bin")).unwrap();
-    let header = ContentAssetHeader {
-        asset_id: AssetId::from_path("content/clips/turn.gasset"),
-        references: Vec::new(),
-        kind: "AnimationClip".to_string(),
-        kind_version: 2,
-        provenance: None,
-        uncooked: None,
-        derived: None,
-        embedded: Vec::new(),
-    };
-    let bytes = header.write(&payload).unwrap();
-
-    let (_, clip) = decode_content_asset::<AnimationClip>(&bytes).expect("migrates");
-
-    assert_eq!(clip.additive(), &Additive::None);
-    assert_eq!(clip.events().len(), 1);
-    assert_eq!(clip.events()[0].time, 0.25);
-    assert_eq!(clip.duration(), 0.5);
-    assert_eq!(clip.frame_rate(), Some(30.0));
-    assert_eq!(
-        clip.get_channels(&Uuid::from_u128(7)).map(Vec::len),
-        Some(1)
-    );
-}
-
 fn round_trip_clip(clip: &AnimationClip) -> AnimationClip {
     bincode::deserialize(&bincode::serialize(clip).unwrap()).unwrap()
 }
@@ -675,75 +572,6 @@ fn a_clip_added_to_the_asset_server_makes_its_stored_events_live_with_their_hand
         .pose;
     assert!(matches!(pose, AssetHandle::Strong(..)));
     assert_eq!(pose.id(), AssetId::from_path("impact_pose"));
-}
-
-#[test]
-fn animation_graph_encoding_matches_its_fixture() {
-    check_encoding(&mixed_graph(), encoding_dir());
-}
-
-#[test]
-fn bone_mask_encoding_matches_its_fixture() {
-    let mask = BoneMask::new()
-        .with_preview_skeleton(AssetHandle::weak(AssetId::from_bytes(
-            Uuid::from_u128(13).into_bytes(),
-        )))
-        .with_branch(BoneMaskBranch::new("Spine1"))
-        .with_branch(
-            BoneMaskBranch::new("LeftArm")
-                .with_weight(0.5)
-                .with_depth(2)
-                .with_descendants(false),
-        );
-
-    check_encoding(&mask, encoding_dir());
-}
-
-fn version_1_rig() -> RetargetRig {
-    RetargetRig::new()
-        .with_skeleton(AssetHandle::weak(AssetId::from_bytes(
-            Uuid::from_u128(13).into_bytes(),
-        )))
-        .with_root("pelvis")
-        .with_motion_root("root")
-        .with_chain(RetargetChain::new("spine", "spine_01", "spine_03"))
-        .with_chain(RetargetChain::new("head", "Head", "Head"))
-        .with_reference(ReferencePose::ClipFrame {
-            clip: AssetHandle::weak(AssetId::from_bytes(Uuid::from_u128(14).into_bytes())),
-            time: 0.25,
-        })
-        .with_correction(BoneCorrection::new(
-            "upperarm_l",
-            glam::Quat::from_xyzw(0.0, 0.0, 0.5, 0.75),
-        ))
-}
-
-#[test]
-fn retarget_rig_encoding_matches_its_fixture() {
-    let rig = version_1_rig().with_goal(RetargetGoal::new("foot_l", "foot_l"));
-
-    check_encoding(&rig, encoding_dir());
-}
-
-#[test]
-fn a_version_1_retarget_rig_migrates_to_a_rig_with_no_goals() {
-    let payload = std::fs::read(encoding_dir().join("RetargetRig.v1.bin")).unwrap();
-    let header = ContentAssetHeader {
-        asset_id: AssetId::from_path("content/rigs/ual1.gasset"),
-        references: Vec::new(),
-        kind: "RetargetRig".to_string(),
-        kind_version: 1,
-        provenance: None,
-        uncooked: None,
-        derived: None,
-        embedded: Vec::new(),
-    };
-    let bytes = header.write(&payload).unwrap();
-
-    let (_, rig) = decode_content_asset::<RetargetRig>(&bytes).expect("migrates");
-
-    assert_eq!(rig, version_1_rig());
-    assert!(rig.goals.is_empty());
 }
 
 struct Refusal {

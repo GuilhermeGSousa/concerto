@@ -42,7 +42,7 @@ fn write_pebble(dir: &std::path::Path, address: &str) {
         asset_id: AssetId::from_path(address),
         references: Vec::new(),
         kind: Pebble::name().to_string(),
-        kind_version: Pebble::FORMAT_VERSION,
+        kind_version: Pebble::VERSION,
         provenance: None,
         uncooked: None,
         derived: None,
@@ -148,7 +148,7 @@ fn embedded_header<A: Asset>(id: AssetId, name: &str) -> ContentAssetHeader {
         asset_id: id,
         references: Vec::new(),
         kind: A::name().to_string(),
-        kind_version: A::FORMAT_VERSION,
+        kind_version: A::VERSION,
         provenance: Some(ImportProvenance {
             source: "assets/cairn.glb".into(),
             sub_asset: name.into(),

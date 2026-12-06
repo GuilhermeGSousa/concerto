@@ -18,7 +18,7 @@ use concerto_mcp::{
     AppMcpExt, McpRead, McpServe, McpTool, Needs, Reply, ToolCalls, ToolError, answer_unanswered,
     host::HostPicture, receive_read_only_calls,
 };
-use concerto_reflect::{Reflect, TypeRegistry, to_json};
+use concerto_reflect::{Reflect, ReflectInternal, TypeRegistry, to_json};
 use concerto_render::{gpu::Gpu, render_asset::render_texture::RenderTexture};
 use concerto_scene::{
     link::{SceneLink, SceneLinkState},
@@ -39,6 +39,7 @@ use super::{
 use crate::{
     asset_editor::{ActiveEditor, EditorDocument, Unsaved},
     entity_ids::{SceneEntities, resolve},
+    hierarchy::playing,
     hosted::{EditTarget, EditWorld, HostedApp, PausedPlay, PlayState},
     import_fold::{ImportFolds, is_import_face},
     inspector::{
@@ -48,7 +49,7 @@ use crate::{
     links::{change_lines, link_row, state_text},
     placement::PlaceableKinds,
     project::ProjectState,
-    tools::{camera::FlyCamera, scene::SceneRoot, selection::Selection},
+    tools::{camera::FlyCamera, links::OpenLinks, scene::SceneRoot, selection::Selection},
 };
 
 /// What the editor has open: the project, its documents, the active one and its values, the selection, the panels' sizes, the viewport's size, and whether it is busy.
@@ -106,7 +107,7 @@ pub struct Inspect {
     pub target: Option<String>,
     /// The entity, such as 42v3, as scene_tree shows it; needed unless target is given.
     pub entity: Option<String>,
-    /// The components to show, by short name such as Transform or by full type path; all of them when absent.
+    /// The components to show, by short name such as Transform or by full type path; all but the internal ones when absent, which `"internal"` in the answer names.
     pub components: Option<Vec<String>>,
 }
 
@@ -894,6 +895,8 @@ fn inspect(
     names: EditWorld<Query<&Name>>,
     links: EditWorld<Query<(&SceneLink, &SceneLinkState)>>,
     scenes: EditWorld<Option<Res<AssetStore<Scene>>>>,
+    open: EditWorld<Option<Res<OpenLinks>>>,
+    (active, states): (Res<ActiveEditor>, Query<&PlayState>),
     registry: Res<InspectorRegistry>,
 ) {
     for (arguments, reply) in calls.read() {
@@ -903,6 +906,13 @@ fn inspect(
         let answer = resolve(entity, &entities).and_then(|entity| {
             let link = links.get_entity(entity).map(|(link, state)| LinkLines {
                 state: state_text(state),
+                nodes: if playing(&active, &states)
+                    || open.as_deref().is_some_and(|open| open.is_open(entity))
+                {
+                    "shown"
+                } else {
+                    "hidden"
+                },
                 changes: change_lines(link, state, &source.types(), scenes.as_deref()),
             });
             inspection(&source, &registry, &names, entity, &arguments, link)
@@ -916,6 +926,7 @@ fn inspect(
 
 struct LinkLines {
     state: String,
+    nodes: &'static str,
     changes: Vec<String>,
 }
 
@@ -937,6 +948,15 @@ fn inspection(
         .filter_map(|(id, short)| Some((short, source.types().get(id)?.type_path(), id)))
         .collect();
     carried.sort_unstable();
+    let mut internal = Vec::new();
+    if arguments.components.is_none() {
+        let types = source.types();
+        let (hidden, shown): (Vec<_>, Vec<_>) = carried
+            .into_iter()
+            .partition(|(_, _, id)| types.get_type_data::<ReflectInternal>(*id).is_some());
+        internal = hidden.into_iter().map(|(short, _, _)| short).collect();
+        carried = shown;
+    }
     if let Some(requested) = &arguments.components {
         let missing: Vec<&str> = requested
             .iter()
@@ -981,8 +1001,12 @@ fn inspection(
         answer.insert("name".into(), name.as_str().into());
     }
     answer.insert("components".into(), components.into());
+    if !internal.is_empty() {
+        answer.insert("internal".into(), internal.into());
+    }
     if let Some(link) = link {
         answer.insert("state".into(), link.state.into());
+        answer.insert("nodes".into(), link.nodes.into());
         answer.insert("changes".into(), link.changes.into());
     }
     Ok(Value::Object(answer).to_string())

@@ -146,12 +146,12 @@ fn two_clip_definition(
         entries: vec![
             MotionEntry {
                 clip: walk,
-                range: None,
+                ranges: Vec::new(),
                 mirrored: false,
             },
             MotionEntry {
                 clip: turn,
-                range: None,
+                ranges: Vec::new(),
                 mirrored: false,
             },
         ],

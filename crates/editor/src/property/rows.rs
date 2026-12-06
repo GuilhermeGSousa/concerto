@@ -217,6 +217,22 @@ impl Property {
         Some(*length)
     }
 
+    /// The type of the editor that claimed this property, if one did.
+    pub(crate) fn editor_type(&self) -> Option<TypeId> {
+        Some(self.value()?.0.editor_type)
+    }
+
+    /// Whether this property is the one row under `parent`: an editor's row directly below it, not a list, with `after`, the property that follows, outside `parent`.
+    pub(crate) fn is_only_row_under(&self, parent: &Property, after: Option<&Property>) -> bool {
+        let above = parent.path.segments();
+        let inside = |property: &Property| property.path.segments().starts_with(above);
+        self.value().is_some()
+            && self.list_length().is_none()
+            && self.path.depth() == above.len() + 1
+            && inside(self)
+            && !after.is_some_and(inside)
+    }
+
     /// The editor's row for this property on `target`, or `None` when no editor claimed it.
     pub fn row(&self, target: Arc<dyn PropertyTarget>, registry_tick: Tick) -> Option<PropertyRow> {
         Some(PropertyRow {

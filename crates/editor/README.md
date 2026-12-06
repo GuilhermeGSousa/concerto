@@ -325,6 +325,12 @@ lists its changes, each with whether it applied, or `not applied: link
 <state>` while the link is not spawned. `remove_link_change` removes the change
 at `index` of the link `entity`, which spawns the link again; a link inside
 another link is read-only like its nodes, so it answers `refused`.
+`show_linked_nodes` takes a link as `entity` and `shown`, and sends the signal the
+hierarchy's **Show linked nodes** item sends: it answers `Showing the nodes of <id> <name>.`
+or `Hiding …`, refuses an `entity` that is no link with `not_a_link`, and, when a link
+holds an entity of your own under one of its nodes, answers that it stays open.
+The switch changes the hierarchy panel only; `scene_tree` is as before. While a game plays every link lists its nodes, so the tool is refused and `inspect` answers `shown`.
+`inspect` of a link also answers `nodes`, `shown` or `hidden`.
 A save or an import that rewrites a scene's file reloads it in every open edit,
 parked and preview `App`, so its links spawn again; a playing game is never
 reloaded.
@@ -335,7 +341,9 @@ name is refused. `add_component` adds `component` at its default value and
 answers it in `inspect`'s form; `remove_component` removes it. A component is
 named by its short name, ignoring case, or by its full path when the short name
 is ambiguous; `add_component` looks among the components registered in the
-scene's `App`, the others among those the entity carries. `set_property` writes
+scene's `App`, the others among those the entity carries. `inspect` of an entity
+leaves out internal components unless `components` names them, and lists their
+names under `"internal"`. `set_property` writes
 `value`, JSON in `inspect`'s form, into the property at `path`, one of the
 paths `inspect` lists for `component`, and answers the component in `inspect`'s
 form. A struct value may leave fields out to keep them. Where `inspect` says an
@@ -708,6 +716,14 @@ selected, and a tab's is the text colour on the active tab and muted on the
 others, whether hovered or not; the glyph, not a colour, tells kinds apart. The hierarchy shows `stack` for the scene root, `link-simple`
 for a link, `camera`, `lightbulb` and `cube` for an entity with a camera, a
 light or a mesh, and `circle` for any other entity, with or without children.
+A link is one row, and its linked nodes are listed under it only once it is open.
+The **Show linked nodes** item of a link's row menu and the checkbox in the link's
+inspector header open and close it by sending `ShowLinkedNodes { link, shown }`, which
+the `show_linked_nodes` tool sends too; nothing is saved. A link that holds an entity
+of your own under one of its nodes is always open, and its item is checked and disabled.
+A click in the viewport selects the outermost closed link, and `Select` of a hidden
+node opens its link and reveals the node. The entity picker still lists linked nodes.
+A closed link whose changes are not empty shows the `pencil-simple` marker itself.
 While a scene is edited, a link's linked nodes show their names muted, and one
 its link changes, or that holds an entity of the scene's own, shows
 `pencil-simple` in the accent colour after its name. Selecting a linked node
@@ -882,6 +898,12 @@ the project until the project changes or the editor quits; it has a Play button 
 tabs have a close button. An asset editor says whether its tabs can be closed
 with `AssetEditor::closable`, which is true unless it says otherwise; the Scene
 editor's is false. `AssetEditorCommand::Close` still closes a Scene document.
+
+A tab's title and an asset field name an asset with `qualified_name`: the file
+name after the folder that holds it, `UAL1/rig` or `enemies/graph`, so two
+assets with the same file name read apart. An import's scene reads as the
+Asset Browser shows it, by its source's name, and an asset directly under the
+content root by its file name alone.
 Tabs scroll horizontally with the wheel or trackpad, and the active tab is
 revealed.
 
@@ -1070,7 +1092,9 @@ loads; if the replacement then fails to load, the old scene stays on screen
 with the discarded edits, marked clean.
 
 The scene root shown in the hierarchy is the editor's wrapper around the scene,
-not part of it, so the inspector shows nothing for it.
+not part of it, so the inspector shows nothing for it. Its row starts expanded,
+so a scene opens showing its top-level entities; every other row starts
+collapsed.
 
 The scene hierarchy is a `UITree` with one item per listed entity, nested as the
 scene is. It supports selection, filtering, expansion, and keyboard navigation.
@@ -1146,9 +1170,15 @@ The inspector uses typed property adapters. Its "add component" row
 adds any registered type declaring `#[reflect(Component, Default)]` that the
 entity lacks, at its `Default` value; a card's ⋯ menu removes one. A type that
 declares `Component` without `Default`, such as `Camera`, is edited and removed
-but never offered.
+but never offered. A component declared `#[reflect(Internal)]` is bookkeeping
+that code maintains: it gets no card and Add Component never offers it, though
+`scene_tree` still names it and the tools that take a component by name
+(`inspect`, `set_property`, `add_component`, `remove_component`) reach it as
+they reach any other. The engine
+marks two, `SyncWithRenderWorld` and `SkeletonComponent`.
 
-Left-clicking a mesh in the viewport selects its entity, scrolls the hierarchy
+Left-clicking a mesh in the viewport selects its entity, or the link when the
+mesh sits inside a closed link (inside an open link it selects the mesh's own entity), scrolls the hierarchy
 to it, and shows its component gizmos, among them a box around its bounds;
 clicking empty space clears the selection. A
 press that moves more than a few pixels is not a click. Picking tests the
@@ -1423,6 +1453,8 @@ an `Option` is `Some`, follow as rows of their own, so a switch that changes
 them rebuilds the card. A row under a tuple field such as `Some`'s `0` takes
 the label of the nearest named field above it. `CameraEnvironment.fog` shows a
 "Fog" checkbox followed by rows for its fields, Color, Density and Start. An
+`Option` whose value is one row, such as an `Option<f32>` or an optional asset,
+takes one row instead: the label, the checkbox, then the value's editor. An
 editor registered for the exact enum or `Option` type with
 `register_property_editor` still takes precedence, and its fields are not
 shown.
@@ -1656,6 +1688,12 @@ bottom host the Asset Browser takes the whole strip. The `left` host stands in
 `Left` in place of the hierarchy, `inspector` in `Right` above the inspector
 panel, and `canvas` in `Centre`. Chatter stays visible on every tab. A Scene
 document gets no `bottom` host.
+
+An editor that returns `false` from `AssetEditor::left_host`, which is `true`
+unless it says otherwise, gets no `left` host. On its tabs `Left` collapses, so
+`status` reports `left hidden` and `set_panel_size` refuses it. An animation
+graph's tab does this, since everything it would hold is a card in the
+inspector.
 
 An editor that returns `true` from `AssetEditor::form`, which is `false` unless
 it says otherwise, shows its `InspectedValues` as the tab's main content. Its
@@ -1988,26 +2026,29 @@ texture has no editor, so opening one opens no tab.
 `TimelinePlugin` turns into a readout over a ruler, a track, a marker lane and
 track rows.
 The node's owner sizes it and writes its `duration`, `rate`, `time`,
-`selection`, `selectable`, `markers`, `selected_marker` and `tracks`; the
+`spans`, `selectable`, `markers`, `selected_marker` and `tracks`; the
 widget never writes them. `Timeline` has no builders: an owner compares what it
 wants with what is shown each frame and writes only what differs, field by
 field when a field such as `tracks` is costly to clone.
 
 - Pressing or dragging on the ruler sends `TimelineScrubbed { time }` to the
   `Timeline` entity. The time snaps to a frame when there is a rate.
-- With `selectable` set, a drag on the track sends
-  `TimelineSelected { range: Some((first, last)) }`, in frames, inclusive,
-  either way round, and a click sends `range: None`. Without a rate there are
-  no frames, so the track selects nothing. With `selectable` false the track
-  never sends `TimelineSelected` and the selection band stays hidden.
+- `spans` is a list of `FrameSpan { first, last }`, in frames, inclusive, each
+  drawn as a band on the track. With `selectable` set, a drag on the track
+  draws the dragged span itself, without writing `spans`, and sends
+  `TimelineSelected { span }` once, when the button is released: ordered
+  `first <= last`, and clamped to the clip when the pointer is released
+  outside the track. A press and release without a move, and a click, send
+  nothing; the owner appends the span to `spans` if it keeps it. Without a rate
+  there are no frames, so the track selects nothing. With `selectable` false
+  the track never sends `TimelineSelected` and the bands stay hidden.
 - The marker lane sits under the track and is hidden while `markers` is
   empty. Each `TimelineMarker { time, label, locked }` is a line with its label
   beside it, in the accent colour, the muted text colour when `locked`, and the
   selection colour when its index is `selected_marker`. Markers at the same
   time stack one row each, and the lane grows to the most rows.
 - Pressing a marker sends `TimelineMarkerSelected { index: Some(index) }`. A
-  click on the track or on the lane outside a marker sends `index: None`, along
-  with `TimelineSelected { range: None }` when the track would send it.
+  click on the track or on the lane outside a marker sends `index: None`.
 - Dragging an unlocked marker sends `TimelineMarkerMoved { index, time }`, the
   time under the pointer snapped to a frame when there is a rate. A locked
   marker sends nothing when dragged.

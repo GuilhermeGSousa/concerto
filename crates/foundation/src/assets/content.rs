@@ -19,17 +19,44 @@ pub use concerto_asset_format::{
     UncookedSlice, CONTENT_ASSET_MAGIC, CONTENT_FORMAT_VERSION,
 };
 
-/// Decodes a content asset as `A`, checking its kind and type version and migrating an older version.
+/// Decodes a content asset as `A`, checking its kind and version and fixing up an older version.
 ///
 /// # Errors
 ///
 /// Returns an error when `bytes` is not a well-formed content asset, holds
-/// another kind, was written by a newer version of `A`, or does not decode or
-/// migrate.
+/// another kind, was written by a newer version of `A` or one older than it
+/// reads, or does not decode or fix up.
 pub fn decode_content_asset<A: Asset>(bytes: &[u8]) -> anyhow::Result<(ContentAssetHeader, A)> {
     let (header, payload) = ContentAssetHeader::read(bytes)?;
     let value = decode_content_payload::<A>(&header.kind, header.kind_version, payload)?;
     Ok((header, value))
+}
+
+struct StoredVersion {
+    what: String,
+    stored: u32,
+    oldest: u32,
+    current: u32,
+}
+
+impl StoredVersion {
+    fn check(&self) -> anyhow::Result<()> {
+        let Self {
+            what,
+            stored,
+            oldest,
+            current,
+        } = self;
+        if stored > current {
+            anyhow::bail!("{what} is version {stored}, newer than this build's version {current}");
+        }
+        if stored < oldest {
+            anyhow::bail!(
+                "{what} is version {stored}, older than version {oldest}, the oldest this build reads; re-import its source, or re-create it if it was authored in the editor"
+            );
+        }
+        Ok(())
+    }
 }
 
 pub(crate) fn decode_content_payload<A: Asset>(
@@ -43,30 +70,34 @@ pub(crate) fn decode_content_payload<A: Asset>(
             A::name()
         );
     }
-    let current = A::FORMAT_VERSION;
-    let value = match version.cmp(&current) {
-        std::cmp::Ordering::Equal => bincode::deserialize(payload)
-            .with_context(|| format!("failed to deserialize {} payload", A::name()))?,
-        std::cmp::Ordering::Less => A::migrate(version, payload).with_context(|| {
+    StoredVersion {
+        what: format!("{} payload", A::name()),
+        stored: version,
+        oldest: A::OLDEST_VERSION,
+        current: A::VERSION,
+    }
+    .check()?;
+    let mut value: A = bincode::deserialize(payload)
+        .with_context(|| format!("failed to deserialize {} payload", A::name()))?;
+    if version < A::VERSION {
+        value.fix_up(version).with_context(|| {
             format!(
-                "{name} payload is version {version}; this build's {name} is version {current}",
-                name = A::name()
+                "failed to bring a version-{version} {} up to version {}",
+                A::name(),
+                A::VERSION
             )
-        })?,
-        std::cmp::Ordering::Greater => anyhow::bail!(
-            "{} payload is version {version}, newer than this build's version {current}",
-            A::name()
-        ),
-    };
+        })?;
+    }
     Ok(value)
 }
 
-/// Decodes an uncooked section of a record of type `kind` as `E`, checking the kind and the section's version and migrating an older version.
+/// Decodes an uncooked section of a record of type `kind` as `E`, checking the kind and the section's version and fixing up an older version.
 ///
 /// # Errors
 ///
 /// Returns an error when `kind` is not the kind of `E`'s asset, the section
-/// was written by a newer version of `E`, or it does not decode or migrate.
+/// was written by a newer version of `E` or one older than it reads, or it
+/// does not decode or fix up.
 pub fn decode_uncooked<E: UncookedData>(
     kind: &str,
     version: u32,
@@ -78,101 +109,24 @@ pub fn decode_uncooked<E: UncookedData>(
             "content asset holds the uncooked data of a {kind} but a {name}'s was requested"
         );
     }
-    let current = E::VERSION;
-    let value = match version.cmp(&current) {
-        std::cmp::Ordering::Equal => bincode::deserialize(bytes)
-            .with_context(|| format!("failed to deserialize the uncooked data of a {name}"))?,
-        std::cmp::Ordering::Less => E::migrate(version, bytes).with_context(|| {
-            format!("{name} uncooked data is version {version}; this build's is version {current}")
-        })?,
-        std::cmp::Ordering::Greater => anyhow::bail!(
-            "{name} uncooked data is version {version}, newer than this build's version {current}"
-        ),
-    };
+    StoredVersion {
+        what: format!("{name} uncooked data"),
+        stored: version,
+        oldest: E::OLDEST_VERSION,
+        current: E::VERSION,
+    }
+    .check()?;
+    let mut value: E = bincode::deserialize(bytes)
+        .with_context(|| format!("failed to deserialize the uncooked data of a {name}"))?;
+    if version < E::VERSION {
+        value.fix_up(version).with_context(|| {
+            format!(
+                "failed to bring the version-{version} uncooked data of a {name} up to version {}",
+                E::VERSION
+            )
+        })?;
+    }
     Ok(value)
-}
-
-/// Compares `value`'s payload encoding with `<dir>/<A::name()>.v<A::FORMAT_VERSION>.bin`, for a crate's encoding test.
-///
-/// With `CONCERTO_BLESS_ENCODING=1` set, it writes the fixture instead.
-///
-/// # Panics
-///
-/// Panics when the fixture is missing or differs from the encoding, or when
-/// `value` does not serialize or the fixture cannot be written.
-pub fn check_encoding<A: Asset>(value: &A, dir: &Path) {
-    let bytes = bincode::serialize(value)
-        .unwrap_or_else(|error| panic!("failed to serialize {}: {error}", A::name()));
-    EncodingFixture {
-        name: A::name(),
-        version: A::FORMAT_VERSION,
-        what: "encoding",
-        constant: "FORMAT_VERSION",
-        file: format!("{}.v{}.bin", A::name(), A::FORMAT_VERSION),
-    }
-    .check(&bytes, dir);
-}
-
-/// Compares `value`'s encoding with `<dir>/<E::Asset::name()>.uncooked.v<E::VERSION>.bin`, for a crate's encoding test.
-///
-/// With `CONCERTO_BLESS_ENCODING=1` set, it writes the fixture instead.
-///
-/// # Panics
-///
-/// Panics when the fixture is missing or differs from the encoding, or when
-/// `value` does not serialize or the fixture cannot be written.
-pub fn check_uncooked_encoding<E: UncookedData>(value: &E, dir: &Path) {
-    let name = E::Asset::name();
-    let bytes = bincode::serialize(value)
-        .unwrap_or_else(|error| panic!("failed to serialize the uncooked data of {name}: {error}"));
-    EncodingFixture {
-        name,
-        version: E::VERSION,
-        what: "uncooked encoding",
-        constant: "uncooked type's VERSION",
-        file: format!("{name}.uncooked.v{}.bin", E::VERSION),
-    }
-    .check(&bytes, dir);
-}
-
-struct EncodingFixture {
-    name: &'static str,
-    version: u32,
-    what: &'static str,
-    constant: &'static str,
-    file: String,
-}
-
-impl EncodingFixture {
-    fn check(&self, bytes: &[u8], dir: &Path) {
-        let Self {
-            name,
-            version,
-            what,
-            constant,
-            file,
-        } = self;
-        let path = dir.join(file);
-        if std::env::var("CONCERTO_BLESS_ENCODING").as_deref() == Ok("1") {
-            std::fs::create_dir_all(dir)
-                .unwrap_or_else(|error| panic!("failed to create '{}': {error}", dir.display()));
-            std::fs::write(&path, bytes)
-                .unwrap_or_else(|error| panic!("failed to write '{}': {error}", path.display()));
-            return;
-        }
-        let Ok(fixture) = std::fs::read(&path) else {
-            panic!(
-                "no {what} fixture for {name} version {version} at {}; run this test with CONCERTO_BLESS_ENCODING=1 to write it",
-                path.display()
-            );
-        };
-        if fixture != bytes {
-            panic!(
-                "the {what} of {name} changed but its {constant} is still {version}: raise it to {next}, add a migration from {version}, or accept that version-{version} files are rejected (docs/asset-importing.md, \"Changing an asset type's encoding\"), then run with CONCERTO_BLESS_ENCODING=1",
-                next = version + 1
-            );
-        }
-    }
 }
 
 impl AssetEntry {
@@ -329,7 +283,7 @@ fn save_into<A: Asset>(
         asset_id,
         references: value.referenced_sub_assets(),
         kind: A::name().to_string(),
-        kind_version: A::FORMAT_VERSION,
+        kind_version: A::VERSION,
         provenance: None,
         uncooked: None,
         derived: None,
@@ -351,7 +305,6 @@ fn save_into<A: Asset>(
         id: asset_id,
         address: address.to_owned(),
         kind,
-        kind_version: Some(A::FORMAT_VERSION),
         provenance: None,
     });
     Ok(asset_id)
@@ -388,7 +341,7 @@ pub fn resave_content_asset<A: Asset>(
         asset_id: existing.asset_id,
         references: value.referenced_sub_assets(),
         kind: A::name().to_string(),
-        kind_version: A::FORMAT_VERSION,
+        kind_version: A::VERSION,
         provenance: existing.provenance,
         uncooked: None,
         derived: None,
@@ -404,7 +357,6 @@ pub fn resave_content_asset<A: Asset>(
         id: header.asset_id,
         address: address.to_owned(),
         kind: header.kind,
-        kind_version: Some(header.kind_version),
         provenance: header.provenance,
     });
     Ok(header.asset_id)

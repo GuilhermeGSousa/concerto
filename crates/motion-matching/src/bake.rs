@@ -9,38 +9,44 @@ use glam::{Quat, Vec3};
 use crate::{
     channel::{BodyMotion, FrameContext},
     database::{BakeError, BakedDatabase, MotionDatabase, Span},
-    definition::{SimulationBoneSettings, TrajectorySettings},
+    definition::{SimulationBoneSettings, SpanSource, TimeRange, TrajectorySettings},
     filter::savitzky_golay,
     simulation::TrajectorySample,
 };
 
-/// Where one entry's frames sit in the database and which clip time its first frame samples.
+/// Where one span's frames sit in the database, which entry and range it bakes, and which clip
+/// time its first frame samples.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct EntryPlan {
-    /// The clip time, in seconds, the entry's first frame samples.
+    /// The entry and the range of it the span bakes.
+    pub source: SpanSource,
+    /// The clip time, in seconds, the span's first frame samples.
     pub start: f32,
-    /// The index of the entry's first frame in the database.
+    /// The index of the span's first frame in the database.
     pub first_frame: usize,
-    /// The number of frames the entry bakes.
+    /// The number of frames the span bakes.
     pub frames: usize,
 }
 
 impl EntryPlan {
-    /// The clip time that frame `index` of this entry samples.
+    /// The clip time that frame `index` of this span samples.
     pub fn frame_time(&self, index: usize, rate: f32, speed: f32) -> f32 {
         self.start + index as f32 * speed / rate
     }
 }
 
 impl MotionDatabase {
-    /// Checks the rate, speed, clips and ranges of a database and lays out the frames of every entry.
+    /// Checks the rate, speed, clips and ranges of a database and lays out the frames of every span.
+    ///
+    /// There is one span per range of each entry, in order, and one for an
+    /// entry with no range, which covers its whole clip.
     ///
     /// # Errors
     ///
     /// Returns [`BakeError::InvalidRate`], [`BakeError::InvalidSpeed`] or
     /// [`BakeError::InvalidSampleDt`] for a value that is not positive and
     /// finite, [`BakeError::ClipCountMismatch`] when `clips` does not hold one
-    /// clip per entry, and for the first entry that fails,
+    /// clip per entry, and for the first entry or range that fails,
     /// [`BakeError::ClipHasNoBones`], [`BakeError::InvalidRange`] or
     /// [`BakeError::RangeTooShort`].
     pub fn plan_entries(
@@ -64,7 +70,7 @@ impl MotionDatabase {
             });
         }
 
-        let mut plans = Vec::with_capacity(clips.len());
+        let mut plans = Vec::with_capacity(self.planned_spans());
         let mut first_frame = 0;
         for (entry, (spec, clip)) in self.entries.iter().zip(clips).enumerate() {
             if !skeleton
@@ -74,33 +80,63 @@ impl MotionDatabase {
             {
                 return Err(BakeError::ClipHasNoBones { entry });
             }
-            let (start, end) = match spec.range {
-                Some(range) => (range.start, range.end),
-                None => (0.0, clip.duration()),
-            };
-            let valid = start.is_finite()
-                && end.is_finite()
-                && start >= 0.0
-                && end <= clip.duration()
-                && start < end;
-            if !valid {
-                return Err(BakeError::InvalidRange { entry });
+            if spec.ranges.is_empty() {
+                let whole = TimeRange {
+                    start: 0.0,
+                    end: clip.duration(),
+                };
+                let source = SpanSource { entry, range: None };
+                let plan = self.plan_span(source, whole, clip, first_frame)?;
+                first_frame += plan.frames;
+                plans.push(plan);
             }
-            let frames = ((end - start) * self.rate / self.speed).floor() as usize;
-            if frames < 2 {
-                return Err(BakeError::RangeTooShort { entry, frames });
+            for (index, range) in spec.ranges.iter().enumerate() {
+                let source = SpanSource {
+                    entry,
+                    range: Some(index),
+                };
+                let plan = self.plan_span(source, *range, clip, first_frame)?;
+                first_frame += plan.frames;
+                plans.push(plan);
             }
-            plans.push(EntryPlan {
-                start,
-                first_frame,
-                frames,
-            });
-            first_frame += frames;
         }
         Ok(plans)
     }
 
-    /// [`bake`](Self::bake), calling `on_entry(finished, total)` after each entry, with `finished` counting from 1.
+    fn plan_span(
+        &self,
+        source: SpanSource,
+        range: TimeRange,
+        clip: &AnimationClip,
+        first_frame: usize,
+    ) -> Result<EntryPlan, BakeError> {
+        let TimeRange { start, end } = range;
+        let SpanSource { entry, range } = source;
+        let valid = start.is_finite()
+            && end.is_finite()
+            && start >= 0.0
+            && end <= clip.duration()
+            && start < end;
+        if !valid {
+            return Err(BakeError::InvalidRange { entry, range });
+        }
+        let frames = ((end - start) * self.rate / self.speed).floor() as usize;
+        if frames < 2 {
+            return Err(BakeError::RangeTooShort {
+                entry,
+                range,
+                frames,
+            });
+        }
+        Ok(EntryPlan {
+            source,
+            start,
+            first_frame,
+            frames,
+        })
+    }
+
+    /// [`bake`](Self::bake), calling `on_span(finished, total)` after each span, with `finished` counting from 1.
     ///
     /// # Errors
     ///
@@ -109,7 +145,7 @@ impl MotionDatabase {
         &self,
         skeleton: &Skeleton,
         clips: &[&AnimationClip],
-        mut on_entry: impl FnMut(usize, usize),
+        mut on_span: impl FnMut(usize, usize),
     ) -> Result<BakedDatabase, BakeError> {
         let plans = self.plan_entries(skeleton, clips)?;
         let mirror = self.mirror(skeleton)?;
@@ -143,13 +179,16 @@ impl MotionDatabase {
         let mut range_starts = Vec::with_capacity(plans.len());
         let mut range_stops = Vec::with_capacity(plans.len());
         let mut clip_starts = Vec::with_capacity(plans.len());
+        let mut sources = Vec::with_capacity(plans.len());
         let mut simulation_frames = Vec::with_capacity(frame_count);
 
-        for (index, (plan, clip)) in plans.iter().zip(clips).enumerate() {
+        for (index, plan) in plans.iter().enumerate() {
+            let entry = plan.source.entry;
+            let clip = clips[entry];
             let mut locals: Vec<Vec<JointPose>> = (0..plan.frames)
                 .map(|index| sample_pose(skeleton, clip, plan.frame_time(index, rate, self.speed)))
                 .collect();
-            if let Some(mirror) = mirror.as_ref().filter(|_| self.entries[index].mirrored) {
+            if let Some(mirror) = mirror.as_ref().filter(|_| self.entries[entry].mirrored) {
                 for local in &mut locals {
                     let sampled = local.clone();
                     mirror
@@ -192,7 +231,8 @@ impl MotionDatabase {
             range_starts.push(plan.first_frame);
             range_stops.push(plan.first_frame + plan.frames);
             clip_starts.push(plan.start);
-            on_entry(index + 1, plans.len());
+            sources.push(plan.source);
+            on_span(index + 1, plans.len());
         }
 
         let (offset, deviations) = feature_statistics(&features, frame_count, feature_dims, &spans);
@@ -203,6 +243,7 @@ impl MotionDatabase {
             range_starts,
             range_stops,
             clip_starts,
+            sources,
             simulation_frames,
             features,
             feature_dims,

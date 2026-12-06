@@ -1,3 +1,6 @@
+use concerto_asset_format::Tagged;
+use std::fmt;
+
 use concerto_animation::{clip::AnimationClip, heading_across};
 use concerto_foundation::assets::handle::AssetHandle;
 use concerto_mesh::JointName;
@@ -6,7 +9,7 @@ use glam::{Quat, Vec3};
 use serde::{Deserialize, Serialize};
 
 /// A span of a clip in seconds, from `start` to `end`.
-#[derive(Reflect, Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Reflect, Clone, Copy, Debug, Default, PartialEq, Tagged)]
 pub struct TimeRange {
     /// The start, in seconds from the clip's start.
     pub start: f32,
@@ -14,21 +17,40 @@ pub struct TimeRange {
     pub end: f32,
 }
 
-/// One clip of a motion database, the part of it to bake, and whether it plays mirrored.
+/// One clip of a motion database, the parts of it to bake, and whether it plays mirrored.
 ///
-/// No range means the whole clip.
-#[derive(Reflect, Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+/// Each range bakes one span of frames, in order, and no range means the
+/// whole clip. Ranges may overlap; each is checked on its own.
+#[derive(Reflect, Clone, Debug, Default, PartialEq, Tagged)]
 pub struct MotionEntry {
     /// The clip to bake.
     pub clip: AssetHandle<AnimationClip>,
-    /// The span of the clip to bake; the whole clip when absent.
-    pub range: Option<TimeRange>,
+    /// The spans of the clip to bake; the whole clip when empty.
+    pub ranges: Vec<TimeRange>,
     /// Whether the entry is baked mirrored across the database's mirror plane.
     pub mirrored: bool,
 }
 
+/// The definition entry a baked span came from, and which of its ranges.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpanSource {
+    /// The index of the entry in [`MotionDatabase::entries`](crate::MotionDatabase::entries).
+    pub entry: usize,
+    /// The index of the range in [`MotionEntry::ranges`]; `None` for a whole clip.
+    pub range: Option<usize>,
+}
+
+impl fmt::Display for SpanSource {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.range {
+            Some(range) => write!(f, "entry {}, range {range}", self.entry),
+            None => write!(f, "entry {}", self.entry),
+        }
+    }
+}
+
 /// A signed axis of a joint's local space.
-#[derive(Reflect, Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Reflect, Clone, Copy, Debug, Default, PartialEq, Eq, Tagged)]
 pub enum JointAxis {
     /// The joint's +X axis.
     X,
@@ -60,7 +82,7 @@ impl JointAxis {
 }
 
 /// The horizontal model-space axis normal to the plane that mirrored entries are mirrored across.
-#[derive(Reflect, Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Reflect, Clone, Copy, Debug, Default, PartialEq, Eq, Tagged)]
 pub enum MirrorAxis {
     /// The plane `x = 0`.
     #[default]
@@ -80,7 +102,7 @@ impl MirrorAxis {
 }
 
 /// How the simulation bone takes its facing from the facing joint.
-#[derive(Reflect, Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Reflect, Clone, Copy, Debug, PartialEq, Eq, Tagged)]
 pub enum SimulationFacing {
     /// This axis of the facing joint's model-space rotation, flattened onto the ground.
     Along(JointAxis),
@@ -107,7 +129,7 @@ impl SimulationFacing {
 }
 
 /// Which joints place and orient the simulation bone, and how much to smooth it.
-#[derive(Reflect, Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Reflect, Clone, Debug, PartialEq, Tagged)]
 pub struct SimulationBoneSettings {
     /// The joint whose model-space position, projected onto the ground and smoothed, places the
     /// simulation bone.
@@ -115,6 +137,7 @@ pub struct SimulationBoneSettings {
     /// The joint whose facing, flattened onto the ground and smoothed, turns the simulation bone.
     pub facing_joint: JointName,
     /// How the character's facing is read from `facing_joint`.
+    #[tagged(default)]
     pub facing: SimulationFacing,
     /// The width, in frames, of the filter that smooths the position; 1 for no smoothing, or odd
     /// and greater than 3.
@@ -140,7 +163,7 @@ impl Default for SimulationBoneSettings {
 ///
 /// It has `sample_count` points, `sample_dt` seconds apart, starting one step
 /// ahead of the current frame.
-#[derive(Reflect, Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Reflect, Clone, Copy, Debug, PartialEq, Tagged)]
 pub struct TrajectorySettings {
     /// The time between samples, in seconds.
     pub sample_dt: f32,

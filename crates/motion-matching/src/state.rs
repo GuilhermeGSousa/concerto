@@ -187,15 +187,16 @@ impl MotionMatchingState {
         if to <= from {
             return;
         }
-        let Some((entry, from_time)) = database.clip_time(from) else {
+        let (Some(from), Some(to)) = (database.clip_time(from), database.clip_time(to)) else {
             return;
         };
-        let Some((to_entry, to_time)) = database.clip_time(to) else {
-            return;
-        };
-        if entry != to_entry {
+        if from.span != to.span {
             return;
         }
+        let Some(entry) = database.span_source(from.span).map(|source| source.entry) else {
+            return;
+        };
+        let (from_time, to_time) = (from.seconds, to.seconds);
         let (Some(clip), Some(stored)) = (sources.clips.get(entry), database.entries.get(entry))
         else {
             return;
@@ -573,13 +574,16 @@ impl MotionMatchingState {
                 }
             });
         self.start_at(sources, start.frame)?;
-        let (entry, clip_time) = sources
+        let left = || "the matched frame left the database".to_string();
+        let clip_time = sources.database.clip_time(start.frame).ok_or_else(left)?;
+        let entry = sources
             .database
-            .clip_time(start.frame)
-            .ok_or_else(|| "the matched frame left the database".to_string())?;
+            .span_source(clip_time.span)
+            .ok_or_else(left)?
+            .entry;
         self.drawn_match = Some(DrawnMatch {
             entry,
-            clip_time,
+            clip_time: clip_time.seconds,
             cost: start.cost,
         });
         Ok(())
@@ -600,8 +604,8 @@ impl MotionMatchingState {
         let Some(matched) = self.drawn_match.as_mut() else {
             return Ok(());
         };
-        if let Some((_, clip_time)) = database.clip_time(self.frame) {
-            matched.clip_time = clip_time;
+        if let Some(clip_time) = database.clip_time(self.frame) {
+            matched.clip_time = clip_time.seconds;
         }
         let entry = matched.entry;
         let last = database
@@ -701,7 +705,7 @@ impl MotionMatchingTrajectory {
 impl Sources<'_> {
     fn first_frame(&self) -> Result<usize, String> {
         self.database
-            .ranges()
+            .spans()
             .and_then(|mut ranges| ranges.next())
             .map(|range| range.start)
             .ok_or_else(|| "the database has no frames".to_string())

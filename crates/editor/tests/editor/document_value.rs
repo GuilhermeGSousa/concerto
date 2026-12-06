@@ -323,7 +323,6 @@ impl Editing {
             id: AssetId::new(),
             address: format!("{}.gasset", A::name()),
             kind: A::name().into(),
-            kind_version: None,
             provenance: Some(ImportProvenance {
                 source: "fixture".into(),
                 sub_asset: A::name().into(),
@@ -660,7 +659,6 @@ fn a_values_list_asset_and_enum_rows_edit_it() {
         id: AssetId::new(),
         address: "content/cube.gasset".into(),
         kind: Mesh::name().into(),
-        kind_version: None,
         provenance: None,
     };
     w.world()
@@ -741,6 +739,16 @@ fn reflect_rows_edit_their_value_and_tell_the_owner_by_change_detection() {
     let limit = w.row_entity("limit");
     w.check(limit, true);
     w.editor.update();
+    w.editor.update();
+    let toggle = w.row_entity("limit");
+    let value_row = w.row_entity("limit.0");
+    assert_eq!(
+        w.world()
+            .get_component_for_entity::<ChildOf>(toggle)
+            .map(ChildOf::parent),
+        Some(value_row),
+        "an option's checkbox sits in the row of its one value"
+    );
     let mips = w.row_entity("mips");
     w.check(mips, true);
     w.editor.update();

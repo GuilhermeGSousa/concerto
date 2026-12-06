@@ -969,6 +969,7 @@ dependencies = [
  "anyhow",
  "bincode",
  "concerto-app",
+ "concerto-asset-format",
  "concerto-ecs",
  "concerto-foundation",
  "concerto-mesh",
@@ -1048,9 +1049,20 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bincode",
+ "concerto-asset-format-macros",
+ "proptest",
  "serde",
  "toml",
  "uuid",
+]
+
+[[package]]
+name = "concerto-asset-format-macros"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -1072,6 +1084,7 @@ dependencies = [
  "anyhow",
  "bincode",
  "concerto-app",
+ "concerto-asset-format",
  "concerto-asset-import",
  "concerto-ecs",
  "concerto-foundation",
@@ -1091,6 +1104,7 @@ dependencies = [
  "concerto",
  "concerto-animation",
  "concerto-app",
+ "concerto-asset-format",
  "concerto-color",
  "concerto-ecs",
  "concerto-foundation",
@@ -1101,7 +1115,6 @@ dependencies = [
  "concerto-window",
  "criterion",
  "glam 0.33.12",
- "serde",
  "uuid",
 ]
 
@@ -1379,6 +1392,7 @@ version = "0.1.0"
 dependencies = [
  "bincode",
  "bytemuck",
+ "concerto-asset-format",
  "concerto-ecs",
  "concerto-foundation",
  "concerto-name",
@@ -1397,6 +1411,7 @@ dependencies = [
  "bincode",
  "concerto-animation",
  "concerto-app",
+ "concerto-asset-format",
  "concerto-ecs",
  "concerto-foundation",
  "concerto-mesh",
@@ -1481,6 +1496,7 @@ dependencies = [
  "anyhow",
  "bincode",
  "concerto-app",
+ "concerto-asset-format",
  "concerto-ecs",
  "concerto-foundation",
  "concerto-mesh",
@@ -1657,6 +1673,7 @@ dependencies = [
  "bincode",
  "concerto-animation",
  "concerto-app",
+ "concerto-asset-format",
  "concerto-ecs",
  "concerto-foundation",
  "concerto-mesh",
@@ -1740,6 +1757,7 @@ dependencies = [
  "bitflags 2.13.2",
  "bytemuck",
  "concerto-app",
+ "concerto-asset-format",
  "concerto-asset-import",
  "concerto-color",
  "concerto-ecs",
@@ -1782,6 +1800,7 @@ dependencies = [
  "anyhow",
  "bincode",
  "concerto-app",
+ "concerto-asset-format",
  "concerto-ecs",
  "concerto-foundation",
  "concerto-mesh",

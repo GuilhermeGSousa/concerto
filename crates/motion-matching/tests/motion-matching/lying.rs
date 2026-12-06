@@ -153,10 +153,10 @@ proptest! {
         let clip = lying_clip();
         let database = lying_database();
         let frame = frame.index(database.frame_count().unwrap());
-        let (_, time) = database.clip_time(frame).unwrap();
+        let time = database.clip_time(frame).unwrap().seconds;
         let models: Vec<_> = (0..database.frame_count().unwrap())
             .map(|frame| {
-                let time = database.clip_time(frame).unwrap().1;
+                let time = database.clip_time(frame).unwrap().seconds;
                 model_pose(&skeleton, &sample_pose(&skeleton, &clip, time))
             })
             .collect();

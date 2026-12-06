@@ -1,10 +1,10 @@
+use concerto_asset_format::Tagged;
 use concerto_foundation::assets::{Asset, CreatableAsset, LoadableAsset, handle::AssetHandle};
 use concerto_mesh::{JointName, ReflectSkeletonSource, Skeleton, SkeletonSource};
 use concerto_reflect::Reflect;
-use serde::{Deserialize, Serialize};
 
 /// Bones an overlay is laid over, by branch, with the skeleton the editor offers bones from.
-#[derive(Clone, Debug, Default, PartialEq, Reflect, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Reflect, Tagged)]
 #[reflect(SkeletonSource)]
 pub struct BoneMask {
     /// The skeleton the editor offers bones from; the mask applies to any skeleton by bone name.
@@ -107,7 +107,7 @@ impl BoneMask {
 }
 
 impl Asset for BoneMask {
-    const FORMAT_VERSION: u32 = 1;
+    const VERSION: u32 = 1;
 
     fn name() -> &'static str {
         "BoneMask"
@@ -129,7 +129,7 @@ impl SkeletonSource for BoneMask {
 }
 
 /// One entry of a mask: a bone, the weight it gives, how many levels the weight ramps in over, and whether it covers the bone's descendants.
-#[derive(Clone, Debug, PartialEq, Reflect, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Reflect, Tagged)]
 pub struct BoneMaskBranch {
     /// The bone the branch starts at, by name.
     pub bone: JointName,

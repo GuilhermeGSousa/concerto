@@ -1,10 +1,5 @@
-use std::path::Path;
-
 use concerto_animation::clip::{AnimationChanelOutput, AnimationChannel, AnimationClip};
-use concerto_foundation::assets::content::{
-    check_encoding, decode_content_asset, ContentAssetHeader,
-};
-use concerto_foundation::assets::{handle::AssetHandle, Asset, AssetId};
+use concerto_foundation::assets::{handle::AssetHandle, AssetId};
 use concerto_mesh::{JointPose, Skeleton};
 use concerto_motion_matching::{
     FeatureChannel, FeatureChannelData, FrameContext, JointAxis, MirrorAxis, MotionDatabase,
@@ -14,10 +9,6 @@ use concerto_motion_matching::{
 use concerto_reflect::Reflect;
 use glam::{Mat4, Vec3};
 use uuid::Uuid;
-
-fn encoding_dir() -> &'static Path {
-    Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/encoding"))
-}
 
 fn skeleton() -> Skeleton {
     Skeleton::new(
@@ -94,15 +85,15 @@ fn encoded_definition() -> MotionDatabase {
         entries: vec![
             MotionEntry {
                 clip: AssetHandle::weak(AssetId::from_path("content/hero/walk.gasset")),
-                range: None,
+                ranges: Vec::new(),
                 mirrored: false,
             },
             MotionEntry {
                 clip: AssetHandle::weak(AssetId::from_path("content/hero/run.gasset")),
-                range: Some(TimeRange {
+                ranges: vec![TimeRange {
                     start: 0.5,
                     end: 1.5,
-                }),
+                }],
                 mirrored: true,
             },
         ],
@@ -126,72 +117,14 @@ fn encoded_definition() -> MotionDatabase {
 }
 
 #[test]
-fn database_encoding_matches_its_fixture_and_decodes_back() {
-    let definition = encoded_definition();
-    check_encoding(&definition, encoding_dir());
-
-    let bytes = bincode::serialize(&definition).unwrap();
-    let decoded: MotionDatabase = bincode::deserialize(&bytes).unwrap();
-
-    assert_eq!(decoded, definition);
-}
-
-#[test]
 fn a_baked_database_encodes_as_its_definition() {
     let first = walk_clip(2.0);
     let second = walk_clip(2.0);
     let database = baked(encoded_definition(), &[&first, &second]);
     assert!(database.is_baked());
 
-    check_encoding(&database, encoding_dir());
-}
-
-fn content_asset(kind: &str, version: u32, fixture: &str) -> Vec<u8> {
-    let payload = std::fs::read(encoding_dir().join(fixture)).unwrap();
-    let header = ContentAssetHeader {
-        asset_id: AssetId::new(),
-        references: Vec::new(),
-        kind: kind.into(),
-        kind_version: version,
-        provenance: None,
-        uncooked: None,
-        derived: None,
-        embedded: Vec::new(),
-    };
-    header.write(&payload).unwrap()
-}
-
-struct OlderVersion {
-    name: &'static str,
-    version: u32,
-    fixture: &'static str,
-    decodes_as: Option<MotionDatabase>,
-}
-
-#[test]
-fn an_older_definition_migrates_and_an_old_bake_is_rejected() {
-    let rows = [
-        OlderVersion {
-            name: "a version 2 bake",
-            version: 2,
-            fixture: "MotionDatabase.v2.bin",
-            decodes_as: None,
-        },
-        OlderVersion {
-            name: "a version 3 definition, facing along an axis",
-            version: 3,
-            fixture: "MotionDatabase.v3.bin",
-            decodes_as: Some(encoded_definition()),
-        },
-    ];
-
-    for row in rows {
-        let bytes = content_asset(MotionDatabase::name(), row.version, row.fixture);
-
-        let decoded = decode_content_asset::<MotionDatabase>(&bytes)
-            .ok()
-            .map(|(_, database)| database);
-
-        assert_eq!(decoded, row.decodes_as, "{}", row.name);
-    }
+    assert_eq!(
+        bincode::serialize(&database).unwrap(),
+        bincode::serialize(&encoded_definition()).unwrap()
+    );
 }
