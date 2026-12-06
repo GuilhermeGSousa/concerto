@@ -3,7 +3,7 @@
 "crates/animation-editor" = 24
 "crates/app" = 18
 "crates/asset-build" = 4
-"crates/asset-format" = 6
+"crates/asset-format" = 8
 "crates/asset-import" = 2
 "crates/audio" = 4
 "crates/bvh" = 9

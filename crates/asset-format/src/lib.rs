@@ -1,9 +1,13 @@
 //! Shared persistent asset identity and binary framing, independent of the engine.
+pub mod tagged;
+
 use anyhow::{bail, Context};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
+
+pub use concerto_asset_format_macros::Tagged;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 /// The persistent identity of an asset, a UUID that stays the same when its file is moved or

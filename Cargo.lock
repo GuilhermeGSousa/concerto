@@ -1048,9 +1048,20 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bincode",
+ "concerto-asset-format-macros",
+ "proptest",
  "serde",
  "toml",
  "uuid",
+]
+
+[[package]]
+name = "concerto-asset-format-macros"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]
