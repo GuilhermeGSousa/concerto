@@ -504,10 +504,9 @@ fn typed_settings_reach_their_sidecar_and_texture_settings_survive_reimports() {
 
     let path = root.join(&normal_entry.address);
     let file = std::fs::read(&path).expect("read");
-    let (mut header, payload) = ContentAssetHeader::read(&file).expect("content asset");
-    header.kind_version = 1;
+    let (mut header, _) = ContentAssetHeader::read(&file).expect("content asset");
     header.uncooked = None;
-    std::fs::write(&path, header.write(payload).expect("encode")).expect("write");
+    std::fs::write(&path, header.write(b"not a texture").expect("encode")).expect("write");
     let third = import_source_into(
         &gltf,
         "assets/materials.gltf",
@@ -515,7 +514,7 @@ fn typed_settings_reach_their_sidecar_and_texture_settings_survive_reimports() {
         &config(),
         ImportSettings::default(),
     )
-    .expect("an old texture version re-imports");
+    .expect("a texture that does not decode re-imports");
     let normal = imported_texture(root, &third, "texture/1_linear").texture;
     assert_eq!(normal.settings, TextureSettings::default());
 
