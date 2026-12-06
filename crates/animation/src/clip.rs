@@ -662,6 +662,11 @@ impl Default for AnimationClip {
     }
 }
 
+#[derive(Tagged)]
+struct StoredAdditive {
+    additive: Additive,
+}
+
 impl Asset for AnimationClip {
     fn name() -> &'static str {
         "AnimationClip"
@@ -1083,19 +1088,10 @@ impl DerivedData for AnimationClip {
         !matches!(self.additive, Additive::None)
     }
 
-    fn file_is_derived(header: &ContentAssetHeader, payload: &[u8]) -> anyhow::Result<bool> {
-        if header.kind_version < 3 {
-            return Ok(false);
-        }
-        anyhow::ensure!(
-            header.kind_version <= Self::VERSION,
-            "AnimationClip payload is version {}, newer than this build's version {}",
-            header.kind_version,
-            Self::VERSION
-        );
-        let additive: Additive = bincode::deserialize(payload)
+    fn file_is_derived(_header: &ContentAssetHeader, payload: &[u8]) -> anyhow::Result<bool> {
+        let stored: StoredAdditive = bincode::deserialize(payload)
             .context("failed to read whether an AnimationClip is additive")?;
-        Ok(!matches!(additive, Additive::None))
+        Ok(!matches!(stored.additive, Additive::None))
     }
 
     fn derived_inputs(&self) -> Vec<AssetId> {
