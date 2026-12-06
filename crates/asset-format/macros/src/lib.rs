@@ -121,109 +121,129 @@ impl TaggedField {
     }
 }
 
+struct Codec {
+    write: Tokens,
+    read: Tokens,
+}
+
+impl Codec {
+    fn of_struct(root: &Tokens, owner: &str, named: &syn::FieldsNamed) -> syn::Result<Self> {
+        let fields = TaggedField::all(&Fields::Named(named.clone()))?;
+        let idents: Vec<_> = named.named.iter().map(|field| &field.ident).collect();
+        let writes = fields
+            .iter()
+            .zip(&idents)
+            .filter(|(field, _)| field.written())
+            .map(|(field, ident)| {
+                let field_name = &field.name;
+                quote! { .field(#field_name, &self.#ident) }
+            });
+        let reads = fields.iter().zip(&idents).map(|(field, ident)| {
+            let read = field.read();
+            quote! { #ident: #read }
+        });
+        Ok(Self {
+            write: quote! {
+                #root::FieldWriter::new(#owner) #(#writes)* .finish(serializer)
+            },
+            read: quote! {
+                let fields = #root::FieldReader::read(#owner, deserializer)?;
+                (|| -> ::core::result::Result<Self, #root::TaggedError> {
+                    ::core::result::Result::Ok(Self { #(#reads),* })
+                })()
+            },
+        })
+    }
+
+    fn of_variant(root: &Tokens, owner: &str, variant: &syn::Variant) -> syn::Result<Self> {
+        let ident = &variant.ident;
+        let variant_name = ident.to_string();
+        let tags = Tags::parse(&variant.attrs)?;
+        let aliases = &tags.aliases;
+        let fields = TaggedField::all(&variant.fields)?;
+        let bindings: Vec<_> = (0..fields.len())
+            .map(|index| format_ident!("field_{index}"))
+            .collect();
+        let writes = fields
+            .iter()
+            .zip(&bindings)
+            .filter(|(field, _)| field.written())
+            .map(|(field, binding)| {
+                let field_name = &field.name;
+                quote! { .field(#field_name, #binding) }
+            });
+        let reads = fields.iter().map(TaggedField::read);
+        let (pattern, build) = match &variant.fields {
+            Fields::Unit => (quote! {}, quote! {}),
+            Fields::Unnamed(_) => (quote! { ( #(#bindings),* ) }, quote! { ( #(#reads),* ) }),
+            Fields::Named(named) => {
+                let idents: Vec<_> = named.named.iter().map(|field| &field.ident).collect();
+                (
+                    quote! { { #(#idents: #bindings),* } },
+                    quote! { { #(#idents: #reads),* } },
+                )
+            }
+        };
+        Ok(Self {
+            write: quote! {
+                #[allow(unused_variables)]
+                Self::#ident #pattern => #root::FieldWriter::new(#owner)
+                    #(#writes)*
+                    .finish_variant(#variant_name, serializer)
+            },
+            read: quote! {
+                #variant_name #(| #aliases)* => ::core::result::Result::Ok(Self::#ident #build)
+            },
+        })
+    }
+
+    fn of_enum(root: &Tokens, owner: &str, data: &syn::DataEnum) -> syn::Result<Self> {
+        let arms = data
+            .variants
+            .iter()
+            .map(|variant| Self::of_variant(root, owner, variant))
+            .collect::<syn::Result<Vec<_>>>()?;
+        let write_arms = arms.iter().map(|arm| &arm.write);
+        let read_arms = arms.iter().map(|arm| &arm.read);
+        Ok(Self {
+            write: quote! { match self { #(#write_arms),* } },
+            read: quote! {
+                let variant = #root::FieldReader::read_variant(#owner, deserializer)?;
+                let fields = variant.fields;
+                (|| -> ::core::result::Result<Self, #root::TaggedError> {
+                    match variant.name.as_str() {
+                        #(#read_arms,)*
+                        other => ::core::result::Result::Err(fields.unknown_variant(other)),
+                    }
+                })()
+            },
+        })
+    }
+
+    fn of(root: &Tokens, input: &DeriveInput) -> syn::Result<Self> {
+        let name = &input.ident;
+        let owner = name.to_string();
+        match &input.data {
+            Data::Struct(data) => match &data.fields {
+                Fields::Named(named) => Self::of_struct(root, &owner, named),
+                _ => Err(syn::Error::new_spanned(
+                    name,
+                    "Tagged needs a struct with named fields; a tuple struct stays on serde's derives",
+                )),
+            },
+            Data::Enum(data) => Self::of_enum(root, &owner, data),
+            Data::Union(_) => Err(syn::Error::new_spanned(
+                name,
+                "Tagged does not support unions",
+            )),
+        }
+    }
+}
+
 fn expand(input: &DeriveInput) -> syn::Result<Tokens> {
     let root = quote! { ::concerto_asset_format::tagged };
     let name = &input.ident;
-    let owner = name.to_string();
-    let (write, read) = match &input.data {
-        Data::Struct(data) => {
-            let Fields::Named(named) = &data.fields else {
-                return Err(syn::Error::new_spanned(
-                    name,
-                    "Tagged needs a struct with named fields; a tuple struct stays on serde's derives",
-                ));
-            };
-            let fields = TaggedField::all(&data.fields)?;
-            let idents: Vec<_> = named.named.iter().map(|field| &field.ident).collect();
-            let writes = fields
-                .iter()
-                .zip(&idents)
-                .filter(|(field, _)| field.written())
-                .map(|(field, ident)| {
-                    let field_name = &field.name;
-                    quote! { .field(#field_name, &self.#ident) }
-                });
-            let reads = fields.iter().zip(&idents).map(|(field, ident)| {
-                let read = field.read();
-                quote! { #ident: #read }
-            });
-            (
-                quote! {
-                    #root::FieldWriter::new(#owner) #(#writes)* .finish(serializer)
-                },
-                quote! {
-                    let fields = #root::FieldReader::read(#owner, deserializer)?;
-                    (|| -> ::core::result::Result<Self, #root::TaggedError> {
-                        ::core::result::Result::Ok(Self { #(#reads),* })
-                    })()
-                },
-            )
-        }
-        Data::Enum(data) => {
-            let mut write_arms = Vec::new();
-            let mut read_arms = Vec::new();
-            for variant in &data.variants {
-                let ident = &variant.ident;
-                let variant_name = ident.to_string();
-                let tags = Tags::parse(&variant.attrs)?;
-                let aliases = &tags.aliases;
-                let fields = TaggedField::all(&variant.fields)?;
-                let bindings: Vec<_> = (0..fields.len())
-                    .map(|index| format_ident!("field_{index}"))
-                    .collect();
-                let writes = fields
-                    .iter()
-                    .zip(&bindings)
-                    .filter(|(field, _)| field.written())
-                    .map(|(field, binding)| {
-                        let field_name = &field.name;
-                        quote! { .field(#field_name, #binding) }
-                    });
-                let reads = fields.iter().map(|field| field.read());
-                let (pattern, build) = match &variant.fields {
-                    Fields::Unit => (quote! {}, quote! {}),
-                    Fields::Unnamed(_) => {
-                        (quote! { ( #(#bindings),* ) }, quote! { ( #(#reads),* ) })
-                    }
-                    Fields::Named(named) => {
-                        let idents: Vec<_> = named.named.iter().map(|field| &field.ident).collect();
-                        (
-                            quote! { { #(#idents: #bindings),* } },
-                            quote! { { #(#idents: #reads),* } },
-                        )
-                    }
-                };
-                write_arms.push(quote! {
-                    #[allow(unused_variables)]
-                    Self::#ident #pattern => #root::FieldWriter::new(#owner)
-                        #(#writes)*
-                        .finish_variant(#variant_name, serializer)
-                });
-                read_arms.push(quote! {
-                    #variant_name #(| #aliases)* => ::core::result::Result::Ok(Self::#ident #build)
-                });
-            }
-            (
-                quote! { match self { #(#write_arms),* } },
-                quote! {
-                    let variant = #root::FieldReader::read_variant(#owner, deserializer)?;
-                    let fields = variant.fields;
-                    (|| -> ::core::result::Result<Self, #root::TaggedError> {
-                        match variant.name.as_str() {
-                            #(#read_arms,)*
-                            other => ::core::result::Result::Err(fields.unknown_variant(other)),
-                        }
-                    })()
-                },
-            )
-        }
-        Data::Union(_) => {
-            return Err(syn::Error::new_spanned(
-                name,
-                "Tagged does not support unions",
-            ));
-        }
-    };
+    let Codec { write, read } = Codec::of(&root, input)?;
 
     let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
     let mut de_generics = input.generics.clone();
