@@ -1,3 +1,4 @@
+use concerto_asset_format::Tagged;
 use std::fmt;
 
 use concerto_reflect::{Reflect, ReflectDefault};
@@ -93,7 +94,7 @@ pub struct NavPolygon {
 /// The agent a navmesh is baked for, and the resolution it is baked at.
 ///
 /// Lengths are in metres and `max_slope` is in degrees.
-#[derive(Reflect, Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Reflect, Clone, Debug, PartialEq, Tagged)]
 #[reflect(Default)]
 pub struct NavMeshSettings {
     /// How far the mesh keeps from walls and edges.

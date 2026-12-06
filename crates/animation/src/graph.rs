@@ -357,11 +357,11 @@ impl std::error::Error for ConnectError {}
 /// Each node's inputs are its children, and a node is the input of at most one other node. A
 /// graph is built in code with [`Self::add_node`] and [`AnimationNodeContext`], or loaded as an
 /// asset, whose nodes are made live on load.
-#[derive(Asset, serde::Serialize, serde::Deserialize)]
+#[derive(Asset, concerto_asset_format::Tagged)]
 pub struct AnimationGraph {
     nodes: AnimationDirectedGraph,
     result_node: AnimationNodeIndex,
-    #[serde(skip)]
+    #[tagged(skip)]
     load_warnings: Vec<ValueWarning>,
 }
 

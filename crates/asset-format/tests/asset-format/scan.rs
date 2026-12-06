@@ -64,7 +64,6 @@ fn scanning_a_tree_lists_every_file_of_the_extension_relative_to_the_base() {
                 id: idle,
                 address: "content/hero/anim/idle.gasset".into(),
                 kind: "AnimationClip".into(),
-                kind_version: Some(1),
                 provenance: None,
                 embedded_in: None,
             },
@@ -72,7 +71,6 @@ fn scanning_a_tree_lists_every_file_of_the_extension_relative_to_the_base() {
                 id: body,
                 address: "content/hero/mesh_Body.gasset".into(),
                 kind: "Mesh".into(),
-                kind_version: Some(1),
                 provenance,
                 embedded_in: None,
             },
@@ -83,14 +81,13 @@ fn scanning_a_tree_lists_every_file_of_the_extension_relative_to_the_base() {
 }
 
 #[test]
-fn the_registry_text_round_trips_without_the_kind_version() {
+fn the_registry_text_round_trips() {
     let host = AssetId::new();
     let entries = vec![
         ScannedEntry {
             id: AssetId::new(),
             address: "content/a.gasset".into(),
             kind: "Mesh".into(),
-            kind_version: None,
             provenance: None,
             embedded_in: None,
         },
@@ -98,7 +95,6 @@ fn the_registry_text_round_trips_without_the_kind_version() {
             id: host,
             address: "content/quoted \"b\".gasset".into(),
             kind: "Scene".into(),
-            kind_version: Some(3),
             provenance: None,
             embedded_in: None,
         },
@@ -106,7 +102,6 @@ fn the_registry_text_round_trips_without_the_kind_version() {
             id: AssetId::new(),
             address: "content/quoted \"b\".gasset".into(),
             kind: "Mesh".into(),
-            kind_version: None,
             provenance: None,
             embedded_in: Some(EmbeddedIn {
                 host,
@@ -117,7 +112,6 @@ fn the_registry_text_round_trips_without_the_kind_version() {
             id: AssetId::new(),
             address: "content/quoted \"b\".gasset".into(),
             kind: "Mesh".into(),
-            kind_version: None,
             provenance: None,
             embedded_in: Some(EmbeddedIn {
                 host,
@@ -130,7 +124,6 @@ fn the_registry_text_round_trips_without_the_kind_version() {
     let mut parsed = ScannedEntry::parse_registry(&text).expect("parses");
     parsed.sort_by_key(|entry| entry.id);
     let mut expected = entries;
-    expected[1].kind_version = None;
     expected.sort_by_key(|entry| entry.id);
     assert_eq!(parsed, expected);
 }
@@ -144,7 +137,6 @@ fn writing_the_registry_drops_provenance_and_orders_by_id() {
             id: ids[1],
             address: "content/b.gasset".into(),
             kind: "Mesh".into(),
-            kind_version: None,
             provenance: Some(ImportProvenance {
                 source: "assets/b.glb".into(),
                 sub_asset: "b".into(),
@@ -155,7 +147,6 @@ fn writing_the_registry_drops_provenance_and_orders_by_id() {
             id: ids[0],
             address: "content/a.gasset".into(),
             kind: "Mesh".into(),
-            kind_version: None,
             provenance: None,
             embedded_in: None,
         },

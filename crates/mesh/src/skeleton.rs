@@ -1,3 +1,4 @@
+use concerto_asset_format::Tagged;
 use concerto_ecs::{
     component::scene::SceneEntityRef,
     reflect::{ReflectComponent, ReflectSceneComponent},
@@ -125,7 +126,7 @@ impl JsonLeaf for JointName {
 /// Bone hierarchy, names, rest pose and bind data.
 ///
 /// Every slice has one entry per bone, and each bone's parent comes before it.
-#[derive(Asset, Serialize, Deserialize)]
+#[derive(Asset, Tagged)]
 pub struct Skeleton {
     /// The matrix from mesh space to each bone's space in the bind pose.
     pub inverse_bindposes: Box<[Mat4]>,

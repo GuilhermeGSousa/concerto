@@ -323,7 +323,6 @@ impl Editing {
             id: AssetId::new(),
             address: format!("{}.gasset", A::name()),
             kind: A::name().into(),
-            kind_version: None,
             provenance: Some(ImportProvenance {
                 source: "fixture".into(),
                 sub_asset: A::name().into(),
@@ -660,7 +659,6 @@ fn a_values_list_asset_and_enum_rows_edit_it() {
         id: AssetId::new(),
         address: "content/cube.gasset".into(),
         kind: Mesh::name().into(),
-        kind_version: None,
         provenance: None,
     };
     w.world()

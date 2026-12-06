@@ -20,7 +20,7 @@ pub struct EmittedSubAsset {
     pub asset_id: AssetId,
     /// The asset kind, as `Asset::name` gives it.
     pub type_name: &'static str,
-    /// The `Asset::FORMAT_VERSION` the payload was written with.
+    /// The `Asset::VERSION` the payload was written with.
     pub kind_version: u32,
     /// The bincode-serialized asset.
     pub bytes: Vec<u8>,
@@ -218,7 +218,7 @@ impl ImportContext {
             name: name.to_string(),
             asset_id: self.sub_asset_id(name),
             type_name: T::name(),
-            kind_version: T::FORMAT_VERSION,
+            kind_version: T::VERSION,
             bytes,
             uncooked,
             references: value.referenced_sub_assets(),

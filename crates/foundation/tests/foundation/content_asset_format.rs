@@ -56,41 +56,9 @@ fn written_loose(
 }
 
 #[derive(Serialize)]
-struct HeaderV8<'a> {
+struct Framed<'a> {
     format_version: u32,
     header: &'a ContentAssetHeader,
-}
-
-#[derive(Serialize)]
-struct HeaderV5 {
-    format_version: u32,
-    asset_id: AssetId,
-    references: Vec<AssetId>,
-    kind: String,
-    kind_version: u32,
-    provenance: Option<ImportProvenance>,
-}
-
-#[derive(Serialize)]
-struct HeaderV4 {
-    format_version: u32,
-    asset_id: AssetId,
-    references: Vec<AssetId>,
-    kind: String,
-    provenance: Option<ImportProvenance>,
-}
-
-fn version_4_header() -> HeaderV4 {
-    HeaderV4 {
-        format_version: 4,
-        asset_id: AssetId::from_path("content/hero/idle.gasset"),
-        references: vec![AssetId::from_path("content/hero/skeleton.gasset")],
-        kind: "AnimationClip".to_string(),
-        provenance: Some(ImportProvenance {
-            source: "assets/hero.glb".to_string(),
-            sub_asset: "anim/idle".to_string(),
-        }),
-    }
 }
 
 fn framed(header: &impl Serialize, payload: &[u8]) -> Vec<u8> {
@@ -376,8 +344,8 @@ fn host_file_with_sections(
         ..header()
     };
     framed(
-        &HeaderV8 {
-            format_version: 8,
+        &Framed {
+            format_version: 9,
             header: &header,
         },
         body,
@@ -442,8 +410,8 @@ fn a_malformed_directory_is_rejected() {
         Malformed {
             name: "a loose file shorter than its blob and its section",
             bytes: framed(
-                &HeaderV8 {
-                    format_version: 8,
+                &Framed {
+                    format_version: 9,
                     header: &ContentAssetHeader {
                         uncooked: sectioned(4),
                         derived: Some(DerivedSection {
@@ -549,27 +517,22 @@ fn refused(fragments: &[&str]) -> Result<ContentAssetHeader, Vec<String>> {
 }
 
 #[test]
-fn each_reader_reads_versions_4_to_8_and_refuses_anything_else() {
-    let v4 = version_4_header();
-    let v5 = HeaderV5 {
-        format_version: 5,
-        asset_id: AssetId::from_path("content/hero/body.gasset"),
-        references: vec![AssetId::from_path("content/hero/skin.gasset")],
-        kind: "Mesh".to_string(),
-        kind_version: 3,
-        provenance: None,
-    };
+fn each_reader_reads_version_9_and_refuses_anything_else() {
     let written = header().write(b"payload").unwrap();
     let mut no_magic = written.clone();
     no_magic[0] = b'X';
     let version = |format_version: u32| {
-        let mut old = version_4_header();
-        old.format_version = format_version;
-        framed(&old, b"payload")
+        framed(
+            &Framed {
+                format_version,
+                header: &header(),
+            },
+            b"payload",
+        )
     };
     let cases = [
         Read {
-            name: "a version 8 cooked file",
+            name: "a version 9 cooked file",
             bytes: header().write_cooked(b"payload", section(b"blob")).unwrap(),
             expected: Ok(ContentAssetHeader {
                 derived: Some(DerivedSection {
@@ -582,62 +545,15 @@ fn each_reader_reads_versions_4_to_8_and_refuses_anything_else() {
             header_from_file: true,
         },
         Read {
-            name: "the version 7 fixture has no uncooked section",
-            bytes: std::fs::read(fixture_dir().join("content_asset.v7.bin"))
-                .expect("the version 7 fixture"),
-            expected: Ok(ContentAssetHeader {
-                embedded: vec![EmbeddedAsset {
-                    asset_id: AssetId::from_bytes([0x5a; 16]),
-                    references: Vec::new(),
-                    kind: "Mesh".to_string(),
-                    kind_version: 2,
-                    provenance: ImportProvenance {
-                        source: "assets/hero.glb".to_string(),
-                        sub_asset: "mesh/0".to_string(),
-                    },
-                    uncooked: None,
-                    derived: Some(fixture_derived()),
-                    offset: 7,
-                    len: 8,
-                }],
-                ..fixture_host()
-            }),
+            name: "version 8",
+            bytes: version(8),
+            expected: refused(&["version 8", "re-import its source or re-create it"]),
             header_from_file: true,
         },
         Read {
-            name: "a version 5 header has no derived section",
-            bytes: framed(&v5, b"payload"),
-            expected: Ok(ContentAssetHeader {
-                asset_id: v5.asset_id,
-                references: v5.references.clone(),
-                kind: v5.kind.clone(),
-                kind_version: 3,
-                provenance: None,
-                uncooked: None,
-                derived: None,
-                embedded: Vec::new(),
-            }),
-            header_from_file: true,
-        },
-        Read {
-            name: "a version 4 header reads as kind version 1",
-            bytes: framed(&v4, b"payload"),
-            expected: Ok(ContentAssetHeader {
-                asset_id: v4.asset_id,
-                references: v4.references.clone(),
-                kind: v4.kind.clone(),
-                kind_version: 1,
-                provenance: v4.provenance.clone(),
-                uncooked: None,
-                derived: None,
-                embedded: Vec::new(),
-            }),
-            header_from_file: true,
-        },
-        Read {
-            name: "version 9",
-            bytes: version(9),
-            expected: refused(&[]),
+            name: "version 10",
+            bytes: version(10),
+            expected: refused(&["version 10"]),
             header_from_file: true,
         },
         Read {
@@ -732,21 +648,8 @@ fn fixture_host() -> ContentAssetHeader {
 }
 
 #[test]
-fn the_framing_matches_its_fixture_and_the_version_6_fixture_still_reads() {
+fn the_framing_matches_its_fixture() {
     let dir = fixture_dir();
-
-    let version_6 = std::fs::read(dir.join("content_asset.v6.bin")).expect("the version 6 fixture");
-    let parts = ContentAssetParts::read(&version_6).expect("read version 6");
-    assert_eq!(
-        parts.header,
-        ContentAssetHeader {
-            derived: Some(fixture_derived()),
-            ..fixture_header()
-        }
-    );
-    assert_eq!(parts.payload, b"payload");
-    assert_eq!(parts.uncooked, None);
-    assert_eq!(parts.derived_blob, Some(&b"derived"[..]));
 
     let mesh = ContentAssetHeader {
         asset_id: AssetId::from_bytes([0x5a; 16]),
@@ -773,7 +676,7 @@ fn the_framing_matches_its_fixture_and_the_version_6_fixture_still_reads() {
         )
         .expect("write");
 
-    let path = dir.join("content_asset.v8.bin");
+    let path = dir.join("content_asset.v9.bin");
     if std::env::var("CONCERTO_BLESS_ENCODING").as_deref() == Ok("1") {
         std::fs::create_dir_all(dir)
             .unwrap_or_else(|error| panic!("failed to create '{}': {error}", dir.display()));
@@ -783,12 +686,12 @@ fn the_framing_matches_its_fixture_and_the_version_6_fixture_still_reads() {
     }
     let Ok(fixture) = std::fs::read(&path) else {
         panic!(
-            "no encoding fixture for the content asset framing version 8 at {}; run this test with CONCERTO_BLESS_ENCODING=1 to write it",
+            "no encoding fixture for the content asset framing version 9 at {}; run this test with CONCERTO_BLESS_ENCODING=1 to write it",
             path.display()
         );
     };
     assert!(
         fixture == bytes,
-        "the content asset framing changed but CONTENT_FORMAT_VERSION is still 8: raise it to 9 and read version 8 files as before, then run with CONCERTO_BLESS_ENCODING=1"
+        "the content asset framing changed but CONTENT_FORMAT_VERSION is still 9: raise it, since files written before the change no longer read, then run with CONCERTO_BLESS_ENCODING=1"
     );
 }

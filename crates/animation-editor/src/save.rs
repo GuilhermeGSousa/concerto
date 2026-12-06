@@ -190,7 +190,7 @@ mod tests {
             asset_id: AssetId::new(),
             references: Vec::new(),
             kind: AnimationClip::name().to_owned(),
-            kind_version: AnimationClip::FORMAT_VERSION,
+            kind_version: AnimationClip::VERSION,
             provenance: provenance.clone(),
             uncooked: None,
             derived: None,
@@ -205,7 +205,6 @@ mod tests {
             id: header.asset_id,
             address: address.to_owned(),
             kind: header.kind,
-            kind_version: Some(header.kind_version),
             provenance,
         };
         f.world

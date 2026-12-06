@@ -2,10 +2,8 @@
 //! asset, and the status line.
 use concerto_app::{App, Plugin, schedule_groups::Update};
 use concerto_ecs::{
-    Event, IntoSystemConfig, Res, ResMut, Resource, World,
+    Event, IntoSystemConfig, Res, ResMut, Resource,
     events::{event_reader::EventReader, event_writer::EventWriter},
-    system::input::SystemLocal,
-    world::FromWorld,
 };
 use concerto_foundation::assets::{
     Asset, AssetId, asset_server::AssetServer, derived::DerivedDataCache, registry::AssetRegistry,
@@ -13,7 +11,7 @@ use concerto_foundation::assets::{
 use concerto_import::config::ContentConfig;
 use concerto_scene::scene::Scene;
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::VecDeque,
     path::{Path, PathBuf},
     thread::JoinHandle,
 };
@@ -147,91 +145,7 @@ impl Plugin for ProjectPlugin {
             .register_event::<ProjectOpenFailed>()
             .register_event::<AssetsWritten>()
             .add_system(Update, process_commands)
-            .add_system(Update, open_project_scene.after(process_commands))
-            .add_system(Update, report_outdated_content);
-    }
-}
-
-/// Content assets of one kind whose header is at a type version other than this build's.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OutdatedContent {
-    /// The asset kind.
-    pub kind: String,
-    /// The kind version the files' headers carry.
-    pub file_version: u32,
-    /// The kind version this build writes.
-    pub current: u32,
-    /// How many assets carry `file_version`.
-    pub count: usize,
-}
-
-/// Groups `registry`'s entries whose `kind_version` differs from `current(kind)`, by kind then file version.
-pub fn outdated_content(
-    registry: &AssetRegistry,
-    current: impl Fn(&str) -> Option<u32>,
-) -> Vec<OutdatedContent> {
-    let mut groups = BTreeMap::<(&str, u32), (u32, usize)>::new();
-    for entry in registry.iter() {
-        let Some(file_version) = entry.kind_version else {
-            continue;
-        };
-        let Some(current) = current(&entry.kind) else {
-            continue;
-        };
-        if file_version != current {
-            groups
-                .entry((&entry.kind, file_version))
-                .or_insert((current, 0))
-                .1 += 1;
-        }
-    }
-    groups
-        .into_iter()
-        .map(|((kind, file_version), (current, count))| OutdatedContent {
-            kind: kind.into(),
-            file_version,
-            current,
-            count,
-        })
-        .collect()
-}
-
-#[derive(Default)]
-struct ReportedRoot(Option<PathBuf>);
-
-impl FromWorld for ReportedRoot {
-    fn from_world(_world: &World) -> Self {
-        Self::default()
-    }
-}
-
-fn report_outdated_content(
-    server: crate::hosted::EditWorld<Res<AssetServer>>,
-    registry: Res<AssetRegistry>,
-    mut state: ResMut<ProjectState>,
-    mut reported: SystemLocal<ReportedRoot>,
-) {
-    let Some(root) = state.project.as_ref().map(|project| &project.root) else {
-        return;
-    };
-    if reported.0.as_ref() == Some(root) {
-        return;
-    }
-    reported.0 = Some(root.clone());
-    let outdated = outdated_content(&registry, |kind| server.format_version(kind));
-    for group in &outdated {
-        log::warn!(
-            "{} {} content assets are at version {}; this build's {} is version {}. Loading migrates or rejects them; see docs/asset-importing.md",
-            group.count,
-            group.kind,
-            group.file_version,
-            group.kind,
-            group.current
-        );
-    }
-    let total: usize = outdated.iter().map(|group| group.count).sum();
-    if total > 0 {
-        state.status = format!("{total} content assets are outdated; see the log");
+            .add_system(Update, open_project_scene.after(process_commands));
     }
 }
 
@@ -379,7 +293,6 @@ fn process_commands(
 mod tests {
     use super::*;
     use concerto_foundation::assets::content::{ContentAssetHeader, ImportProvenance};
-    use concerto_foundation::assets::{Asset, registry::AssetEntry};
     #[test]
     fn an_opened_project_lists_its_assets_without_writing_a_registry_and_is_reported_once() {
         let dir = tempfile::tempdir().unwrap();
@@ -642,73 +555,5 @@ mod tests {
         open(&mut world);
         assert!(!world.get_resource::<UnsavedGuard>().unwrap().asking());
         assert!(world.get_resource::<ProjectState>().unwrap().busy());
-    }
-
-    fn versioned(kind: &str, kind_version: Option<u32>) -> AssetEntry {
-        AssetEntry {
-            embedded_in: None,
-            id: AssetId::new(),
-            address: format!("content/{:?}.gasset", AssetId::new()),
-            kind: kind.into(),
-            kind_version,
-            provenance: None,
-        }
-    }
-
-    #[derive(serde::Serialize, serde::Deserialize)]
-    struct Versioned;
-
-    impl Asset for Versioned {
-        const FORMAT_VERSION: u32 = 2;
-
-        fn name() -> &'static str {
-            "Versioned"
-        }
-    }
-
-    fn versioned_recipe(app: &mut App) {
-        crate::hosted::testing::scene_recipe(app);
-        app.register_asset::<Versioned>();
-    }
-
-    #[test]
-    fn a_project_with_outdated_content_is_reported_once_when_its_first_scene_opens() {
-        use crate::{asset_editor::AssetEditorCommand, hosted::testing::SceneFixture};
-        use concerto_ecs::{IntoSystem, System};
-
-        let mut f = SceneFixture::new();
-        f.world
-            .get_resource_mut::<crate::scene::SceneRecipe>()
-            .unwrap()
-            .recipe = versioned_recipe;
-        f.add_to_project(&versioned(Versioned::name(), Some(1)));
-        let mut report = report_outdated_content.into_system();
-        report.initialize(&mut f.world);
-        f.world
-            .get_resource_mut::<ProjectState>()
-            .unwrap()
-            .status
-            .clear();
-
-        report.run_and_apply((), &mut f.world);
-        assert_eq!(status(&f.world), "");
-
-        let document = f.open();
-        report.run_and_apply((), &mut f.world);
-        assert_eq!(
-            status(&f.world),
-            "1 content assets are outdated; see the log"
-        );
-
-        f.world
-            .get_resource_mut::<ProjectState>()
-            .unwrap()
-            .status
-            .clear();
-        f.command(AssetEditorCommand::Close(document));
-        f.frames_until_idle();
-        f.open();
-        report.run_and_apply((), &mut f.world);
-        assert_eq!(status(&f.world), "");
     }
 }

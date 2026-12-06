@@ -23,7 +23,7 @@ A test earns its place when all four hold:
 
 | Kind | Where | Shape |
 |---|---|---|
-| Invariant | `ecs`, scheduling, change detection, `reflect`, asset encodings | Small and dense. Encodings get a round trip and a committed fixture. |
+| Invariant | `ecs`, scheduling, change detection, `reflect`, asset encodings | Small and dense. The tagged form, the file header and the reflected glam leaves each get a round trip and committed bytes; an asset type gets none of its own, since its fields are stored by name. |
 | Algorithm | animation, retargeting, motion matching, navigation, BVH, layout | One table-driven test per function's edge cases. A property test with `proptest` where a law exists: a round trip is identity, an incremental result equals a fresh one, an output stays in range. |
 | Feature scenario | each plugin, the editor most of all | Build an `App`, drive it through its signals, events or MCP tools, assert on what a user or agent sees: world state, saved files, events, a tool's reply. One scenario per feature, with as many assertions as the feature has outcomes. |
 | Widget | `concerto-ui` and the editor's reusable widgets | Only what nothing above can express: focus, drag, text entry, hit testing, scrolling. |

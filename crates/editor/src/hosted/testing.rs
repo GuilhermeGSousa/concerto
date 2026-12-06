@@ -310,7 +310,6 @@ pub fn scene_entry(name: &str) -> AssetEntry {
         id: AssetId::new(),
         address: format!("{name}.gasset"),
         kind: Scene::name().into(),
-        kind_version: None,
         provenance: None,
     }
 }
@@ -343,7 +342,7 @@ pub fn write_scene_file(root: &std::path::Path, asset: &AssetEntry, nodes: &[&st
         asset_id: asset.id,
         references: vec![],
         kind: Scene::name().into(),
-        kind_version: Scene::FORMAT_VERSION,
+        kind_version: Scene::VERSION,
         provenance: asset.provenance.clone(),
         uncooked: None,
         derived: None,
@@ -564,7 +563,6 @@ impl SceneFixture {
             id: AssetId::new(),
             address: format!("{kind}.gasset"),
             kind: kind.into(),
-            kind_version: None,
             provenance: Some(ImportProvenance {
                 source: "fixture".into(),
                 sub_asset: kind.into(),

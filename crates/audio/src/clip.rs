@@ -1,15 +1,15 @@
+use concerto_asset_format::Tagged;
 use std::io::Cursor;
 use std::time::Duration;
 
 use concerto_foundation::assets::{Asset, LoadableAsset, asset_server::AssetLoadContext};
 use kira::sound::static_sound::StaticSoundData;
-use serde::{Deserialize, Serialize};
 
 /// A sound decoded at load and ready to play; imported from `.ogg` and `.wav`.
-#[derive(Serialize, Deserialize)]
+#[derive(Tagged)]
 pub struct AudioClip {
     bytes: Vec<u8>,
-    #[serde(skip)]
+    #[tagged(skip)]
     sound: Option<StaticSoundData>,
 }
 

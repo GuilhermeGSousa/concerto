@@ -1,10 +1,5 @@
-use std::path::Path;
-
 use concerto_animation::clip::{AnimationChanelOutput, AnimationChannel, AnimationClip};
-use concerto_foundation::assets::content::{
-    check_encoding, decode_content_asset, ContentAssetHeader,
-};
-use concerto_foundation::assets::{handle::AssetHandle, Asset, AssetId};
+use concerto_foundation::assets::{handle::AssetHandle, AssetId};
 use concerto_mesh::{JointPose, Skeleton};
 use concerto_motion_matching::{
     FeatureChannel, FeatureChannelData, FrameContext, JointAxis, MirrorAxis, MotionDatabase,
@@ -13,10 +8,6 @@ use concerto_motion_matching::{
 use concerto_reflect::Reflect;
 use glam::{Mat4, Vec3};
 use uuid::Uuid;
-
-fn encoding_dir() -> &'static Path {
-    Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/encoding"))
-}
 
 fn skeleton() -> Skeleton {
     Skeleton::new(
@@ -125,63 +116,14 @@ fn encoded_definition() -> MotionDatabase {
 }
 
 #[test]
-fn database_encoding_matches_its_fixture_and_decodes_back() {
-    let definition = encoded_definition();
-    check_encoding(&definition, encoding_dir());
-
-    let bytes = bincode::serialize(&definition).unwrap();
-    let decoded: MotionDatabase = bincode::deserialize(&bytes).unwrap();
-
-    assert_eq!(decoded, definition);
-}
-
-#[test]
 fn a_baked_database_encodes_as_its_definition() {
     let first = walk_clip(2.0);
     let second = walk_clip(2.0);
     let database = baked(encoded_definition(), &[&first, &second]);
     assert!(database.is_baked());
 
-    check_encoding(&database, encoding_dir());
-}
-
-fn content_asset(kind: &str, version: u32, fixture: &str) -> Vec<u8> {
-    let payload = std::fs::read(encoding_dir().join(fixture)).unwrap();
-    let header = ContentAssetHeader {
-        asset_id: AssetId::new(),
-        references: Vec::new(),
-        kind: kind.into(),
-        kind_version: version,
-        provenance: None,
-        uncooked: None,
-        derived: None,
-        embedded: Vec::new(),
-    };
-    header.write(&payload).unwrap()
-}
-
-#[test]
-fn a_version_2_bake_is_rejected() {
-    let bytes = content_asset(MotionDatabase::name(), 2, "MotionDatabase.v2.bin");
-
-    assert!(decode_content_asset::<MotionDatabase>(&bytes).is_err());
-}
-
-#[test]
-fn a_version_3_database_loads_with_each_range_as_a_list() {
-    let bytes = content_asset(MotionDatabase::name(), 3, "MotionDatabase.v3.bin");
-
-    let (_, database) = decode_content_asset::<MotionDatabase>(&bytes).expect("migrates");
-
-    assert!(database.entries[0].ranges.is_empty());
-    assert!(!database.entries[0].mirrored);
     assert_eq!(
-        database.entries[1].ranges,
-        [TimeRange {
-            start: 0.5,
-            end: 1.5,
-        }]
+        bincode::serialize(&database).unwrap(),
+        bincode::serialize(&encoded_definition()).unwrap()
     );
-    assert!(database.entries[1].mirrored);
-    assert_eq!(database, encoded_definition());
 }

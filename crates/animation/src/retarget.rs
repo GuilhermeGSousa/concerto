@@ -1,3 +1,4 @@
+use concerto_asset_format::Tagged;
 use std::{collections::HashSet, fmt};
 
 use concerto_ecs::Res;
@@ -25,7 +26,7 @@ use crate::{
 };
 
 /// A skeleton described for retargeting: its named bone chains, its retarget root and motion root, and the pose it is aligned in.
-#[derive(Clone, Debug, Default, PartialEq, Reflect, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Reflect, Tagged)]
 #[reflect(SkeletonSource, Default)]
 pub struct RetargetRig {
     /// The skeleton the rig describes.
@@ -46,7 +47,7 @@ pub struct RetargetRig {
 }
 
 /// A named run of bones from `start` down to `end`, matched to the chain of the same name on another rig.
-#[derive(Clone, Debug, Default, PartialEq, Reflect, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Reflect, Tagged)]
 pub struct RetargetChain {
     /// The chain's name, unique in the rig.
     pub name: Name,
@@ -59,7 +60,7 @@ pub struct RetargetChain {
 /// A named IK goal on a bone, matched to the goal of the same name on another rig.
 ///
 /// The bone is the tip of a two-bone chain made of it, its parent and its grandparent.
-#[derive(Clone, Debug, Default, PartialEq, Reflect, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Reflect, Tagged)]
 pub struct RetargetGoal {
     /// The goal's name, unique in the rig.
     pub name: Name,
@@ -81,7 +82,7 @@ impl RetargetGoal {
 ///
 /// A `weight` of 0 leaves the FK result and 1 reaches the goal. `softness` eases reach near
 /// full extension, and `hinge` is the target leg's hinge axis.
-#[derive(Clone, Debug, PartialEq, Reflect, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Reflect, Tagged)]
 pub struct RetargetGoalSettings {
     /// The name of the goal, which both rigs must have.
     pub goal: Name,
@@ -133,7 +134,7 @@ impl RetargetGoalSettings {
 }
 
 /// The pose a rig is aligned in before its corrections.
-#[derive(Clone, Debug, Default, PartialEq, Reflect, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Reflect, Tagged)]
 pub enum ReferencePose {
     /// The skeleton's rest pose.
     #[default]
@@ -148,7 +149,7 @@ pub enum ReferencePose {
 }
 
 /// A rotation applied to one bone of the reference pose, in the bone's own space.
-#[derive(Clone, Debug, PartialEq, Reflect, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Reflect, Tagged)]
 pub struct BoneCorrection {
     /// The bone to turn.
     pub bone: JointName,
@@ -384,55 +385,8 @@ impl RetargetRig {
 }
 
 impl Asset for RetargetRig {
-    const FORMAT_VERSION: u32 = 2;
-
     fn name() -> &'static str {
         "RetargetRig"
-    }
-
-    fn migrate(version: u32, payload: &[u8]) -> anyhow::Result<Self> {
-        match version {
-            1 => {
-                let old: legacy::RetargetRigV1 = bincode::deserialize(payload)?;
-                Ok(old.into())
-            }
-            _ => anyhow::bail!(
-                "RetargetRig version {version} has no migration to version {}; re-create the rig in the editor",
-                Self::FORMAT_VERSION
-            ),
-        }
-    }
-}
-
-mod legacy {
-    use concerto_foundation::assets::handle::AssetHandle;
-    use concerto_mesh::{JointName, Skeleton};
-    use serde::Deserialize;
-
-    use super::{BoneCorrection, ReferencePose, RetargetChain, RetargetRig};
-
-    #[derive(Deserialize)]
-    pub(super) struct RetargetRigV1 {
-        skeleton: AssetHandle<Skeleton>,
-        root: JointName,
-        motion_root: Option<JointName>,
-        chains: Vec<RetargetChain>,
-        reference: ReferencePose,
-        corrections: Vec<BoneCorrection>,
-    }
-
-    impl From<RetargetRigV1> for RetargetRig {
-        fn from(old: RetargetRigV1) -> Self {
-            Self {
-                skeleton: old.skeleton,
-                root: old.root,
-                motion_root: old.motion_root,
-                chains: old.chains,
-                reference: old.reference,
-                corrections: old.corrections,
-                goals: Vec::new(),
-            }
-        }
     }
 }
 

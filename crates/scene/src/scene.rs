@@ -1,16 +1,16 @@
+use concerto_asset_format::Tagged;
 use concerto_ecs::{CommandQueue, Entity};
 use concerto_foundation::assets::{
     handle::AssetHandle, Asset, AssetId, CreatableAsset, LoadableAsset, PlaceableAsset,
 };
 use concerto_reflect::{Reflect, ReflectedValue};
-use serde::{Deserialize, Serialize};
 
 use crate::link_path::LinkPath;
 use crate::node_id::NodeId;
 
 /// One component as scene data: the registry key it was registered under plus
 /// its reflected value.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Tagged)]
 pub struct SerializedComponent {
     /// The component's type path, as its registration names it.
     pub type_name: String,
@@ -23,7 +23,7 @@ pub struct SerializedComponent {
 /// Every runtime concern (transform, mesh, material, camera, light, ...) is
 /// carried as a [`SerializedComponent`]; the spawner applies them generically
 /// through the component registry.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Tagged)]
 pub struct SceneNode {
     /// Names this node within its scene, whatever its name or index.
     pub id: NodeId,
@@ -38,7 +38,7 @@ pub struct SceneNode {
 }
 
 /// A link stored on a [`SceneNode`]: the linked scene and the changes made to its nodes.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Tagged)]
 pub struct SceneLinkData {
     /// The id of the linked scene.
     pub scene: AssetId,
@@ -47,7 +47,7 @@ pub struct SceneLinkData {
 }
 
 /// One change a link makes to a node of its scene, addressed by the node's path of ids from the link.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Tagged)]
 pub enum LinkChange {
     /// Adds a component to the node, or replaces the one of the same type.
     AddComponent {
@@ -101,7 +101,7 @@ impl SceneNode {
 /// A format-agnostic scene graph, serialized directly as its own asset.
 ///
 /// `nodes[0]` is not special: roots are the nodes no other node lists as a child.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Tagged)]
 pub struct Scene {
     /// The scene's nodes; a node's children are indices into this list.
     pub nodes: Vec<SceneNode>,
@@ -112,8 +112,6 @@ pub struct Scene {
 }
 
 impl Asset for Scene {
-    const FORMAT_VERSION: u32 = 2;
-
     fn name() -> &'static str {
         "Scene"
     }

@@ -1,3 +1,4 @@
+use concerto_asset_format::Tagged;
 use concerto_foundation::assets::{
     Asset, CreatableAsset, LoadableAsset, asset_server::AssetLoadContext, handle::AssetHandle,
 };
@@ -5,12 +6,11 @@ use concerto_mesh::{JointName, ReflectSkeletonSource, Skeleton, SkeletonSource};
 use concerto_name::Name;
 use concerto_reflect::{Reflect, ReflectDefault};
 use glam::{Quat, Vec3};
-use serde::{Deserialize, Serialize};
 
 use crate::{attributes::MotorCommand, view::BodyView};
 
 /// The physical body of one skeleton: which bones have a part, and each part's shape, mass and joint.
-#[derive(Clone, Debug, Default, PartialEq, Reflect, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Reflect, Tagged)]
 #[reflect(SkeletonSource, Default)]
 pub struct Ragdoll {
     /// The skeleton whose bones the parts follow.
@@ -89,7 +89,7 @@ impl SkeletonSource for Ragdoll {
 }
 
 /// How one part is held to the animated pose.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Reflect, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Reflect, Tagged)]
 pub enum PartStrength {
     /// The part follows its bone exactly and nothing moves it.
     #[default]
@@ -122,7 +122,7 @@ impl PartStrength {
 }
 
 /// The strength of the part on one bone, where it differs from its profile's.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Reflect, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Reflect, Tagged)]
 pub struct BoneStrength {
     /// The bone whose part this sets.
     pub bone: JointName,
@@ -131,7 +131,7 @@ pub struct BoneStrength {
 }
 
 /// Named strength settings for a whole body: one strength for every part, and others for the parts that differ.
-#[derive(Clone, Debug, Default, PartialEq, Reflect, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Reflect, Tagged)]
 pub struct StrengthProfile {
     /// The name a `CharacterRagdoll` selects the profile by.
     pub name: Name,
@@ -176,7 +176,7 @@ impl StrengthProfile {
 }
 
 /// The collision shape of a ragdoll part.
-#[derive(Clone, Copy, Debug, PartialEq, Reflect, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Reflect, Tagged)]
 pub enum RagdollShape {
     /// A capsule along the shape's local Y axis: `half_height` is half the length of the cylinder.
     Capsule {
@@ -207,7 +207,7 @@ impl Default for RagdollShape {
 }
 
 /// The spring a joint's motor pulls with when it is driven.
-#[derive(Clone, Copy, Debug, PartialEq, Reflect, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Reflect, Tagged)]
 pub struct RagdollMotor {
     /// Spring frequency in Hz.
     pub frequency: f32,
@@ -230,7 +230,7 @@ impl Default for RagdollMotor {
 /// The joint between a part and the part of its nearest ancestor bone that has one.
 ///
 /// Axes are in the part's bone space, angles in radians.
-#[derive(Clone, Copy, Debug, PartialEq, Reflect, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Reflect, Tagged)]
 pub struct RagdollJoint {
     /// The axis the part twists around.
     pub twist_axis: Vec3,
@@ -312,7 +312,7 @@ impl RagdollJoint {
 /// It tells the sensing and the behaviours which parts are the feet, the
 /// trunk and the arms, and decides a generated part's mass, thickness and
 /// limits.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Reflect, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Reflect, Tagged)]
 pub enum Segment {
     /// A part that is none of the others: a tail, a prop.
     #[default]
@@ -338,7 +338,7 @@ pub enum Segment {
 }
 
 /// Which side of the body a part is on.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Reflect, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Reflect, Tagged)]
 pub enum Side {
     #[default]
     /// On the body's midline: the pelvis, spine and head.
@@ -350,7 +350,7 @@ pub enum Side {
 }
 
 /// One body of a ragdoll, following one bone.
-#[derive(Clone, Debug, PartialEq, Reflect, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Reflect, Tagged)]
 pub struct RagdollPart {
     /// The bone the part follows.
     pub bone: JointName,

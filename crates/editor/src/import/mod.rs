@@ -721,7 +721,6 @@ mod tests {
             id: AssetId::new(),
             address: address.into(),
             kind: "Scene".into(),
-            kind_version: None,
             provenance: source.map(|source| ImportProvenance {
                 source: source.into(),
                 sub_asset: address.into(),

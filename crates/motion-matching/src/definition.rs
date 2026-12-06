@@ -1,3 +1,4 @@
+use concerto_asset_format::Tagged;
 use std::fmt;
 
 use concerto_animation::clip::AnimationClip;
@@ -8,7 +9,7 @@ use glam::Vec3;
 use serde::{Deserialize, Serialize};
 
 /// A span of a clip in seconds, from `start` to `end`.
-#[derive(Reflect, Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Reflect, Clone, Copy, Debug, Default, PartialEq, Tagged)]
 pub struct TimeRange {
     /// The start, in seconds from the clip's start.
     pub start: f32,
@@ -20,7 +21,7 @@ pub struct TimeRange {
 ///
 /// Each range bakes one span of frames, in order, and no range means the
 /// whole clip. Ranges may overlap; each is checked on its own.
-#[derive(Reflect, Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Reflect, Clone, Debug, Default, PartialEq, Tagged)]
 pub struct MotionEntry {
     /// The clip to bake.
     pub clip: AssetHandle<AnimationClip>,
@@ -49,7 +50,7 @@ impl fmt::Display for SpanSource {
 }
 
 /// A signed axis of a joint's local space.
-#[derive(Reflect, Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Reflect, Clone, Copy, Debug, Default, PartialEq, Eq, Tagged)]
 pub enum JointAxis {
     /// The joint's +X axis.
     X,
@@ -81,7 +82,7 @@ impl JointAxis {
 }
 
 /// The horizontal model-space axis normal to the plane that mirrored entries are mirrored across.
-#[derive(Reflect, Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Reflect, Clone, Copy, Debug, Default, PartialEq, Eq, Tagged)]
 pub enum MirrorAxis {
     /// The plane `x = 0`.
     #[default]
@@ -101,7 +102,7 @@ impl MirrorAxis {
 }
 
 /// Which joints place and orient the simulation bone, and how much to smooth it.
-#[derive(Reflect, Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Reflect, Clone, Debug, PartialEq, Tagged)]
 pub struct SimulationBoneSettings {
     /// The joint whose model-space position, projected onto the ground and smoothed, places the
     /// simulation bone.
@@ -132,7 +133,7 @@ impl Default for SimulationBoneSettings {
 ///
 /// It has `sample_count` points, `sample_dt` seconds apart, starting one step
 /// ahead of the current frame.
-#[derive(Reflect, Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Reflect, Clone, Copy, Debug, PartialEq, Tagged)]
 pub struct TrajectorySettings {
     /// The time between samples, in seconds.
     pub sample_dt: f32,

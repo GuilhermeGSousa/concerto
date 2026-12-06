@@ -79,11 +79,7 @@ otherwise), max size and mips. Every level the GPU samples is derived data:
 when the texture loads, the levels are derived from the source into
 `derived-cache/`, or read from there, and cooked builds carry them in the
 file. A load reads the source only when the cache has no levels for it, and a
-cooked build does not hold it. A texture written at version 2, which kept its
-source in the payload, has no section: it loads while `derived-cache/` holds
-its levels, fails to derive otherwise, saying to import its source again, and
-keeps its settings through that re-import. Until then a cook writes its
-payload as it is, source included, and warns. `Auto` is BC7 for a colour texture with alpha below 255, BC1 for an
+cooked build does not hold it. `Auto` is BC7 for a colour texture with alpha below 255, BC1 for an
 opaque one, BC5 for a normal map and BC7 for data. A texture is first fitted
 within its max size, then, when compressed, rounded to a multiple of 4 on each
 side; its mips halve down to 1×1, averaging sRGB colour in linear space and
@@ -192,32 +188,6 @@ The import returns an `AssetEntry` for every asset, embedded ones with
 `embedded_in`, and the editor's registry follows an output that changed between
 loose and embedded from those entries.
 
-### Converting a project without importing
-
-`pack-imports` does that conversion for a whole project at once, without
-reading a source or decoding a payload:
-
-```sh
-cargo run -p concerto-import --bin pack-imports -- <project directory>
-```
-
-It follows the project's `.import.toml` sidecars. For each source whose `scene`
-output is a file the import owns, it writes that file at version 8 with the
-source's loose meshes, materials and skeletons embedded, then deletes those
-loose files and any folder left empty. An output with `file = true`, an output
-saved from the editor, and every texture and clip stay loose and untouched.
-Ids, kinds, kind versions, references, provenance and payload bytes are
-carried over exactly, and sidecars are not changed.
-
-It prints `<source>: embedded <n>` for each source it handled, and
-`<source>: skipped, <reason>` for each it left alone: a source with no scene
-output, one whose scene was saved from the editor or is missing, and content
-whose source has no sidecar, which importing the source again converts. It
-scans the whole tree first and stops before writing anything when a header is
-unreadable, two assets share an id or a sidecar disagrees with the content.
-Each scene file is replaced through a temporary file before its loose files
-are deleted. A second run embeds nothing and changes no file.
-
 ### Animation clip names
 
 A clip's sub-asset name is `animation/<name>`, where `<name>` comes from the
@@ -315,9 +285,7 @@ texture's own; otherwise the texture keeps its own, or takes the defaults when
 new. Only the `image` importer has asset settings; giving them to another
 fails the import, naming the type it expected. A glTF's textures start at the
 defaults and are changed in the texture tab. A texture whose file does not
-decode at this build's `Texture` version, such as a version-1 file written
-before textures kept their source, takes the defaults as if it were new; a
-version-2 file decodes and keeps its settings.
+decode takes the defaults as if it were new.
 
 A `bvh` source's settings:
 
@@ -470,7 +438,7 @@ u32   header length, little-endian
 
 A skeleton asset (`skeleton/N`) holds bone names, parent indices (each parent before its child), inverse bind poses, the rest pose as `JointPose` and the bone ids. `JointPose` lives in `concerto-mesh`; `concerto-animation` re-exports it. A skin whose joints are not ordered parents-first fails the import with an error naming the skin and joint; a skin with a joint outside every scene root is skipped with a warning. Neither emits a skeleton.
 
-The format version is `CONTENT_FORMAT_VERSION`, currently `8`; it changes only when the framing or the header changes, never for a payload. Version 5 adds `kind_version` to the header, version 6 adds `derived`, the description of a derived blob that trails the payload in a cooked file, and version 8 adds `uncooked`, the description of the uncooked section at the end of the file. The payload is everything between the header and the blob or the section; `ContentAssetHeader::read` returns it alone, and `ContentAssetParts::read` returns all three. `ContentAssetHeader::write` writes neither a section nor a blob and refuses a header that describes one; `ContentAssetHeader::write_with_uncooked` writes the header, the payload and the uncooked bytes it is given as a section, also when they are empty; `ContentAssetHeader::write_cooked` writes the header, the payload and the blob of a `CookedSection`, and never an uncooked section. Committed content never has a derived section. A version-4 file reads as kind version 1 and a version-5 file reads with no derived section; a version-6 file reads with no embedded assets, and a version-7 file with no uncooked section. None needs a re-import, and each moves to version 8 the next time the editor saves it or an import rewrites it. Any other version is rejected. glTF clips have no stored frame rate, so the clip editor shows a detected one; BVH clips store the rate from `Frame Time`.
+The format version is `CONTENT_FORMAT_VERSION`, currently `9`; it changes only when the framing or the header changes, never for a payload. The header's `derived` describes a derived blob that trails the payload in a cooked file, and its `uncooked` the uncooked section at the end of the file. The payload is everything between the header and the blob or the section; `ContentAssetHeader::read` returns it alone, and `ContentAssetParts::read` returns all three. `ContentAssetHeader::write` writes neither a section nor a blob and refuses a header that describes one; `ContentAssetHeader::write_with_uncooked` writes the header, the payload and the uncooked bytes it is given as a section, also when they are empty; `ContentAssetHeader::write_cooked` writes the header, the payload and the blob of a `CookedSection`, and never an uncooked section. Committed content never has a derived section. Any other version is refused wherever a header is read, with an error that says to delete the file and re-import its source or re-create it: no earlier framing is read. glTF clips have no stored frame rate, so the clip editor shows a detected one; BVH clips store the rate from `Frame Time`.
 
 `ContentAssetHeader` (see `concerto_foundation::assets::content`):
 
@@ -479,17 +447,17 @@ The format version is `CONTENT_FORMAT_VERSION`, currently `8`; it changes only w
 | `asset_id`       | Persistent UUID, minted once and reused from source metadata; legacy UUIDs are preserved |
 | `references`     | the `AssetId`s this asset points at, so a tree can be integrity-checked by scanning headers alone |
 | `kind`           | the asset type tag (`Mesh`, `StandardMaterial`, `Scene`, …); must match the loading type |
-| `kind_version`   | the `Asset::FORMAT_VERSION` of `kind` that the payload was written with; `1` for a version-4 file |
+| `kind_version`   | the `Asset::VERSION` of `kind` that the payload was written with |
 | `provenance`     | `Some(ImportProvenance { source, sub_asset })` for import output, kept when `resave_content_asset` writes over it; `None` for editor-authored assets and for an imported asset saved with `save_content_asset_into` |
-| `uncooked`    | `Some(UncookedSection { len, version })` when the record has uncooked bytes at the end of the file: data a cooked build never needs, `len` bytes long, written at the `UncookedData::VERSION` of its type; `None` otherwise, for a cooked file, and for a file older than version 8 |
-| `derived`        | `Some(DerivedSection { derived_version, key, len })` for a cooked file: the type's `DERIVED_VERSION` and `derived_key` at cook time and the blob's length in bytes; `None` otherwise, and for a file older than version 6 |
+| `uncooked`    | `Some(UncookedSection { len, version })` when the record has uncooked bytes at the end of the file: data a cooked build never needs, `len` bytes long, written at the `UncookedData::VERSION` of its type; `None` otherwise, and for a cooked file |
+| `derived`        | `Some(DerivedSection { derived_version, key, len })` for a cooked file: the type's `DERIVED_VERSION` and `derived_key` at cook time and the blob's length in bytes; `None` otherwise |
 
-| `embedded`       | the directory of the assets stored in this file after the host's payload and blob, one `EmbeddedAsset` each, in file order; empty for a loose file, and for a file older than version 7 |
+| `embedded`       | the directory of the assets stored in this file after the host's payload and blob, one `EmbeddedAsset` each, in file order; empty for a loose file |
 
 The header can be read without touching the payload, which is what lets a
 future tool index a whole content tree cheaply.
 
-Version 7 lets one file hold several assets. The asset the file is for is the
+One file can hold several assets. The asset the file is for is the
 **host**; the others are **embedded** in it, and an asset alone in its file is
 **loose**. An `EmbeddedAsset` holds what a loose file's header would hold for
 that asset (`asset_id`, `references`, `kind`, `kind_version`, `provenance`,
@@ -569,9 +537,8 @@ impl UncookedData for GearDrawing {
 }
 ```
 
-`UncookedData::VERSION`, `1` by default, is the version of the data's own
-encoding, stored with each section, so it changes apart from the asset's
-`FORMAT_VERSION`. A file has one section per record; nothing stops two types
+`UncookedData::VERSION`, `1` by default, is stored with each section and
+changes apart from the asset's `VERSION`. A file has one section per record; nothing stops two types
 from naming the same asset, so keep to one: a reader that asks for another
 type than the one written fails or decodes nonsense.
 
@@ -610,11 +577,10 @@ of an `UncookedData` type after its asset; `emit` writes none. The import writes
 the section with the output, loose or embedded in the scene file. The `scene`
 output cannot carry one, and emitting it with one fails the import.
 `ImportContext::previous::<T>` reads the previous output without its section,
-so a re-import never reads one from disk. `pack-imports` keeps the section of
-every asset it embeds.
+so a re-import never reads one from disk.
 
 A section has a version of its own; see
-[Changing an asset type's encoding](#changing-an-asset-types-encoding). A load
+[Changing an asset type](#changing-an-asset-type). A load
 never hands a section to the asset; see
 [Loading at runtime](#loading-at-runtime). A derive reads its asset's own
 section on a cache miss; see [Derived data](#derived-data). A cook writes
@@ -624,152 +590,108 @@ of the asset `id` through the server's root and registry, for code that has a
 server and no project root: `None` when the record has none, and an error for
 an id the registry does not hold.
 
-## Changing an asset type's encoding
+## Changing an asset type
 
-Each asset type has its own payload version, `Asset::FORMAT_VERSION`, which
-starts at 1 and is written to `kind_version` in every header. Version 1 of a
-type is its encoding as committed at header version 4. Header scans
-(`ScannedEntry::scan`, `asset_id!`, the build script, project open and import) never
-check it; a file is checked only when it is decoded. Every decode goes through
-`decode_content_asset::<A>`, or `utils::load_content_asset::<A>` for a file
-under a `ContentAssetRoot`, which the `AssetServer` uses:
+An asset type that derives `Tagged` (`concerto_asset_format::Tagged`) in place
+of serde's `Serialize` and `Deserialize` is stored by name: a struct as its fields, each a name, a byte
+length and the bincode of the value, and an enum as its variant's name with
+that variant's fields. A file therefore still reads after its type gains,
+loses, renames or reorders fields, and no change of that kind needs a version.
+Every engine asset type, every uncooked type, and the named-field structs and
+enums nested in them are tagged. Types stored in large arrays, such as
+`Vertex`, a channel's keys and `JointPose`, stay plain bincode, as do tuple
+newtypes, the glam types and `ReflectedValue`, which stores names itself.
 
-| `kind_version`            | Result                                                      |
-|---------------------------|-------------------------------------------------------------|
-| equal to `FORMAT_VERSION` | the payload is decoded with bincode                         |
-| older                     | `A::migrate(version, payload)`; the default rejects it      |
-| newer                     | rejected: the file was written by a newer build             |
+Reading a tagged value:
 
-A `kind` other than `A::name()` is rejected too, so a type that changes its
-`name()` cannot read files written under the old one: they are re-imported, or
-re-created if they were authored in the editor. bincode is not
-self-describing, so a payload cannot absorb a new field with
-`#[serde(default)]`: any change to a type's serialized fields, their order or
-their types is a new encoding.
+- a stored field the type declares, by its name or an alias, is decoded into
+  it. Bytes that do not decode as the field's type, or are not consumed
+  exactly, fail the load with an error naming the type and the field;
+- a stored field the type does not declare is skipped;
+- a declared field that is not stored fails the load, unless the field says
+  what it takes;
+- a stored variant the enum does not declare, by name or alias, fails the load.
+
+| Attribute | On | Meaning |
+|---|---|---|
+| `#[tagged(default)]` | field | When not stored, take the field type's `Default`. |
+| `#[tagged(default = "path")]` | field | When not stored, take `path()`. |
+| `#[tagged(alias = "old_name")]` | field, variant | Also read what was stored under this name. Repeatable. |
+| `#[tagged(deprecated)]` | field | Read when stored, never written, the type's `Default` otherwise. |
+| `#[tagged(skip)]` | field | Never read or written; always the type's `Default`. |
+
+A tagged type is a binary payload form: serializing or deserializing one with
+a human-readable format, such as TOML or JSON, fails. A type an importer's
+sidecar also holds, such as `ClipRange`, stays on serde's derives. A crate
+that derives `Tagged` depends on `concerto-asset-format`.
+
+What names cannot express goes through the type's version. `Asset::VERSION`
+starts at 1 and is written to `kind_version` in every header;
+`Asset::OLDEST_VERSION`, also 1, is the oldest version the build reads. A
+derived type sets them with `#[asset(version = N, oldest = M)]`. Header scans
+(`ScannedEntry::scan`, `asset_id!`, the build script, project open and import)
+never check them; a file is checked only when it is decoded. Every decode goes
+through `decode_content_asset::<A>`, or `utils::load_content_asset::<A>` for a
+file under a `ContentAssetRoot`, which the `AssetServer` uses:
+
+| `kind_version`              | Result                                                            |
+|-----------------------------|-------------------------------------------------------------------|
+| equal to `VERSION`          | the payload is decoded                                            |
+| older, down to `OLDEST_VERSION` | the payload is decoded, then `A::fix_up(&mut value, version)` runs; the default changes nothing |
+| older than `OLDEST_VERSION` | refused before decoding: re-import the source, or re-create the asset |
+| newer than `VERSION`        | refused: the file was written by a newer build                    |
+
+A `kind` other than `A::name()` is refused too, so a type that changes its
+`name()` cannot read files written under the old one.
 
 An asset's [uncooked data](#uncooked-data) is versioned apart from its
-payload: a section is written under its type's `UncookedData::VERSION`, and
-`decode_uncooked::<E>` decodes it by the same table, with
-`E::migrate(version, bytes)` for an older one, which also rejects by default.
-A change to the payload's encoding leaves sections alone, and a change to the
-uncooked type's encoding raises only its own `VERSION`.
+payload, by `UncookedData::VERSION`, `OLDEST_VERSION` and `fix_up`, and
+`decode_uncooked::<E>` follows the same table.
 
-Each content type's encoding is pinned by a test. `check_encoding(&value, dir)`
-(`concerto_foundation::assets::content`) serializes the value and compares the
-bytes with `<dir>/<A::name()>.v<A::FORMAT_VERSION>.bin`. The checks sit in each
-crate's serialization test, with the fixtures in its `tests/encoding/`. An
-uncooked type is pinned the same way, with
-`check_uncooked_encoding(&value, dir)`, whose fixture is
-`<dir>/<E::Asset::name()>.uncooked.v<E::VERSION>.bin`:
-
-| Test file | Types |
+| Change | What to do |
 |---|---|
-| `crates/mesh/tests/mesh/mesh_serialization.rs` | `Mesh`, `Skeleton` |
-| `crates/render/tests/render/material_serialization.rs` | `Texture`, `StandardMaterial` |
-| `crates/animation/tests/animation/graph_serialization.rs` | `AnimationClip`, `AnimationGraph`, `BoneMask`, `RetargetRig` |
-| `crates/scene/tests/scene/scene_serialization.rs` | `Scene` |
-| `crates/motion-matching/tests/motion-matching/serialization.rs` | `MotionDatabase` |
-| `crates/navigation/tests/navigation/navmesh_asset.rs` | `NavMesh` |
-| `crates/scene/tests/scene/glam_encoding.rs` | `GlamLeaves`, the reflected `Transform`, `Vec3`, `Quat` and `Mat4` leaves |
+| Add a field | Add it with `#[tagged(default)]` or `#[tagged(default = "path")]`. |
+| Remove a field | Remove it. |
+| Reorder fields or variants | Nothing. |
+| Add a variant | Add it. |
+| Rename a field or variant | Add `#[tagged(alias = "old")]`. |
+| Change a field's type or meaning | Add the new field under a new name, mark the old one `#[tagged(deprecated)]`, raise `VERSION`, and convert in `fix_up`. |
+| Remove a variant | Keep it and convert it in `fix_up`, or raise `VERSION` and `OLDEST_VERSION` together. |
+| Change a plain type's layout | Raise `VERSION` and `OLDEST_VERSION` together on each asset that holds it. |
+| Any of these in an input of a derived asset, when it changes what is derived | Also raise that asset's `DERIVED_VERSION`: its key hashes the input's file bytes, which did not change. |
 
-A missing fixture fails the test with a hint to bless it. Bytes that differ
-fail it with a message to raise the version. The value given to the check sets
-every field to something other than its default, and uses no `HashMap` with
-more than one entry, since bincode writes a map in iteration order. A type that
-becomes content, because an importer emits it or the editor creates it, adds
-its check in the same change.
+A field whose type changes to one of the same encoded size, such as `u32` to
+`f32`, decodes without error, which is why a change of type takes a new name.
+A deprecated field in a nested type that several assets hold raises the
+`VERSION` of each of them, a game's included, and each `fix_up` walks into it.
+Raising `OLDEST_VERSION` refuses every older file: its sources are imported
+again and its authored assets re-created.
 
-`AnimationGraph` stores each node's Rust type name, so moving or renaming a
-node type also fails its check. That is a change to the persisted form, but not
-to the field layout: old graphs need the old name to resolve, not a version
-bump.
+A fix-up runs in memory: the file keeps its old version, and a removed or
+deprecated field's bytes, until it is saved, and a save writes the current
+`VERSION`. A cook writes each payload as it is stored.
 
-Adding a reflected field to a node type is not a version bump either. A node is
-stored as its reflected fields by name, so the graph's bincode layout does not
-change, and a stored node without the new field loads with the field's value
-from the type's `Default` and no warning. The bytes of a newly encoded node do
-change, so the fixture is re-blessed at the same version, with the field set
-to something other than its default in the checked graph.
+A game's own asset type may stay on serde's derives; it is then plain bincode,
+and any change to its fields is a change of layout.
 
-A reflected node field that changes type is not a version bump either, for the
-same reason. A stored node whose field holds a value of the old kind, such as a
-`String` leaf where the field is now an `Option<Name>`, loads with that field
-at its value from the type's `Default` and a warning that the stored data is a
-different kind of value; the graph still loads. The fixture is re-blessed at
-the same version.
-
-When you change one:
-
-1. Raise the version. A derived type writes `#[asset(version = N)]` next to
-   `#[derive(Asset)]`; a hand-written `impl Asset` sets
-   `const FORMAT_VERSION: u32 = N;`.
-2. Choose between migration and rejection. To keep reading older files,
-   implement `Asset` by hand and override `migrate`. Put frozen
-   `<Type>V<n>` structs, which only derive `Deserialize`, and their
-   conversions in a `legacy` module next to the type, in its own crate.
-   `migrate` matches on the version, decodes the frozen struct with bincode and
-   converts it; an older version converts through each newer one in turn.
-   Without a migration, older files fail to load with an error that says to
-   re-import their source or re-create them in the editor. An uncooked
-   type whose encoding changes raises its `UncookedData::VERSION` and overrides
-   `UncookedData::migrate` the same way; without it an older section is refused
-   wherever it is decoded, while saves still keep it as it is.
-3. Bless the new fixture with
-   `CONCERTO_BLESS_ENCODING=1 cargo test -p <crate> --test <dir>`, where
-   `<dir>` is the directory under the crate's `tests/` that holds its
-   `main.rs`, run the test again without the variable, and commit the new
-   `.bin` file, or the new `.uncooked` one for an uncooked type. Keep the old version's fixture while its `migrate` arm
-   exists, with a test that passes it through `decode_content_asset` and
-   checks the converted value; delete it when you choose rejection.
-4. Migration happens in memory: the file keeps its old version until it is
-   saved, and a save writes the current `FORMAT_VERSION`. Re-import the
-   affected sources, or re-save editor-authored assets, and commit the
-   rewritten content.
-5. A legacy struct and its `migrate` arm may be deleted once no committed
-   `.gasset` under `examples/*` or in the sibling game repositories
-   (`../tech-demo`, `../one-more-night`) carries that version. Its fixture
-   and test go with it, and the PR says so. After that, files at that version are
-   rejected.
-
-`AnimationClip` is at version 3. Version 2 adds the clip's events, and
-version 3 adds `additive`, an `Additive` stored as the payload's first field:
-`None` for a plain clip, or `LocalSpace` with the base clip's asset id, the
-optional `base_range` and `range`, and the root bones. Its `migrate` reads a
-version-2 payload through `legacy::AnimationClipV2`
-(`crates/animation/src/clip.rs`) as a clip that isn't additive, and a version-1
-payload through `legacy::AnimationClipV1`, which becomes an `AnimationClipV2`
-with no events and then the current clip. `AnimationClip.v1.bin` and
-`AnimationClip.v2.bin` stay, each with a test that decodes it. The clips committed
-in the tech demo's repository under `content/UAL1/` and
-`content/lafan1/animations/` are still version 1: they
-migrate in memory on every load, and the editor reports them as outdated until
-they are re-imported. Like a graph's nodes, each event is stored as its Rust
-type name and reflected fields. A clip makes its events live when it loads; an
-event whose type is not registered with `register_clip_event`, or whose stored
-value leaves a warning, is dropped with a warning naming the clip and the type.
-
-`Scene` is at version 2, which gives each node an `id` and adds `link`:
-`None`, or the `AssetId` of a linked scene and the changes made to its nodes.
-It has no migration: a Scene file before version 2 is refused, so an imported
-scene must be re-imported from its source, and one authored in the editor
-re-created.
-
-The editor reports outdated files when the first scene of a project opens.
-It compares each entry's `kind_version` with the `FORMAT_VERSION` that the
-scene's `AssetServer` records for that kind. That server is built from the
-game's recipe, so it knows every type the game registers. For each kind and
-file version that differs, it logs a warning with the count, and the status
-line reads `N content assets are outdated; see the log`. It reports once per
-opened project. A kind the game's recipe does not register is not reported;
-such a file still fails when it is loaded.
+`AnimationGraph` stores each node, and `AnimationClip` each event, as its Rust
+type name and its reflected fields by name. Moving or renaming such a type
+changes the stored name, so old files need the old name to resolve. A
+reflected field added to one loads from the type's `Default` with no warning,
+and one that changed type loads from the `Default` with a warning that the
+stored data is a different kind of value. A clip makes its events live when it
+loads; an event whose type is not registered with `register_clip_event`, or
+whose stored value leaves a warning, is dropped with a warning naming the clip
+and the type.
 
 `CONTENT_FORMAT_VERSION` is a different number. It changes only when the
-framing or `ContentAssetHeader` changes, never for a payload, and a new header
-version keeps the previous ones readable where it can, as version 8 reads
-versions 4 to 7. The version-8 framing is pinned by
-`crates/foundation/tests/encoding/content_asset.v8.bin`, rewritten under
-`CONCERTO_BLESS_ENCODING=1`; `content_asset.v6.bin` and `content_asset.v7.bin`
-stay as they were written, each with a test that reads it.
+framing or `ContentAssetHeader` changes, never for a payload, and only the
+current one is read. The framing is pinned by
+`crates/foundation/tests/encoding/content_asset.v9.bin`, rewritten under
+`CONCERTO_BLESS_ENCODING=1`. The tagged form itself is pinned by a literal in
+`crates/asset-format/tests/asset-format/tagged.rs`, and the bytes of the
+reflected `Transform`, `Vec3`, `Quat` and `Mat4` leaves in a scene by
+`crates/scene/tests/encoding/GlamLeaves.v1.bin`.
 
 ## The asset registry
 
@@ -1047,7 +969,7 @@ content tree. `MotionDatabase` is one: its file is the definition, and its
 |---|---|
 | `DERIVED_VERSION` | Raised when `derive` gives a different blob for the same inputs |
 | `is_derived()` | Whether this asset has a blob to derive; `true` unless the type overrides it |
-| `file_is_derived(&header, payload)` | Whether a file of the type derives, from its header and payload; by default it decodes the payload, migrating, and asks `is_derived()`. A type overrides it when decoding all of it is slow |
+| `file_is_derived(&header, payload)` | Whether a file of the type derives, from its header and payload; by default it decodes the payload, fixing up an older version, and asks `is_derived()`. A type overrides it when decoding all of it is slow |
 | `derived_inputs()` | The content assets the blob is built from; none may itself derive |
 | `further_inputs(&inputs)` | Further content assets named by the first inputs, such as the meshes a scene places; empty unless the type overrides it, and under the same rules as `derived_inputs()` |
 | `derived_key(&inputs)` | A `u64` that is equal for inputs giving an equal blob |
@@ -1070,7 +992,7 @@ never looked at. `read_more` reads further ids into the same inputs under the
 same rules, skipping ids already read. `bytes(id)` gives the whole file of a
 loose input, and for a host or an embedded one its standalone record: the bytes
 a loose file of it would have, so a key over a host does not change when an
-asset embedded in it does. `decode::<T>(id)` decodes either, migrating as a load
+asset embedded in it does. `decode::<T>(id)` decodes either, fixing up an older version as a load
 does but without `on_load`. A key over `bytes(id)` is therefore the same for an
 asset embedded in a host file and for the same asset written as a loose file.
 

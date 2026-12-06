@@ -122,7 +122,7 @@ impl From<&AlphaMode> for AlphaMode {
 ///
 /// Use this as a starting point, or define your own material by implementing
 /// [`AsBindGroup`] (manually or via `#[derive(AsBindGroup)]`).
-#[derive(AsBindGroup, Default, serde::Serialize, serde::Deserialize)]
+#[derive(AsBindGroup, Default, concerto_asset_format::Tagged)]
 #[material(
     vertex_shader = include_str!("../shaders/shader.wgsl"),
     fragment_shader = include_str!("../shaders/shader.wgsl"),
@@ -451,7 +451,7 @@ bitflags! {
 /// 56..64  _padding           vec2<u32>
 /// ```
 #[repr(C)]
-#[derive(Copy, Clone, Pod, Zeroable, serde::Serialize, serde::Deserialize)]
+#[derive(Copy, Clone, Pod, Zeroable, concerto_asset_format::Tagged)]
 pub(crate) struct MaterialUniform {
     base_color_factor: LinearRgba,
     emissive_factor: [f32; 3],
@@ -461,6 +461,7 @@ pub(crate) struct MaterialUniform {
     flags: MaterialFlags,
     alpha_cutoff: f32,
     uv_scale: [f32; 2],
+    #[tagged(skip)]
     _padding: [u32; 2],
 }
 

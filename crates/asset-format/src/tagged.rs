@@ -85,8 +85,9 @@ impl FieldWriter {
 
     /// Adds the field `name` holding `value`.
     pub fn field<T: Serialize + ?Sized>(mut self, name: &'static str, value: &T) -> Self {
-        match bincode::serialize(value) {
-            Ok(bytes) => self.fields.push(WrittenField { name, bytes }),
+        let mut bytes = Vec::new();
+        match bincode::serialize_into(&mut bytes, value) {
+            Ok(()) => self.fields.push(WrittenField { name, bytes }),
             Err(error) if self.error.is_none() => {
                 self.error = Some(TaggedError(format!(
                     "{}.{name} did not serialize: {error}",
