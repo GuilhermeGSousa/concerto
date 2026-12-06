@@ -1,3 +1,4 @@
+use concerto_asset_format::Tagged;
 use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap, hash_map::Keys};
@@ -27,7 +28,7 @@ use crate::inertialization::PoseVelocity;
 use crate::pose::JointPose;
 
 /// The key values of an [`AnimationChannel`], one per key time, for the joint part it animates.
-#[derive(Serialize, Deserialize)]
+#[derive(Tagged)]
 pub enum AnimationChanelOutput {
     /// Translations in the parent bone's space.
     Translation(Vec<Vec3>),
@@ -87,7 +88,7 @@ impl KeySpan {
 ///
 /// Between keys, translation and scale are lerped and rotation is slerped; before the first key
 /// and after the last the nearest key holds.
-#[derive(Serialize, Deserialize)]
+#[derive(Tagged)]
 pub struct AnimationChannel {
     time_samples: Vec<f32>,
     outputs: AnimationChanelOutput,
@@ -291,7 +292,7 @@ impl AnimationChannel {
 }
 
 /// One event on a clip: the value to trigger and the clip time it fires at.
-#[derive(Serialize, Deserialize)]
+#[derive(Tagged)]
 pub struct ClipEventKey {
     /// The clip time the event fires at, in seconds.
     pub time: f32,
@@ -364,7 +365,7 @@ impl<'de> Deserialize<'de> for ClipEventData {
 }
 
 /// Whether a clip is additive, and against what.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Tagged)]
 pub enum Additive {
     /// The clip is a pose, played as it is.
     #[default]
@@ -374,7 +375,7 @@ pub enum Additive {
 }
 
 /// The clip a delta is taken against, the spans of both clips that are aligned, and the bones whose translation is not added.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Tagged)]
 pub struct AdditiveBase {
     /// The clip the delta is taken against.
     pub clip: AssetHandle<AnimationClip>,
@@ -637,14 +638,14 @@ fn hash_range(hash: &mut Fnv1a, range: Option<ClipRange>) {
 
 /// A skeletal animation asset: keyed channels per bone id, clip events, and whether the clip is
 /// additive.
-#[derive(Serialize, Deserialize)]
+#[derive(Tagged)]
 pub struct AnimationClip {
     additive: Additive,
     channels: HashMap<Uuid, Vec<AnimationChannel>>,
     duration: f32,
     frame_rate: Option<f32>,
     events: Vec<ClipEventKey>,
-    #[serde(skip)]
+    #[tagged(skip)]
     delta: Option<AdditiveDelta>,
 }
 
@@ -661,76 +662,14 @@ impl Default for AnimationClip {
     }
 }
 
-impl Asset for AnimationClip {
-    const FORMAT_VERSION: u32 = 3;
-
-    fn name() -> &'static str {
-        "AnimationClip"
-    }
-
-    fn migrate(version: u32, payload: &[u8]) -> anyhow::Result<Self> {
-        match version {
-            1 => {
-                let old: legacy::AnimationClipV1 = bincode::deserialize(payload)?;
-                Ok(legacy::AnimationClipV2::from(old).into())
-            }
-            2 => {
-                let old: legacy::AnimationClipV2 = bincode::deserialize(payload)?;
-                Ok(old.into())
-            }
-            _ => anyhow::bail!(
-                "AnimationClip version {version} has no migration to version {}; re-import its source",
-                Self::FORMAT_VERSION
-            ),
-        }
-    }
+#[derive(Tagged)]
+struct StoredAdditive {
+    additive: Additive,
 }
 
-mod legacy {
-    use std::collections::HashMap;
-
-    use serde::Deserialize;
-    use uuid::Uuid;
-
-    use super::{Additive, AnimationChannel, AnimationClip, ClipEventKey};
-
-    #[derive(Deserialize)]
-    pub(super) struct AnimationClipV1 {
-        channels: HashMap<Uuid, Vec<AnimationChannel>>,
-        duration: f32,
-        frame_rate: Option<f32>,
-    }
-
-    #[derive(Deserialize)]
-    pub(super) struct AnimationClipV2 {
-        channels: HashMap<Uuid, Vec<AnimationChannel>>,
-        duration: f32,
-        frame_rate: Option<f32>,
-        events: Vec<ClipEventKey>,
-    }
-
-    impl From<AnimationClipV1> for AnimationClipV2 {
-        fn from(old: AnimationClipV1) -> Self {
-            Self {
-                channels: old.channels,
-                duration: old.duration,
-                frame_rate: old.frame_rate,
-                events: Vec::new(),
-            }
-        }
-    }
-
-    impl From<AnimationClipV2> for AnimationClip {
-        fn from(old: AnimationClipV2) -> Self {
-            Self {
-                additive: Additive::None,
-                channels: old.channels,
-                duration: old.duration,
-                frame_rate: old.frame_rate,
-                events: old.events,
-                delta: None,
-            }
-        }
+impl Asset for AnimationClip {
+    fn name() -> &'static str {
+        "AnimationClip"
     }
 }
 
@@ -1149,19 +1088,10 @@ impl DerivedData for AnimationClip {
         !matches!(self.additive, Additive::None)
     }
 
-    fn file_is_derived(header: &ContentAssetHeader, payload: &[u8]) -> anyhow::Result<bool> {
-        if header.kind_version < 3 {
-            return Ok(false);
-        }
-        anyhow::ensure!(
-            header.kind_version <= Self::FORMAT_VERSION,
-            "AnimationClip payload is version {}, newer than this build's version {}",
-            header.kind_version,
-            Self::FORMAT_VERSION
-        );
-        let additive: Additive = bincode::deserialize(payload)
+    fn file_is_derived(_header: &ContentAssetHeader, payload: &[u8]) -> anyhow::Result<bool> {
+        let stored: StoredAdditive = bincode::deserialize(payload)
             .context("failed to read whether an AnimationClip is additive")?;
-        Ok(!matches!(additive, Additive::None))
+        Ok(!matches!(stored.additive, Additive::None))
     }
 
     fn derived_inputs(&self) -> Vec<AssetId> {

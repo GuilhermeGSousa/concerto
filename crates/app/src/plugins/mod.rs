@@ -229,7 +229,6 @@ mod tests {
                 id: AssetId::new(),
                 address: "content/hero.gasset".into(),
                 kind: "Mesh".into(),
-                kind_version: None,
                 provenance: None,
             };
             let mut registry = AssetRegistry::new();
@@ -311,7 +310,6 @@ mod tests {
         assert_eq!(
             app.get_resource::<AssetRegistry>().unwrap().get(id),
             Some(&AssetEntry {
-                kind_version: None,
                 ..scanned.get(id).unwrap().clone()
             })
         );

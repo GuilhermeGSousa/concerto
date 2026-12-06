@@ -1,13 +1,11 @@
 use std::path::{Path, PathBuf};
 
-use concerto_foundation::assets::content::check_encoding;
-use concerto_foundation::assets::Asset;
 use concerto_foundation::transform::Transform;
 use concerto_reflect::ReflectedValue;
 use glam::{Mat4, Quat, Vec3};
 use serde::{Deserialize, Serialize};
 
-#[derive(Asset, Serialize, Deserialize)]
+#[derive(Serialize, Deserialize)]
 struct GlamLeaves {
     transform: ReflectedValue,
     vec3: ReflectedValue,
@@ -48,9 +46,11 @@ fn reflected_glam_leaves_keep_their_encoding() {
         mat4: ReflectedValue::encode(&mat4()).unwrap(),
     };
 
-    check_encoding(&leaves, &encoding_dir());
-
     let fixture = std::fs::read(encoding_dir().join("GlamLeaves.v1.bin")).unwrap();
+    assert!(
+        fixture == bincode::serialize(&leaves).unwrap(),
+        "the encoding of a reflected glam leaf changed: scenes saved before the change no longer read"
+    );
     let stored: GlamLeaves = bincode::deserialize(&fixture).unwrap();
 
     let mut read_transform = Transform::default();

@@ -135,25 +135,28 @@ pub use concerto_asset_format::AssetId;
 /// references; never merely for an [`AssetHandle`](handle::AssetHandle)
 /// field, which serializes to its bare [`AssetId`].
 pub trait Asset: Send + Sync + 'static + serde::Serialize + serde::de::DeserializeOwned {
-    /// The version of this type's payload encoding, stored in each content asset's header.
-    const FORMAT_VERSION: u32 = 1;
+    /// The version of this type, stored in each content asset's header.
+    ///
+    /// Fields are stored by name, so it is raised only by a change that needs
+    /// [`fix_up`](Self::fix_up) or that raises
+    /// [`OLDEST_VERSION`](Self::OLDEST_VERSION).
+    const VERSION: u32 = 1;
+
+    /// The oldest version this build reads; an older payload is refused before it is decoded.
+    const OLDEST_VERSION: u32 = 1;
 
     /// Returns the asset type's name, stored in each content asset's header as its kind; the derive
     /// uses the type's name.
     fn name() -> &'static str;
 
-    /// Decodes a payload written at `version`, older than [`FORMAT_VERSION`](Self::FORMAT_VERSION).
+    /// Brings a value decoded from a payload written at `stored`, older than [`VERSION`](Self::VERSION), up to date.
     ///
     /// # Errors
     ///
-    /// Returns an error when the payload cannot be migrated. The default
-    /// implementation rejects every version.
-    fn migrate(version: u32, _payload: &[u8]) -> anyhow::Result<Self> {
-        anyhow::bail!(
-            "{} version {version} has no migration to version {}; re-import its source, or re-create it if it was authored in the editor",
-            Self::name(),
-            Self::FORMAT_VERSION
-        )
+    /// Returns an error when the value cannot be brought forward. The default
+    /// implementation changes nothing.
+    fn fix_up(&mut self, _stored: u32) -> anyhow::Result<()> {
+        Ok(())
     }
 
     /// The ids of every sub-asset this one references.
@@ -174,21 +177,20 @@ pub trait UncookedData:
     /// The asset type whose files carry this data.
     type Asset: Asset;
 
-    /// The version of this type's encoding, stored with each section.
+    /// The version of this type, stored with each section; raised as [`Asset::VERSION`] is.
     const VERSION: u32 = 1;
 
-    /// Decodes a section written at `version`, older than [`VERSION`](Self::VERSION).
+    /// The oldest version this build reads; an older section is refused before it is decoded.
+    const OLDEST_VERSION: u32 = 1;
+
+    /// Brings a value decoded from a section written at `stored`, older than [`VERSION`](Self::VERSION), up to date.
     ///
     /// # Errors
     ///
-    /// Returns an error when the section cannot be migrated. The default
-    /// implementation rejects every version.
-    fn migrate(version: u32, _bytes: &[u8]) -> anyhow::Result<Self> {
-        anyhow::bail!(
-            "the uncooked data of {} version {version} has no migration to version {}; re-import its source, or re-create it if it was authored in the editor",
-            <Self::Asset as Asset>::name(),
-            Self::VERSION
-        )
+    /// Returns an error when the value cannot be brought forward. The default
+    /// implementation changes nothing.
+    fn fix_up(&mut self, _stored: u32) -> anyhow::Result<()> {
+        Ok(())
     }
 }
 

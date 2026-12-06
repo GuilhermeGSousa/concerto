@@ -1,3 +1,4 @@
+use concerto_asset_format::Tagged;
 use std::fmt;
 use std::ops::Range;
 
@@ -154,7 +155,7 @@ pub struct ClipTime {
 /// The bake lays the frames out in spans, one per range of each entry in
 /// order, and one for an entry with no range. A span is a continuous run of
 /// frames of one clip.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Tagged)]
 pub struct MotionDatabase {
     /// The skeleton the clips animate.
     pub skeleton: AssetHandle<Skeleton>,
@@ -174,7 +175,7 @@ pub struct MotionDatabase {
     /// The plane mirrored entries are mirrored across.
     pub mirror_axis: MirrorAxis,
     /// The baked frames, once derived; not saved with the definition.
-    #[serde(skip)]
+    #[tagged(skip)]
     pub baked: Option<BakedDatabase>,
 }
 
@@ -541,80 +542,8 @@ impl MotionDatabase {
 }
 
 impl Asset for MotionDatabase {
-    const FORMAT_VERSION: u32 = 4;
-
     fn name() -> &'static str {
         "MotionDatabase"
-    }
-
-    fn migrate(version: u32, payload: &[u8]) -> anyhow::Result<Self> {
-        match version {
-            3 => {
-                let old: legacy::MotionDatabaseV3 = bincode::deserialize(payload)?;
-                Ok(old.into())
-            }
-            _ => anyhow::bail!(
-                "MotionDatabase version {version} is a bake; a baked motion database is now derived from its definition; delete this file"
-            ),
-        }
-    }
-}
-
-mod legacy {
-    use concerto_animation::clip::AnimationClip;
-    use concerto_foundation::assets::handle::AssetHandle;
-    use concerto_mesh::Skeleton;
-    use serde::Deserialize;
-
-    use super::MotionDatabase;
-    use crate::channel::FeatureChannelData;
-    use crate::definition::{
-        MirrorAxis, MotionEntry, SimulationBoneSettings, TimeRange, TrajectorySettings,
-    };
-
-    #[derive(Deserialize)]
-    struct MotionEntryV3 {
-        clip: AssetHandle<AnimationClip>,
-        range: Option<TimeRange>,
-        mirrored: bool,
-    }
-
-    impl From<MotionEntryV3> for MotionEntry {
-        fn from(old: MotionEntryV3) -> Self {
-            Self {
-                clip: old.clip,
-                ranges: old.range.into_iter().collect(),
-                mirrored: old.mirrored,
-            }
-        }
-    }
-
-    #[derive(Deserialize)]
-    pub(super) struct MotionDatabaseV3 {
-        skeleton: AssetHandle<Skeleton>,
-        entries: Vec<MotionEntryV3>,
-        rate: f32,
-        speed: f32,
-        simulation: SimulationBoneSettings,
-        trajectory: TrajectorySettings,
-        channels: Vec<FeatureChannelData>,
-        mirror_axis: MirrorAxis,
-    }
-
-    impl From<MotionDatabaseV3> for MotionDatabase {
-        fn from(old: MotionDatabaseV3) -> Self {
-            Self {
-                skeleton: old.skeleton,
-                entries: old.entries.into_iter().map(MotionEntry::from).collect(),
-                rate: old.rate,
-                speed: old.speed,
-                simulation: old.simulation,
-                trajectory: old.trajectory,
-                channels: old.channels,
-                mirror_axis: old.mirror_axis,
-                baked: None,
-            }
-        }
     }
 }
 

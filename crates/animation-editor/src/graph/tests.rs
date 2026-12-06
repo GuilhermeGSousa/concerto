@@ -161,7 +161,7 @@ fn write_broken_graph(root: &Path) {
         asset_id: AssetId::new(),
         references: vec![],
         kind: AnimationGraph::name().into(),
-        kind_version: AnimationGraph::FORMAT_VERSION,
+        kind_version: AnimationGraph::VERSION,
         provenance: None,
         uncooked: None,
         derived: None,

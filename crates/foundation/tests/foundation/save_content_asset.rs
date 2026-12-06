@@ -38,7 +38,7 @@ struct Axle {
 }
 
 impl Asset for Axle {
-    const FORMAT_VERSION: u32 = 4;
+    const VERSION: u32 = 4;
 
     fn name() -> &'static str {
         "Axle"
@@ -57,7 +57,6 @@ fn a_save_writes_a_readable_asset_under_a_minted_id_and_a_re_save_keeps_it() {
         id: existing,
         address: "content/other.gasset".into(),
         kind: "Widget".into(),
-        kind_version: None,
         provenance: None,
     });
 
@@ -144,18 +143,13 @@ fn a_save_writes_a_readable_asset_under_a_minted_id_and_a_re_save_keeps_it() {
     );
 
     let axle = "content/axles/front.gasset";
-    let id = save_content_asset_into(&Axle { length: 2 }, &project_root, axle, &mut registry)
-        .expect("save");
+    save_content_asset_into(&Axle { length: 2 }, &project_root, axle, &mut registry).expect("save");
     assert_eq!(
         ContentAssetHeader::read_file(&project_root.join(axle))
             .unwrap()
             .kind_version,
         4,
         "a save writes the type's version"
-    );
-    assert_eq!(
-        registry.get(id).and_then(|entry| entry.kind_version),
-        Some(4)
     );
     save_content_asset_into(&Axle { length: 3 }, &project_root, address, &mut registry)
         .expect("save over another kind");
@@ -175,7 +169,7 @@ fn imported_widget_header(sub_asset: &str) -> ContentAssetHeader {
         asset_id: AssetId::new(),
         references: Vec::new(),
         kind: "Widget".to_string(),
-        kind_version: Widget::FORMAT_VERSION,
+        kind_version: Widget::VERSION,
         provenance: Some(ImportProvenance {
             source: "assets/wheel.glb".to_string(),
             sub_asset: sub_asset.to_string(),
@@ -239,9 +233,13 @@ fn a_resave_keeps_the_id_and_the_import_provenance() {
             drawing: vec![1, 2]
         }
     );
-    entry
-        .read_uncooked::<Blueprint>(&project_root)
-        .expect_err("a section older than its type's version, with no migration, is refused");
+    assert_eq!(
+        entry.read_uncooked::<Blueprint>(&project_root).unwrap(),
+        Some(Blueprint {
+            drawing: vec![1, 2]
+        }),
+        "a section older than its type's version still reads"
+    );
     let redrawn = Blueprint {
         drawing: vec![3, 4, 5],
     };

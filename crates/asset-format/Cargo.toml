@@ -8,10 +8,14 @@ license.workspace = true
 
 [dependencies]
 anyhow = "1"
+concerto-asset-format-macros.workspace = true
 serde = { version = "1", features = ["derive"] }
 bincode = "1.3"
 uuid = { version = "1.18.1", features = ["v4", "v5", "js", "serde"] }
 toml = "1"
+
+[dev-dependencies]
+proptest.workspace = true
 
 [lints]
 workspace = true

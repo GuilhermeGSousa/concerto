@@ -436,8 +436,8 @@ impl Project {
             derived: None,
             embedded: Vec::new(),
         };
-        let host = header(Leaf::name(), Leaf::FORMAT_VERSION, "scene");
-        let embedded = header(A::name(), A::FORMAT_VERSION, embedded_as);
+        let host = header(Leaf::name(), Leaf::VERSION, "scene");
+        let embedded = header(A::name(), A::VERSION, embedded_as);
         let file = host
             .write_with_embedded(
                 &bincode::serialize(&Leaf { value: 0 }).unwrap(),
@@ -460,7 +460,6 @@ impl Project {
                 id: header.asset_id,
                 address: address.clone(),
                 kind: header.kind,
-                kind_version: Some(header.kind_version),
                 provenance: header.provenance,
                 embedded_in,
             });

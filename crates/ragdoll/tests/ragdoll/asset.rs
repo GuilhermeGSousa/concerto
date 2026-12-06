@@ -1,9 +1,8 @@
 use std::f32::consts::FRAC_PI_3;
-use std::path::Path;
 
 use concerto_foundation::assets::{
     Asset, AssetId,
-    content::{ContentAssetHeader, check_encoding, decode_content_asset},
+    content::{ContentAssetHeader, decode_content_asset},
     handle::AssetHandle,
 };
 use concerto_foundation::transform::Transform;
@@ -19,19 +18,14 @@ use proptest::prelude::*;
 
 use crate::common::{BONE, spine_part, spine_ragdoll, spine_skeleton, world_with_floor};
 
-fn encoding_dir() -> &'static Path {
-    Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/encoding"))
-}
-
 #[test]
 fn a_ragdoll_built_in_code_saves_loads_and_drops_as_one_jointed_body() {
     let authored = spine_ragdoll();
-    check_encoding(&authored, encoding_dir());
     let header = ContentAssetHeader {
         asset_id: AssetId::new(),
         references: vec![authored.skeleton.id()],
         kind: Ragdoll::name().to_string(),
-        kind_version: Ragdoll::FORMAT_VERSION,
+        kind_version: Ragdoll::VERSION,
         provenance: None,
         uncooked: None,
         derived: None,

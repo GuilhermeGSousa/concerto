@@ -13,7 +13,6 @@ fn entry(path: &str, kind: &str) -> AssetEntry {
         id: AssetId::new(),
         address: format!("content/{path}.gasset"),
         kind: kind.into(),
-        kind_version: None,
         provenance: None,
     }
 }

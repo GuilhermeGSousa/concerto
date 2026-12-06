@@ -21,7 +21,7 @@ packages under `examples/` on engine and gizmos.
 `python3 .github/scripts/dependencies.py` checks the layers, and that the root
 crate does not reach `concerto-jolt-ffi` on `wasm32-unknown-unknown`.
 
-`ecs`, `foundation`, `render`, and `reflect` each have a `macros` sub-crate.
+`ecs`, `foundation`, `render`, `reflect` and `asset-format` each have a `macros` sub-crate.
 `jolt-ffi` builds Jolt from the submodule at `crates/jolt-ffi/vendor/JoltPhysics`.
 
 ## Plugins
@@ -137,8 +137,7 @@ sounds) are imported once, ahead of time. The running game never reads them.
   embedded, each an asset with its own UUID, and one `.gasset` for each
   texture, clip and other output. A source with no scene writes one file per
   output. It writes `<source>.import.toml` beside the source to pin each
-  sub-asset's UUID. Only an import, or `pack-imports`, which converts a
-  project's older one-file-per-output imports in place, writes a file with
+  sub-asset's UUID. Only an import writes a file with
   embedded assets; a save over one is refused, so an import's scene is
   read-only. It returns an `AssetEntry` for each output, and the
   editor adds them to its registry. There is no import command line.
@@ -183,7 +182,7 @@ sounds) are imported once, ahead of time. The running game never reads them.
   one gets the id of its name path in the captured scene, made unique. The
   editor gives an entity it creates, duplicates or places a fresh id.
 - A scene node may be a link: the `SceneLink` component names another scene and
-  holds the changes made to its nodes (`Scene` format version 2, `SceneNode::link`).
+  holds the changes made to its nodes (`SceneNode::link`).
   `request_link_spawns` runs in `Update`: once the linked scene has loaded it
   spawns the scene's nodes under the link's entity, each tagged
   `LinkedNode { link, node }` with its node's id and kept in the link's
@@ -242,9 +241,7 @@ sounds) are imported once, ahead of time. The running game never reads them.
   summary's, and `TextureSource::derive_levels` decodes it, resolves `Auto` from the role,
   fits `max_size` (to whole 4×4 blocks for BC), builds the mips and encodes
   each level in BC1, BC4, BC5, BC7 or RGBA8; `apply_derived` keeps the levels
-  and the summary. A version-2 file, with its source in the payload, migrates
-  to the summary and has no section, so it derives only from a cached blob
-  until it is imported again. The encoder is native only, so an uncooked web run
+  and the summary. The encoder is native only, so an uncooked web run
   derives RGBA8. `Texture::new` builds the mip chain from its RGBA8 level; it
   never derives, and `Texture` has no `on_load` work.
 - A packaged build can carry the blob in the file. Every `concerto::run`

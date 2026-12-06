@@ -121,8 +121,8 @@ fn existing_file(path: &std::path::Path) -> Result<Option<std::path::PathBuf>, S
     }
 }
 
-/// Derives `Asset`, naming the asset after its type, with the format version given by
-/// `#[asset(version = n)]`.
+/// Derives `Asset`, naming the asset after its type, with the version given by
+/// `#[asset(version = n)]` and the oldest version read by `#[asset(oldest = n)]`.
 ///
 /// # Panics
 ///
@@ -134,39 +134,62 @@ pub fn asset(input: TokenStream) -> TokenStream {
     impl_asset(&ast)
 }
 
-fn asset_version(ast: &syn::DeriveInput) -> syn::Result<Option<u32>> {
-    let mut version = None;
-    for attr in ast
-        .attrs
-        .iter()
-        .filter(|attr| attr.path().is_ident("asset"))
-    {
-        attr.parse_nested_meta(|meta| {
-            let expected = || meta.error("expected #[asset(version = …)] with an integer literal");
-            if !meta.path.is_ident("version") {
-                return Err(expected());
-            }
-            match meta.value().and_then(|value| value.parse::<syn::Lit>()) {
-                Ok(syn::Lit::Int(int)) => {
-                    version = Some(int.base10_parse::<u32>()?);
-                    Ok(())
+#[derive(Default)]
+struct AssetVersions {
+    version: Option<u32>,
+    oldest: Option<u32>,
+}
+
+impl AssetVersions {
+    fn parse(ast: &syn::DeriveInput) -> syn::Result<Self> {
+        let mut versions = Self::default();
+        for attr in ast
+            .attrs
+            .iter()
+            .filter(|attr| attr.path().is_ident("asset"))
+        {
+            attr.parse_nested_meta(|meta| {
+                let expected = || {
+                    meta.error(
+                        "expected #[asset(version = …)] or #[asset(oldest = …)] with an integer literal",
+                    )
+                };
+                let slot = if meta.path.is_ident("version") {
+                    &mut versions.version
+                } else if meta.path.is_ident("oldest") {
+                    &mut versions.oldest
+                } else {
+                    return Err(expected());
+                };
+                match meta.value().and_then(|value| value.parse::<syn::Lit>()) {
+                    Ok(syn::Lit::Int(int)) => {
+                        *slot = Some(int.base10_parse::<u32>()?);
+                        Ok(())
+                    }
+                    _ => Err(expected()),
                 }
-                _ => Err(expected()),
-            }
-        })?;
+            })?;
+        }
+        Ok(versions)
     }
-    Ok(version)
 }
 
 fn impl_asset(ast: &syn::DeriveInput) -> TokenStream {
     let name = &ast.ident;
-    let version = match asset_version(ast) {
-        Ok(version) => version.map(|version| quote! { const FORMAT_VERSION: u32 = #version; }),
+    let versions = match AssetVersions::parse(ast) {
+        Ok(versions) => versions,
         Err(error) => return error.to_compile_error().into(),
     };
+    let version = versions
+        .version
+        .map(|version| quote! { const VERSION: u32 = #version; });
+    let oldest = versions
+        .oldest
+        .map(|oldest| quote! { const OLDEST_VERSION: u32 = #oldest; });
     let gen = quote! {
         impl Asset for #name {
             #version
+            #oldest
 
             fn name() -> &'static str {
                 stringify!(#name)

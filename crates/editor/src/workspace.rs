@@ -315,7 +315,6 @@ mod tests {
             id: AssetId::new(),
             address: "notes.gasset".into(),
             kind: "Notes".into(),
-            kind_version: None,
             provenance: None,
         };
         let mut content = AssetRegistry::default();

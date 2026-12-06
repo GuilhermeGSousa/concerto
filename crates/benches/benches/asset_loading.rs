@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use criterion::{criterion_group, criterion_main, Criterion};
-use serde::{Deserialize, Serialize};
 
+use concerto_asset_format::Tagged;
 use concerto_ecs::World;
 use concerto_foundation::assets::{
     asset_server::{handle_asset_load_events, AssetServer},
@@ -19,14 +19,14 @@ use concerto_foundation::assets::{
 const EMBEDDED: usize = 1_000;
 const HOST_PAYLOAD_BYTES: usize = 8 << 20;
 
-#[derive(Asset, Serialize, Deserialize)]
+#[derive(Asset, Tagged)]
 struct Host {
     filler: Vec<u8>,
 }
 
 impl LoadableAsset for Host {}
 
-#[derive(Asset, Serialize, Deserialize)]
+#[derive(Asset, Tagged)]
 struct Part {
     vertices: Vec<f32>,
 }
@@ -38,7 +38,7 @@ fn header<A: Asset>(name: &str) -> ContentAssetHeader {
         asset_id: AssetId::new(),
         references: Vec::new(),
         kind: A::name().to_string(),
-        kind_version: A::FORMAT_VERSION,
+        kind_version: A::VERSION,
         provenance: Some(ImportProvenance {
             source: "assets/host.glb".into(),
             sub_asset: name.into(),

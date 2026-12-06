@@ -1,9 +1,13 @@
 //! Shared persistent asset identity and binary framing, independent of the engine.
+pub mod tagged;
+
 use anyhow::{bail, Context};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
+
+pub use concerto_asset_format_macros::Tagged;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 /// The persistent identity of an asset, a UUID that stays the same when its file is moved or
@@ -85,7 +89,7 @@ pub const CONTENT_ASSET_MAGIC: [u8; 4] = *b"GRDY";
 /// The version of the framing and [`ContentAssetHeader`], written before the header.
 ///
 /// It changes only when they change, never for a payload.
-pub const CONTENT_FORMAT_VERSION: u32 = 8;
+pub const CONTENT_FORMAT_VERSION: u32 = 9;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 /// The header of a content asset file: its identity, kind, references and provenance, read without
@@ -100,7 +104,7 @@ pub struct ContentAssetHeader {
     pub references: Vec<AssetId>,
     /// Authoritative type tag; must equal the loading type's `Asset::name()`.
     pub kind: String,
-    /// The `Asset::FORMAT_VERSION` of `kind` that the payload was written with.
+    /// The `Asset::VERSION` of `kind` that the payload was written with.
     pub kind_version: u32,
     /// Where this content asset came from, if `import` produced it from a
     /// DCC source rather than an editor saving it directly.
@@ -149,89 +153,15 @@ impl ContentAssetHeader {
         let mut rest = bytes;
         let version: u32 = bincode::deserialize_from(&mut rest)
             .context("failed to deserialize content asset header")?;
-        match version {
-            8 => {
-                let header: Self =
-                    bincode::deserialize(rest).context("failed to deserialize content asset header")?;
-                header.check_directory(None)?;
-                Ok(header)
-            }
-            7 => {
-                let header: HeaderV7 = bincode::deserialize(rest)
-                    .context("failed to deserialize version 7 content asset header")?;
-                let header = ContentAssetHeader {
-                    asset_id: header.asset_id,
-                    references: header.references,
-                    kind: header.kind,
-                    kind_version: header.kind_version,
-                    provenance: header.provenance,
-                    uncooked: None,
-                    derived: header.derived,
-                    embedded: header
-                        .embedded
-                        .into_iter()
-                        .map(|asset| EmbeddedAsset {
-                            asset_id: asset.asset_id,
-                            references: asset.references,
-                            kind: asset.kind,
-                            kind_version: asset.kind_version,
-                            provenance: asset.provenance,
-                            uncooked: None,
-                            derived: asset.derived,
-                            offset: asset.offset,
-                            len: asset.len,
-                        })
-                        .collect(),
-                };
-                header.check_directory(None)?;
-                Ok(header)
-            }
-            6 => {
-                let header: HeaderV6 = bincode::deserialize(rest)
-                    .context("failed to deserialize version 6 content asset header")?;
-                Ok(ContentAssetHeader {
-                    asset_id: header.asset_id,
-                    references: header.references,
-                    kind: header.kind,
-                    kind_version: header.kind_version,
-                    provenance: header.provenance,
-                    uncooked: None,
-                    derived: header.derived,
-                    embedded: Vec::new(),
-                })
-            }
-            5 => {
-                let header: HeaderV5 = bincode::deserialize(rest)
-                    .context("failed to deserialize version 5 content asset header")?;
-                Ok(ContentAssetHeader {
-                    asset_id: header.asset_id,
-                    references: header.references,
-                    kind: header.kind,
-                    kind_version: header.kind_version,
-                    provenance: header.provenance,
-                    uncooked: None,
-                    derived: None,
-                    embedded: Vec::new(),
-                })
-            }
-            4 => {
-                let header: HeaderV4 = bincode::deserialize(rest)
-                    .context("failed to deserialize version 4 content asset header")?;
-                Ok(ContentAssetHeader {
-                    asset_id: header.asset_id,
-                    references: header.references,
-                    kind: header.kind,
-                    kind_version: 1,
-                    provenance: header.provenance,
-                    uncooked: None,
-                    derived: None,
-                    embedded: Vec::new(),
-                })
-            }
-            other => bail!(
-                "unsupported content asset format version {other} (this build reads versions 4 to 8)"
-            ),
+        if version != CONTENT_FORMAT_VERSION {
+            bail!(
+                "content asset format version {version} is not read by this build, which reads version {CONTENT_FORMAT_VERSION}: delete the file, then re-import its source or re-create it"
+            );
         }
+        let header: Self =
+            bincode::deserialize(rest).context("failed to deserialize content asset header")?;
+        header.check_directory(None)?;
+        Ok(header)
     }
 
     fn check_directory(&self, body_len: Option<u64>) -> anyhow::Result<()> {
@@ -380,7 +310,7 @@ pub struct EmbeddedAsset {
     pub references: Vec<AssetId>,
     /// Authoritative type tag; must equal the loading type's `Asset::name()`.
     pub kind: String,
-    /// The `Asset::FORMAT_VERSION` of `kind` that the payload was written with.
+    /// The `Asset::VERSION` of `kind` that the payload was written with.
     pub kind_version: u32,
     /// The import output this asset is; its `sub_asset` is the asset's name inside the file.
     pub provenance: ImportProvenance,
@@ -503,56 +433,6 @@ pub struct EmbeddedPayload<'a> {
     pub uncooked: Option<&'a [u8]>,
     /// The derived blob the header's `derived` section describes, if any.
     pub derived_blob: Option<&'a [u8]>,
-}
-
-#[derive(Deserialize)]
-struct HeaderV7 {
-    asset_id: AssetId,
-    references: Vec<AssetId>,
-    kind: String,
-    kind_version: u32,
-    provenance: Option<ImportProvenance>,
-    derived: Option<DerivedSection>,
-    embedded: Vec<EmbeddedAssetV7>,
-}
-
-#[derive(Deserialize)]
-struct EmbeddedAssetV7 {
-    asset_id: AssetId,
-    references: Vec<AssetId>,
-    kind: String,
-    kind_version: u32,
-    provenance: ImportProvenance,
-    derived: Option<DerivedSection>,
-    offset: u64,
-    len: u64,
-}
-
-#[derive(Deserialize)]
-struct HeaderV6 {
-    asset_id: AssetId,
-    references: Vec<AssetId>,
-    kind: String,
-    kind_version: u32,
-    provenance: Option<ImportProvenance>,
-    derived: Option<DerivedSection>,
-}
-
-#[derive(Deserialize)]
-struct HeaderV5 {
-    asset_id: AssetId,
-    references: Vec<AssetId>,
-    kind: String,
-    kind_version: u32,
-    provenance: Option<ImportProvenance>,
-}
-
-#[derive(Deserialize)]
-struct HeaderV4 {
-    asset_id: AssetId,
-    references: Vec<AssetId>,
-    kind: String,
-    provenance: Option<ImportProvenance>,
 }
 
 /// The offline source, and the sub-asset within it, that `import` produced a content asset from.
@@ -851,7 +731,7 @@ impl HostExtent {
 pub struct AssetRecord<'a> {
     /// The `Asset::name()` of the type the payload holds.
     pub kind: &'a str,
-    /// The `Asset::FORMAT_VERSION` the payload was written with.
+    /// The `Asset::VERSION` the payload was written with.
     pub kind_version: u32,
     /// The payload, without the uncooked section and the derived blob.
     pub payload: &'a [u8],
@@ -1172,8 +1052,6 @@ pub struct ScannedEntry {
     pub address: String,
     /// The asset kind, as the header's `kind` tags it.
     pub kind: String,
-    /// The header's `kind_version`; `None` for a registry line.
-    pub kind_version: Option<u32>,
     /// Where an imported asset came from; `None` for an authored asset and for a registry line.
     pub provenance: Option<ImportProvenance>,
     /// The host whose file at `address` holds the asset, and its name there; `None` for the host or a loose asset.
@@ -1254,7 +1132,6 @@ impl ScannedEntry {
                 id: host_id,
                 address: address.clone(),
                 kind: header.kind,
-                kind_version: Some(header.kind_version),
                 provenance: header.provenance,
                 embedded_in: None,
             };
@@ -1262,7 +1139,6 @@ impl ScannedEntry {
                 id: asset.asset_id,
                 address: address.clone(),
                 kind: asset.kind,
-                kind_version: Some(asset.kind_version),
                 embedded_in: Some(EmbeddedIn {
                     host: host_id,
                     name: asset.provenance.sub_asset.clone(),
@@ -1371,7 +1247,6 @@ impl ScannedEntry {
                 id,
                 address: record.address,
                 kind: record.kind,
-                kind_version: None,
                 provenance: None,
                 embedded_in,
             });

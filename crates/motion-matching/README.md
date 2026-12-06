@@ -99,11 +99,6 @@ each is checked on its own. A clip is listed twice only to bake it both plain
 and mirrored. `planned_spans()` is the number of spans the definition asks
 for.
 
-The saved format is version 4. A version 3 file, where an entry held one
-optional range, loads with that range as a list of one, or an empty list for
-a whole clip, and is written at version 4 by its next save. A version below 3
-is a bake and is refused.
-
 `SimulationBoneSettings`: `position_joint` (`"Spine2"`) and `facing_joint`
 (`"Hips"`) are `JointName`s; `facing_axis` (`JointAxis::Y`) is the facing
 joint's forward in its own space, one of `X`, `NegX`, `Y`, `NegY`, `Z` and
@@ -188,11 +183,8 @@ original's forward only when the facing joint's rest axis, its model-space rest
 rotation times `facing_axis`, lies in the plane; the bake does not check this.
 With no mirrored entry no mirror is built.
 
-`MotionDatabase` is at version 3, and implements `Asset` by hand. A
-`MotionDatabase` file at version 1 or 2 is an old bake and fails to load with
-"a baked motion database is now derived from its definition; delete this
-file". A file of the old `MotionDatabaseDefinition` kind is not read: re-create
-it in the editor as a `MotionDatabase`.
+`MotionDatabase` implements `Asset` by hand and stores its fields by name; see
+"Changing an asset type" in `docs/asset-importing.md`.
 
 ### Feature channels
 

@@ -20,9 +20,6 @@ use concerto_reflect::Reflect;
 /// Where imported outputs are placed in a project's content tree.
 pub mod config;
 pub mod metadata;
-mod pack;
-
-pub use pack::{pack_imports, PackReport, PackedSource};
 
 use config::{content_address, ContentConfig};
 use metadata::{sidecar_path, OutputMetadata, SourceMetadata};
@@ -637,7 +634,6 @@ impl ImportSite<'_> {
             id: sub_asset.asset_id,
             address,
             kind: header.kind,
-            kind_version: Some(header.kind_version),
             provenance: header.provenance,
         };
         registry.insert(entry.clone());

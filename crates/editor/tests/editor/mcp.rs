@@ -523,7 +523,7 @@ fn write_scene(root: &Path, address: &str, id: AssetId, scene: &Scene) {
         address,
         id,
         Scene::name(),
-        Scene::FORMAT_VERSION,
+        Scene::VERSION,
         None,
         &bincode::serialize(scene).unwrap(),
     );
