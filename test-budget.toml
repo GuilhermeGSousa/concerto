@@ -1,7 +1,7 @@
 "." = 3
 "crates/animation" = 96
 "crates/animation-editor" = 24
-"crates/app" = 18
+"crates/app" = 19
 "crates/asset-build" = 4
 "crates/asset-format" = 8
 "crates/asset-import" = 2
