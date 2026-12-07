@@ -634,6 +634,21 @@ steps, and drops. The crate has three parts:
   of render assets per frame, set after the recipe and again after
   `finish_plugin_build`, so a game's own `RenderAssetBytesPerFrame` does not
   apply in the editor.
+  `hosted::describe(request)` builds an `App` the same way from the recipe
+  alone, with no edit tools and no scene plugins, to describe its schedules,
+  and returns a `PendingDescription` for the caller to put on its document.
+  It is a path of its own: it is not served the project, not warmed up, never
+  stepped, never the edit target, and never a `HostedApp`. Each `First`,
+  `finish_descriptions` polls its plugins' `ready`, then calls
+  `App::describe_schedules`, which finishes the plugins and compiles both
+  worlds without running `Startup`, on a thread of its own under
+  `FinishBuildsOffThread` and inline otherwise, and drops the `App`. It
+  replaces the component with `Described(AppDescription)`, or with
+  `DescriptionFailed(String)`, the panic message of the recipe, a plugin
+  step or describing. `PendingDescription` brings `BackgroundWork`, which is
+  removed with it, so under `--mcp` frames run and `status` reads busy until
+  it lands. The editor describes with `HostRole::Edit`, so no audio device is
+  opened; a recipe with `RenderPlugin` needs the request's `Gpu`.
 - `src/tools/` is everything that runs inside an edit `App`: the editor camera,
   the grid, picking, the component gizmos (`component_gizmos.rs`), the
   transform gizmo, and the listeners that apply each edit. `EditToolsPlugin` installs it. The half that edits and captures a

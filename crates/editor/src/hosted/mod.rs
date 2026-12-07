@@ -1,4 +1,5 @@
 //! `App`s the editor holds as values: building, stepping, and the messages in and out.
+mod description;
 pub mod events;
 pub mod input;
 pub mod seam;
@@ -52,6 +53,8 @@ use concerto_window::{
     plugin::{Window, WindowCommand},
 };
 
+use description::finish_descriptions;
+pub use description::{Described, DescriptionFailed, PendingDescription, describe};
 pub use events::{Hosted, HostedAppEvents, HostedEventsAppExt};
 pub use seam::{EditWorld, EditWorldSignals};
 pub use target::{EditTarget, SetEditTarget, ViewportTarget};
@@ -494,6 +497,38 @@ fn hosted_upload_budget() -> RenderAssetBytesPerFrame {
     }
 }
 
+impl HostRequest<'_> {
+    fn build_app(
+        &self,
+        picture: &SharedTexture,
+        extra: impl FnOnce(&mut App),
+    ) -> Result<App, String> {
+        let mut app = match self.role {
+            HostRole::Edit => App::for_editing(),
+            HostRole::Game => App::new(),
+            HostRole::Preview => App::for_previewing(),
+        };
+        if let Some(gpu) = self.gpu {
+            app.insert_resource(gpu.clone())
+                .insert_resource(DrawTarget::Texture(picture.clone()));
+        }
+        app.insert_resource(Window::new(self.size, self.scale_factor));
+        let built = catch_unwind(AssertUnwindSafe(|| {
+            (self.recipe)(&mut app);
+            extra(&mut app);
+            if let Some(open) = self.clipboard
+                && let Some(clipboard) = app.get_resource_mut::<WindowClipboard>()
+            {
+                open(clipboard);
+            }
+            app.insert_resource(hosted_upload_budget());
+        }));
+        built
+            .map(|()| app)
+            .map_err(|payload| panic_message(payload, "the recipe"))
+    }
+}
+
 /// Starts building an `App`; `on_ready` runs once on it before it becomes a [`HostedApp`].
 pub fn begin(
     request: HostRequest<'_>,
@@ -502,28 +537,8 @@ pub fn begin(
 ) -> PendingApp {
     let started = Instant::now();
     let picture = SharedTexture::new(PICTURE_FORMAT);
-    let mut app = match request.role {
-        HostRole::Edit => App::for_editing(),
-        HostRole::Game => App::new(),
-        HostRole::Preview => App::for_previewing(),
-    };
-    if let Some(gpu) = request.gpu {
-        app.insert_resource(gpu.clone())
-            .insert_resource(DrawTarget::Texture(picture.clone()));
-    }
-    app.insert_resource(Window::new(request.size, request.scale_factor));
-    let built = catch_unwind(AssertUnwindSafe(|| {
-        (request.recipe)(&mut app);
-        extra(&mut app);
-        if let Some(open) = request.clipboard
-            && let Some(clipboard) = app.get_resource_mut::<WindowClipboard>()
-        {
-            open(clipboard);
-        }
-        app.insert_resource(hosted_upload_budget());
-    }));
-    let (phase, failure) = match built {
-        Ok(()) => (
+    let (phase, failure) = match request.build_app(&picture, extra) {
+        Ok(app) => (
             Phase::Building(Box::new(HostedApp {
                 app,
                 picture,
@@ -531,7 +546,7 @@ pub fn begin(
             })),
             None,
         ),
-        Err(payload) => (Phase::Done, Some(panic_message(payload, "the recipe"))),
+        Err(failure) => (Phase::Done, Some(failure)),
     };
     PendingApp {
         phase,
@@ -987,6 +1002,7 @@ impl Plugin for HostedPlugin {
                     forward_registry,
                     finish_pending,
                     finish_pending_play,
+                    finish_descriptions,
                     input::sync_in_viewport,
                     input::step_viewport_target,
                 )
@@ -1503,5 +1519,73 @@ mod tests {
                 .is_loading()
         );
         assert!(hosted_frames(&hosted) > 1);
+    }
+
+    struct BreaksInFinish;
+
+    impl Plugin for BreaksInFinish {
+        fn build(&self, _: &mut App) {}
+
+        fn finish(&self, _: &mut App) {
+            panic!("the game broke");
+        }
+    }
+
+    fn breaking_recipe(app: &mut App) {
+        plain_recipe(app);
+        app.register_plugin(BreaksInFinish);
+    }
+
+    fn has<C: Component>(world: &World, document: Entity) -> bool {
+        world.get_component_for_entity::<C>(document).is_some()
+    }
+
+    #[test]
+    fn describing_a_game_yields_its_schedules_or_why_it_failed_and_never_an_edit_target() {
+        let mut world = off_thread_world();
+        let plain = world.spawn(describe(request(plain_recipe)));
+        let broken = world.spawn(describe(request(breaking_recipe)));
+        assert!(has::<crate::asset_editor::BackgroundWork>(&world, plain));
+        let mut system = concerto_ecs::IntoSystem::into_system(finish_descriptions);
+        concerto_ecs::System::initialize(&mut system, &mut world);
+
+        frames_until(
+            &mut world,
+            |world| concerto_ecs::System::run_and_apply(&mut system, (), world),
+            |world| {
+                !has::<PendingDescription>(world, plain)
+                    && !has::<PendingDescription>(world, broken)
+            },
+        );
+
+        let described = &world
+            .get_component_for_entity::<Described>(plain)
+            .unwrap()
+            .0;
+        let update = described.worlds[0]
+            .schedules
+            .iter()
+            .find(|schedule| schedule.name == "Update")
+            .unwrap();
+        assert!(
+            update
+                .description
+                .systems
+                .iter()
+                .any(|system| system.name.ends_with("count_frame") && system.admitted)
+        );
+        assert_eq!(
+            world
+                .get_component_for_entity::<DescriptionFailed>(broken)
+                .unwrap()
+                .0,
+            "the game broke"
+        );
+        for document in [plain, broken] {
+            assert!(!has::<crate::asset_editor::BackgroundWork>(
+                &world, document
+            ));
+            assert!(!has::<EditTarget>(&world, document));
+        }
     }
 }

@@ -73,6 +73,10 @@ An `App` does not run itself. A host builds it, feeds it, and steps it:
    A host may run `finish_plugin_build()` on another thread, as the editor
    does; it then gives the `App` a `MainThreadExecutor` for that thread while
    it runs, so non-`Send` `Startup` systems run there, and puts its own back.
+   A host that only wants to know what the schedules hold calls
+   `describe_schedules()` instead, which finishes the plugins, compiles both
+   worlds, consumes the `App` and runs no `Startup`; the editor's describe
+   `App` (see Editor) does it.
 4. Each frame, push `WindowEvent`s into the main world, call `update()`, and
    read `Window` for what the game asked for.
 
@@ -296,7 +300,7 @@ cargo run -p tech-demo-editor -- --project <scratch copy of the tech demo>
 `--project <dir>` opens that project's `content/` tree instead of the game's
 own.
 
-The editor is a host as well as a hosted program. Four kinds of `App` exist
+The editor is a host as well as a hosted program. Five kinds of `App` exist
 while it runs:
 
 - **The editor `App`,** driven by the winit host, or by the MCP host under
@@ -342,6 +346,13 @@ while it runs:
   game's unmarked systems stay out. It has no scene file and no scene tools.
   The asset editor drives it with signals through `PreviewSignals` and reads
   its events as `Hosted<E>`.
+- **A describe `App`,** built by `hosted::describe` to show the game's
+  schedules. It has the edit role, `App::for_editing()`, and the recipe alone,
+  held as a `PendingDescription` on a document until its plugins are ready.
+  Then `App::describe_schedules` finishes the plugins and compiles both
+  worlds without running `Startup`, and the `App` is dropped; the document
+  keeps only the `Described` result, or `DescriptionFailed`. It is never
+  served the project, stepped, or made the edit target.
 
 `crates/editor/src/hosted/` is the host. Each frame, in `First`, it steps the
 document's `HostedApp` on the active tab, the edit `App`, the play `App` while
