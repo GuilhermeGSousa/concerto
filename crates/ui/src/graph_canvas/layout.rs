@@ -5,7 +5,7 @@ use std::collections::{HashMap, VecDeque};
 use crate::node::UIBox;
 use glam::Vec2;
 
-use super::{CanvasLink, CanvasMode, CanvasNode, CanvasNodeId, CanvasPart};
+use super::{CanvasLink, CanvasMode, CanvasNode, CanvasNodeId, CanvasPart, CanvasPlacement};
 
 /// Width of every node box, in logical pixels.
 pub const NODE_WIDTH: f32 = 224.0;
@@ -336,22 +336,33 @@ fn place_diagram(nodes: &[CanvasNode], edges: &[Edge], heights: &[f32]) -> Vec<P
         .collect()
 }
 
+impl CanvasMode {
+    fn column_left(self, column: usize) -> f32 {
+        let gap = match self {
+            Self::Flow => COLUMN_GAP,
+            Self::Diagram => DIAGRAM_COLUMN_GAP,
+        };
+        MARGIN + column as f32 * (NODE_WIDTH + gap)
+    }
+}
+
 fn boxes(
     nodes: &[CanvasNode],
     placements: &[Placement],
     heights: &[f32],
     mode: CanvasMode,
+    placement: CanvasPlacement,
 ) -> Vec<NodeBox> {
     nodes
         .iter()
         .zip(placements)
         .zip(heights)
         .map(|((node, at), &height)| {
-            let gap = match mode {
-                CanvasMode::Flow => COLUMN_GAP,
-                CanvasMode::Diagram => DIAGRAM_COLUMN_GAP,
+            let laid_out = Vec2::new(mode.column_left(at.column), at.top);
+            let min = match placement {
+                CanvasPlacement::Auto => laid_out,
+                CanvasPlacement::Manual => node.position.unwrap_or(laid_out),
             };
-            let min = Vec2::new(MARGIN + at.column as f32 * (NODE_WIDTH + gap), at.top);
             let subtitle = if node.subtitle.is_some() {
                 SUBTITLE_HEIGHT
             } else {
@@ -468,14 +479,22 @@ fn lane_under(boxes: &[NodeBox], from: UIBox, to: UIBox) -> Option<f32> {
 }
 
 /// Lays out `nodes` and `links`: a tree per root growing leftward in `Flow`, layers left to right in `Diagram`.
-pub fn layout(nodes: &[CanvasNode], links: &[CanvasLink], mode: CanvasMode) -> CanvasLayout {
+///
+/// With [`CanvasPlacement::Manual`] a node that has a [`CanvasNode::position`] sits there
+/// instead, and the links run between the boxes as placed.
+pub fn layout(
+    nodes: &[CanvasNode],
+    links: &[CanvasLink],
+    mode: CanvasMode,
+    placement: CanvasPlacement,
+) -> CanvasLayout {
     let edges = edges_of(nodes, links);
     let heights: Vec<f32> = nodes.iter().map(|node| node.node_height(mode)).collect();
     let placements = match mode {
         CanvasMode::Flow => place_flow(nodes, &edges, &heights),
         CanvasMode::Diagram => place_diagram(nodes, &edges, &heights),
     };
-    let boxes = boxes(nodes, &placements, &heights, mode);
+    let boxes = boxes(nodes, &placements, &heights, mode, placement);
     let links: Vec<LinkRoute> = edges
         .iter()
         .map(|edge| match mode {
@@ -496,4 +515,193 @@ pub fn layout(nodes: &[CanvasNode], links: &[CanvasLink], mode: CanvasMode) -> C
         links,
         size: extent + Vec2::splat(MARGIN),
     }
+}
+
+/// Where [`layered`] puts one node.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NodePlacement {
+    /// The node placed.
+    pub node: CanvasNodeId,
+    /// The top left corner of the node's box, in content space, as
+    /// [`CanvasNode::with_position`] takes it.
+    pub position: Vec2,
+}
+
+struct Layers {
+    ranks: Vec<usize>,
+    columns: Vec<Vec<usize>>,
+    rows: Vec<usize>,
+}
+
+impl Layers {
+    fn ranked(count: usize, edges: &[Edge]) -> Self {
+        let forward = forward_edges(count, edges);
+        let mut waiting = vec![0usize; count];
+        for edge in &forward {
+            waiting[edge.to] += 1;
+        }
+        let mut ranks = vec![0usize; count];
+        let mut ready: Vec<usize> = (0..count).filter(|&node| waiting[node] == 0).collect();
+        while let Some(node) = ready.pop() {
+            for edge in forward.iter().filter(|edge| edge.from == node) {
+                ranks[edge.to] = ranks[edge.to].max(ranks[node] + 1);
+                waiting[edge.to] -= 1;
+                if waiting[edge.to] == 0 {
+                    ready.push(edge.to);
+                }
+            }
+        }
+        let depth = ranks.iter().max().map_or(0, |deepest| deepest + 1);
+        let mut columns = vec![Vec::new(); depth];
+        let mut rows = vec![0usize; count];
+        for (node, &rank) in ranks.iter().enumerate() {
+            rows[node] = columns[rank].len();
+            columns[rank].push(node);
+        }
+        Self {
+            ranks,
+            columns,
+            rows,
+        }
+    }
+
+    fn median(&self, node: usize, edges: &[Edge], earlier: bool) -> f32 {
+        let rank = self.ranks[node];
+        let mut rows: Vec<usize> = edges
+            .iter()
+            .filter_map(|edge| {
+                if edge.from == node {
+                    Some(edge.to)
+                } else if edge.to == node {
+                    Some(edge.from)
+                } else {
+                    None
+                }
+            })
+            .filter(|&other| (self.ranks[other] < rank) == earlier && self.ranks[other] != rank)
+            .map(|other| self.rows[other])
+            .collect();
+        rows.sort_unstable();
+        match rows.len() {
+            0 => self.rows[node] as f32,
+            count if count % 2 == 1 => rows[count / 2] as f32,
+            count => (rows[count / 2 - 1] + rows[count / 2]) as f32 / 2.0,
+        }
+    }
+
+    fn order(&mut self, column: usize, edges: &[Edge], earlier: bool) {
+        let mut keyed: Vec<Keyed> = self.columns[column]
+            .iter()
+            .map(|&node| Keyed {
+                node,
+                key: self.median(node, edges, earlier),
+            })
+            .collect();
+        keyed.sort_by(|first, second| first.key.total_cmp(&second.key));
+        for (row, keyed) in keyed.iter().enumerate() {
+            self.rows[keyed.node] = row;
+            self.columns[column][row] = keyed.node;
+        }
+    }
+
+    fn sweep(&mut self, edges: &[Edge]) {
+        for column in 1..self.columns.len() {
+            self.order(column, edges, true);
+        }
+        for column in (0..self.columns.len().saturating_sub(1)).rev() {
+            self.order(column, edges, false);
+        }
+    }
+}
+
+struct Keyed {
+    node: usize,
+    key: f32,
+}
+
+struct Visit {
+    node: usize,
+    next: usize,
+}
+
+fn forward_edges(count: usize, edges: &[Edge]) -> Vec<&Edge> {
+    let mut outgoing = vec![Vec::new(); count];
+    let mut entered = vec![false; count];
+    for edge in edges.iter().filter(|edge| edge.from != edge.to) {
+        outgoing[edge.from].push(edge);
+        entered[edge.to] = true;
+    }
+    let mut seen = vec![false; count];
+    let mut open = vec![false; count];
+    let mut forward = Vec::new();
+    let sources = (0..count).filter(|&node| !entered[node]);
+    for start in sources.chain(0..count) {
+        if seen[start] {
+            continue;
+        }
+        seen[start] = true;
+        open[start] = true;
+        let mut path = vec![Visit {
+            node: start,
+            next: 0,
+        }];
+        while let Some(visit) = path.last_mut() {
+            let node = visit.node;
+            let Some(&edge) = outgoing[node].get(visit.next) else {
+                open[node] = false;
+                path.pop();
+                continue;
+            };
+            visit.next += 1;
+            if open[edge.to] {
+                continue;
+            }
+            forward.push(edge);
+            if !seen[edge.to] {
+                seen[edge.to] = true;
+                open[edge.to] = true;
+                path.push(Visit {
+                    node: edge.to,
+                    next: 0,
+                });
+            }
+        }
+    }
+    forward
+}
+
+const LAYER_SWEEPS: usize = 4;
+
+/// Arranges `nodes` in columns along their `links` and answers a position for each, in the order
+/// of `nodes`, for [`CanvasNode::with_position`] on a canvas whose placement is
+/// [`CanvasPlacement::Manual`].
+///
+/// A node's column is the length of the longest path of links that reaches it from a node no
+/// link runs into, so every link runs left to right, except the link that closes a cycle, which
+/// counts for no column. The nodes of a column are ordered by the median row of their neighbours
+/// in the columns beside it, which keeps links from crossing, and stack top to bottom. `mode`
+/// gives each node's height and the space between columns, as in [`layout`]. A link whose ends
+/// name no node, or one node at both ends, places nothing.
+pub fn layered(nodes: &[CanvasNode], links: &[CanvasLink], mode: CanvasMode) -> Vec<NodePlacement> {
+    let edges = edges_of(nodes, links);
+    let mut layers = Layers::ranked(nodes.len(), &edges);
+    for _ in 0..LAYER_SWEEPS {
+        layers.sweep(&edges);
+    }
+    let mut positions = vec![Vec2::ZERO; nodes.len()];
+    for (column, stacked) in layers.columns.iter().enumerate() {
+        let mut top = MARGIN;
+        for &node in stacked {
+            positions[node] = Vec2::new(mode.column_left(column), top);
+            top += nodes[node].node_height(mode) + ROW_GAP;
+        }
+    }
+    nodes
+        .iter()
+        .zip(positions)
+        .map(|(node, position)| NodePlacement {
+            node: node.id,
+            position,
+        })
+        .collect()
 }

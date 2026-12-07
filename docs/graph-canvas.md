@@ -4,8 +4,8 @@
 `GraphCanvasPlugin` turns into a canvas of boxes joined by links. The plugin
 is not part of `UIPlugin`: an app that shows a canvas registers it, as the
 editor does. The node's
-owner sizes it and writes its `nodes`, `links`, `mode` and `selection`; the
-widget never writes them. Every gesture is a signal sent to the `GraphCanvas`
+owner sizes it and writes its `nodes`, `links`, `mode`, `placement` and
+`selection`; the widget never writes them. Every gesture is a signal sent to the `GraphCanvas`
 entity, and a canvas nobody answers changes nothing.
 
 - A `CanvasNode::new(id, title)` is a box, 224 px wide, with its title on the
@@ -37,6 +37,15 @@ entity, and a canvas nobody answers changes nothing.
 
 `GraphCanvas::new(mode)`, `with_node` and `with_link` build one. An owner
 compares what it wants with what is shown and writes only when they differ.
+
+`placement` is a `CanvasPlacement`, set with `with_placement`. `Auto`, the
+default, puts every node where the mode's layout says, as described below, and
+ignores positions. In `Manual` a node given `with_position(Vec2)` has its top
+left corner there, in content space: logical pixels from the content's top
+left, which is where the view starts. A node without a position sits where the
+mode's layout would put it. Links run between the boxes as placed, by the
+rules below. The canvas never writes a position, and no gesture moves a node:
+the owner chooses the positions, its own or those `layout::layered` answers.
 
 `with_read_only()` makes a canvas that only shows its graph. It sends
 `CanvasSelected`, `CanvasActivated` and `CanvasMenuRequested` as any canvas
@@ -81,7 +90,8 @@ inside the edge, and sending `FrameCanvasGraph` shows the whole graph, centred
 along an axis it fits and from its start along one it does not; both wait until
 the canvas has been laid out. There is no zoom.
 
-Where things sit is `graph_canvas::layout::layout(nodes, links, mode)`, a pure
+Where things sit is
+`graph_canvas::layout::layout(nodes, links, mode, placement)`, a pure
 function that returns a `CanvasLayout`: a `NodeBox` per node with its
 rectangle and pin centres, a `LinkRoute` per link, and the content's size.
 `CanvasLayout::part_at(point)` is the hit test.
@@ -95,6 +105,18 @@ rectangle and pin centres, a `LinkRoute` per link, and the content's size.
 - `Diagram`: a node's column is its distance from the first node along links,
   in the direction they point. Nodes stack in node order within a column, and
   those no path reaches share a last column.
+
+`graph_canvas::layout::layered(nodes, links, mode)` is a third arrangement,
+for an owner to use with `Manual`: a pure function that returns a
+`NodePlacement { node, position }` per node, in node order, each `position`
+being what `with_position` takes. A node's column is the length of the longest
+path of links that reaches it from a node no link runs into, so every link
+runs left to right; the link that closes a cycle, and a link from a node to
+itself, count for no column. Within a column the nodes are ordered by the
+median row of their neighbours in the other columns, which keeps links from
+crossing, and stack top to bottom. `mode` gives the node heights and the space
+between columns, 72 px in `Flow` and 200 px in `Diagram`. It is not a
+`CanvasMode`: the canvas does not call it.
 
 A link between neighbouring columns is three thin boxes: out of its start, up
 or down, and into its end. In
@@ -117,12 +139,14 @@ run, after the arrowhead, and a link within a column beside its vertical run.
 Labels of links that end at the same place stack, in link order, away from the
 line. A link that spans more than one column goes round the boxes between: it
 turns 60 px out of its start, runs along a lane under the lowest box of the
-columns it passes, and comes up to its end, five boxes in all.
+columns it passes, and comes up to its end, five boxes in all. In `Manual`,
+where there are no columns, the boxes between are those whose left edge lies
+between the left edges of the link's two ends, however far above or below.
 `LinkRoute::detour` is that turn and lane, and `segments()` answers three runs
 or five.
 
-The boxes are rebuilt only when the layout could change: the mode, a node's
-id, title, pins, having a subtitle or `with_opens`, or a link's ends, slot or
-label. A
+The boxes are rebuilt only when the layout could change: the mode, the
+placement, a node's id, title, pins, having a subtitle or `with_opens`, its
+position in `Manual`, or a link's ends, slot or label. A
 changed selection, emphasis, badge or subtitle text is written to the nodes
 that are there.
