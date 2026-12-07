@@ -1833,6 +1833,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "concerto-systems-editor"
+version = "0.1.0"
+dependencies = [
+ "concerto-app",
+ "concerto-ecs",
+ "concerto-editor",
+ "concerto-mcp",
+ "concerto-render",
+ "concerto-ui",
+ "concerto-window",
+ "glam 0.33.12",
+ "rmcp",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "concerto-tasks"
 version = "0.1.0"
 dependencies = [

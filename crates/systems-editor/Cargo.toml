@@ -1,0 +1,28 @@
+[package]
+name = "concerto-systems-editor"
+version.workspace = true
+edition = "2024"
+description.workspace = true
+repository.workspace = true
+license.workspace = true
+
+[dependencies]
+concerto-app.workspace = true
+concerto-ecs.workspace = true
+concerto-editor.workspace = true
+concerto-mcp.workspace = true
+concerto-ui.workspace = true
+concerto-window.workspace = true
+glam.workspace = true
+schemars = "1"
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+concerto-render.workspace = true
+rmcp = { version = "3.5", features = ["client", "transport-io"] }
+serde_json = "1"
+tempfile = "3"
+tokio = { version = "1", features = ["rt", "io-util", "macros", "time"] }
+
+[lints]
+workspace = true
