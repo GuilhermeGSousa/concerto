@@ -107,6 +107,7 @@ impl Plugin for EditorPlugin {
         app.register_plugin(links::LinksPlugin);
         app.register_plugin(timeline::TimelinePlugin);
         app.register_plugin(concerto_ui::graph_canvas::GraphCanvasPlugin);
+        app.register_plugin(concerto_ui::graph_canvas::navigation::GraphBreadcrumbPlugin);
         app.insert_resource(
             concerto_ui::graph_canvas::CanvasStyle::new(
                 fonts::glyph::CARET_LEFT,

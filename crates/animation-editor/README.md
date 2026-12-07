@@ -427,13 +427,17 @@ is named in the warning colour. Over MCP, `set_property` takes the field as
 ### The stack
 
 The document keeps the chain of levels from the tab's own graph down to what is
-in view, `GraphDocument::levels()`. A `GraphLevel` is a graph asset, shown as a
+in view, `GraphDocument::levels()`, in a `GraphNavigation<GraphLevel>` (see
+[Navigation](../../docs/graph-canvas.md#navigation)). A `GraphLevel` is a graph asset, shown as a
 pose graph, or a state machine node of the graph above it, shown as a state
 diagram. A diagram is not a graph of its own: it edits that node in the working
-copy of the graph that holds it. The breadcrumb over the canvas shows the
+copy of the graph that holds it. The breadcrumb over the canvas, a
+`GraphBreadcrumb`, shows the
 chain, `Locomotion › States › Run (state)`: a graph by its asset's name, a
 state machine as `States`, and a state's graph as `<state> (state)`. Each entry
-above the last is a button that goes back up to it.
+above the last is a button that goes back up to it: its `GraphGoTo` is answered
+as `EditGraph` with `GraphEdit::Up`, as `graph_up` is, so the selection is
+cleared and the graph re-framed.
 
 - Double-clicking a state machine node, or Enter with it selected, opens its
   diagram. Double-clicking any other node that plays a graph inside itself, a

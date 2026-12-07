@@ -2080,7 +2080,8 @@ least 64 px between labels. There is no zoom.
 `GraphCanvas`, the widget that draws nodes and the links between them, lives in
 `concerto_ui::graph_canvas` and is described in
 [docs/graph-canvas.md](../../docs/graph-canvas.md). `EditorPlugin` registers
-its `GraphCanvasPlugin` and sets it up for the editor: the arrowheads are
+its `GraphCanvasPlugin` and the breadcrumb's `GraphBreadcrumbPlugin`, and sets
+the canvas up for the editor: the arrowheads are
 Phosphor's `caret-left` and `caret-right`, `CanvasSet::Context` runs after
 `EditorContextSet`, and `CanvasInputBlocked` holds while the unsaved-changes
 prompt or the import dialog is open, so Delete and Enter reach no canvas then.

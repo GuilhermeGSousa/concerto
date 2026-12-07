@@ -1,6 +1,7 @@
 //! The graph canvas: a reusable widget that draws nodes and the links between them on a UI node,
 //! and sends each gesture on it as a signal to that node for its owner to answer.
 pub mod layout;
+pub mod navigation;
 
 use crate::elements::prelude::*;
 use crate::{
