@@ -2,7 +2,7 @@
 //! boxes and routes it holds.
 use std::collections::{HashMap, VecDeque};
 
-use concerto_ui::node::UIBox;
+use crate::node::UIBox;
 use glam::Vec2;
 
 use super::{CanvasLink, CanvasMode, CanvasNode, CanvasNodeId, CanvasPart};

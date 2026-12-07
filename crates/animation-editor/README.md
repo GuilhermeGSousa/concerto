@@ -285,7 +285,7 @@ controls do; `inspect` reads both back. `status` shows the status line and
 ## The graph tab
 
 Opening an `AnimationGraph` opens a tab that shows the graph's nodes on a
-[graph canvas](../editor/README.md#the-graph-canvas) and edits them: nodes are
+[graph canvas](../../docs/graph-canvas.md) and edits them: nodes are
 added, wired, removed and inspected, and Save writes the graph back. A node
 that plays another graph inside itself is drilled into in the same tab: a state
 machine into a diagram of its states, a state or a retarget node into the graph

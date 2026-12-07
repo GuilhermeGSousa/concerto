@@ -32,11 +32,12 @@ use concerto_scene::{
     link::{SceneLink, SceneLinkState},
     scene::Scene,
 };
-use concerto_ui::{sets::UiSet, text::UIText, text_input::UITextInput};
+use concerto_ui::{
+    graph_canvas::CanvasReadout, sets::UiSet, text::UIText, text_input::UITextInput,
+};
 
 use crate::{
     asset_editor::{BackgroundWork, EditorDocument, SaveRequested},
-    graph_canvas::CanvasReadout,
     guard::{GuardChoice, UnsavedGuard},
     hosted::{
         EditTarget, EditWorld, HostRole, HostedApp, PausedPlay, PendingApp, PendingPlayApp,
