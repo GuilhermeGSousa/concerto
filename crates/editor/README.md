@@ -2040,6 +2040,20 @@ and edits its compression settings in the inspector; a save keeps the source and
 reloads the texture in open scenes. In a game that doesn't list the crate a
 texture has no editor, so opening one opens no tab.
 
+### The system graph tab
+
+The system graph is in the crate
+[`concerto-systems-editor`](../systems-editor/README.md), which a game lists
+in its `Cargo.toml`. It is a [tool editor](#tool-editors), `system-graph`,
+opened from the Tools dropdown or with MCP `open_tool`. It describes the
+game's schedules once per opening with `hosted::describe`, and shows one
+schedule at a time on a read-only, zooming canvas: sets as nodes that open
+into their systems, systems in no set, and ordering constraints and
+unconstrained data conflicts as links, with the selection described in the
+inspector. Its `system_graph_*` MCP tools show, open, select and inspect the
+same way. In a game that doesn't list the crate the Tools dropdown has no
+such row.
+
 ### The timeline
 
 `concerto_editor::timeline::Timeline` is a component on a UI node, which
@@ -2174,3 +2188,7 @@ opening a project closes it with the rest.
 The Tools button at the end of the tab strip opens a dropdown with a row per
 tool, in the order they were registered, and is left out when no tool is
 registered by `Startup`. A row sends `OpenTool`, as MCP's `open_tool` does.
+
+[`concerto-systems-editor`](../systems-editor/README.md) is the tool editor
+that ships with the engine: its document describes the game's schedules with
+`hosted::describe` once it opens.
