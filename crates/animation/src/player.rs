@@ -145,7 +145,7 @@ impl AnimationPlayer {
             drive_raised: &[],
             raised: Vec::new(),
             entity,
-            drawn: DrawnPose::Unavailable,
+            drawn: None,
         };
         let bone_ids = skeleton.map_or(&[][..], |skeleton| &skeleton.bone_ids);
         let mut context = DriveContext {
@@ -315,7 +315,7 @@ impl AnimationPlayer {
             drive_raised: &[],
             raised: Vec::new(),
             entity,
-            drawn: DrawnPose::Unavailable,
+            drawn: None,
         };
         self.graph_state
             .initialize(animation_graph, graphs, &context);
@@ -331,7 +331,7 @@ impl AnimationPlayer {
         skeleton: Option<&Skeleton>,
         root: Option<RootBone>,
         inputs: &Inputs<'_, '_>,
-        drawn: DrawnPose<'_>,
+        drawn: Option<&dyn DrawnPose>,
     ) {
         self.root = root;
         let mut context = AnimationGraphContext {
@@ -374,7 +374,7 @@ impl AnimationPlayer {
             drive_raised: &[],
             raised: Vec::new(),
             entity,
-            drawn: DrawnPose::Unavailable,
+            drawn: None,
         };
         self.graph_state
             .root_motion(graphs, &context, &skeleton.bone_ids)
@@ -415,7 +415,7 @@ impl AnimationPlayer {
             drive_raised: &[],
             raised: Vec::new(),
             entity,
-            drawn: DrawnPose::Unavailable,
+            drawn: None,
         };
 
         self.frame_pool.set_rest(rest_pose);

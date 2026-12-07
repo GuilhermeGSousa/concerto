@@ -12,7 +12,7 @@ use glam::Affine3A;
 use crate::{
     blackboard::AnimationBlackboard,
     clip::AnimationClip,
-    evaluation::{AnimationGraphContext, DrawnPose, RootBone},
+    evaluation::{AnimationGraphContext, RootBone},
     graph::AnimationGraph,
     mask::BoneMask,
     node::{CreateNodeInputs, EvaluateNodeInputs, UpdateNodeInputs},
@@ -127,7 +127,7 @@ impl Walks {
             None,
             None,
             &inputs,
-            DrawnPose::Unavailable,
+            None,
         );
     }
 
@@ -149,7 +149,7 @@ impl Walks {
             Some(skeleton),
             root,
             &inputs,
-            DrawnPose::Unavailable,
+            None,
         );
     }
 
@@ -296,7 +296,7 @@ fn walk<K: 'static, R>(
         drive_raised: &[],
         raised: Vec::new(),
         entity,
-        drawn: DrawnPose::Unavailable,
+        drawn: None,
     };
     f(&mut context)
 }

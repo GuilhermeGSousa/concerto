@@ -1,8 +1,4 @@
-use concerto_ecs::{
-    CommandQueue, Entity, Query, component::scene::SceneEntityRef, signal::EntitySignal,
-    system::input::Inputs,
-};
-use concerto_foundation::transform::Transform;
+use concerto_ecs::{CommandQueue, Entity, signal::EntitySignal, system::input::Inputs};
 use concerto_mesh::Skeleton;
 use concerto_reflect::Reflect;
 use glam::{Affine3A, Vec3};
@@ -11,7 +7,6 @@ use crate::{
     blackboard::AnimationBlackboard,
     message::AnimationMessage,
     pose::{EvaluatedFrame, JointPose},
-    retarget::PoseRetarget,
 };
 
 /// The stack of frames a graph evaluation passes from each node to the node that consumes it.
@@ -101,57 +96,8 @@ impl RaisedMessage {
     }
 }
 
-#[derive(Clone, Copy, Default)]
-pub(crate) enum DrawnPose<'a> {
-    #[default]
-    Unavailable,
-    Bones {
-        bones: &'a [SceneEntityRef],
-        transforms: &'a Query<'a, 'a, &'static Transform>,
-    },
-    Retargeted {
-        outer: &'a DrawnPose<'a>,
-        reverse: &'a PoseRetarget,
-    },
-}
-
-impl<'a> DrawnPose<'a> {
-    pub(crate) fn retargeted(&'a self, reverse: &'a PoseRetarget) -> DrawnPose<'a> {
-        match self {
-            Self::Unavailable => Self::Unavailable,
-            Self::Bones { .. } | Self::Retargeted { .. } => Self::Retargeted {
-                outer: self,
-                reverse,
-            },
-        }
-    }
-
-    fn read(&self, pose: &mut Vec<JointPose>) -> bool {
-        pose.clear();
-        match self {
-            Self::Unavailable => false,
-            Self::Bones { bones, transforms } => {
-                for bone in bones.iter() {
-                    let Some(transform) =
-                        bone.entity().and_then(|bone| transforms.get_entity(bone))
-                    else {
-                        pose.clear();
-                        return false;
-                    };
-                    pose.push(JointPose {
-                        translation: transform.translation,
-                        rotation: transform.rotation,
-                        scale: transform.scale,
-                    });
-                }
-                !pose.is_empty()
-            }
-            Self::Retargeted { outer, reverse } => {
-                let mut drawn = Vec::new();
-                outer.read(&mut drawn) && reverse.retarget_copy(&drawn, pose)
-            }
-        }
-    }
+pub(crate) trait DrawnPose {
+    fn read(&self, pose: &mut Vec<JointPose>) -> bool;
 }
 
 /// What every node of one player's graph is walked with: the player's own data and the walk's node inputs.
@@ -165,7 +111,7 @@ pub struct AnimationGraphContext<'a> {
     pub(crate) drive_raised: &'a [RaisedMessage],
     pub(crate) raised: Vec<RaisedMessage>,
     pub(crate) entity: Entity,
-    pub(crate) drawn: DrawnPose<'a>,
+    pub(crate) drawn: Option<&'a dyn DrawnPose>,
 }
 
 impl<'a> AnimationGraphContext<'a> {
@@ -267,15 +213,17 @@ impl<'a> AnimationGraphContext<'a> {
     /// bone order; false, leaving `pose` empty, when there are none to read, and always outside
     /// `update`.
     ///
-    /// The pose is the bones' [`Transform`]s as they are before this frame's update: the pose
-    /// the graph wrote last frame, or whatever wrote them since, such as a ragdoll. It is in the
-    /// graph's model space, the space of bone 0's parent. Inside a
+    /// The pose is the bones' [`Transform`](concerto_foundation::transform::Transform)s as they
+    /// are before this frame's update: the pose the graph wrote last frame, or whatever wrote
+    /// them since, such as a ragdoll. It is in the graph's model space, the space of bone 0's
+    /// parent. Inside a
     /// [`RetargetNode`](crate::retarget::RetargetNode)'s inner graph it is the player's drawn
     /// pose retargeted back onto the source rig's skeleton. It is read when asked for, so a
     /// graph that never asks pays nothing. A player with no skeleton, or a bone with no entity
     /// or no `Transform`, has none.
     pub fn drawn_pose(&self, pose: &mut Vec<JointPose>) -> bool {
-        self.drawn.read(pose)
+        pose.clear();
+        self.drawn.is_some_and(|drawn| drawn.read(pose))
     }
 }
 

@@ -1284,7 +1284,7 @@ impl Running {
             drive_raised: context.drive_raised,
             raised: Vec::new(),
             entity: context.entity,
-            drawn: DrawnPose::Unavailable,
+            drawn: None,
         }
     }
 
@@ -1337,6 +1337,18 @@ impl Running {
             }
         }
         self.pool.release(frame);
+    }
+}
+
+struct RetargetedDrawnPose<'a> {
+    outer: &'a dyn DrawnPose,
+    reverse: &'a PoseRetarget,
+}
+
+impl DrawnPose for RetargetedDrawnPose<'_> {
+    fn read(&self, pose: &mut Vec<JointPose>) -> bool {
+        let mut drawn = Vec::new();
+        self.outer.read(&mut drawn) && self.reverse.retarget_copy(&drawn, pose)
     }
 }
 
@@ -1437,8 +1449,12 @@ impl AnimationNode for RetargetNode {
             running.inner.reset(graphs);
             state.reset_pending = false;
         }
+        let retargeted = context.drawn.map(|outer| RetargetedDrawnPose {
+            outer,
+            reverse: &running.reverse,
+        });
         let mut inner_context = running.inner_context(context, source);
-        inner_context.drawn = context.drawn.retargeted(&running.reverse);
+        inner_context.drawn = retargeted.as_ref().map(|drawn| drawn as &dyn DrawnPose);
         running.inner.update(delta_time, graphs, &mut inner_context);
         for message in inner_context.into_raised() {
             context.pass_up(message);

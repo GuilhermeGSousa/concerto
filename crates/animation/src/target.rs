@@ -1,6 +1,7 @@
 use concerto_ecs::{
     Entity,
     command::CommandQueue,
+    component::scene::SceneEntityRef,
     entity::hierarchy::ChildOf,
     query::{
         Query,
@@ -23,9 +24,34 @@ use crate::{
     graph::AnimationGraph,
     node::{CreateNodeInputs, EvaluateNodeInputs, UpdateNodeInputs},
     player::{AnimationHandleComponent, AnimationPlayer, root_bone_of},
-    pose::{FiredEvent, RootMotion},
+    pose::{FiredEvent, JointPose, RootMotion},
     root::AnimationRootBone,
 };
+
+struct DrawnBones<'a> {
+    bones: &'a [SceneEntityRef],
+    transforms: &'a Query<'a, 'a, &'static Transform>,
+}
+
+impl DrawnPose for DrawnBones<'_> {
+    fn read(&self, pose: &mut Vec<JointPose>) -> bool {
+        for bone in self.bones {
+            let Some(transform) = bone
+                .entity()
+                .and_then(|bone| self.transforms.get_entity(bone))
+            else {
+                pose.clear();
+                return false;
+            };
+            pose.push(JointPose {
+                translation: transform.translation,
+                rotation: transform.rotation,
+                scale: transform.scale,
+            });
+        }
+        !pose.is_empty()
+    }
+}
 
 pub(crate) fn initialize_skeletons(
     skeletons: Query<(Entity, &SkeletonComponent), Added<SkeletonComponent>>,
@@ -137,7 +163,7 @@ pub fn update_animation_players(
                     &globals,
                 )
             });
-            let drawn = component.map_or(DrawnPose::Unavailable, |component| DrawnPose::Bones {
+            let drawn = component.map(|component| DrawnBones {
                 bones: component.bones(),
                 transforms: &transforms,
             });
@@ -148,7 +174,7 @@ pub fn update_animation_players(
                 skeleton,
                 root,
                 &inputs,
-                drawn,
+                drawn.as_ref().map(|drawn| drawn as &dyn DrawnPose),
             );
             if let Some(skeleton) = skeleton {
                 root_motion =
