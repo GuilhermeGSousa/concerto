@@ -38,6 +38,7 @@ use crate::{
     },
     project::{EditorCommand, EditorCommands, ProjectOpenFailed, ProjectOpened, ProjectState},
     scene::{SaveFailed, SceneOpenFailed, SceneOpened},
+    tool_editor::ToolEditorRegistry,
     tools::{
         camera::{
             EditorCamera, FlyCamera, FrameAll, FrameSelection, SetCameraPose, ViewportCommands,
@@ -86,6 +87,13 @@ pub struct ImportSource {
     pub settings: Option<serde_json::Value>,
     /// Changes to the settings of the asset an image source makes, such as {"compression": "Bc7", "max_size": "S512"}; the others keep the asset's current values.
     pub asset_settings: Option<serde_json::Value>,
+}
+
+/// Opens a tool of the editor in its own tab, or brings its open tab to the front, as a row of the Tools dropdown does.
+#[derive(Deserialize, JsonSchema)]
+pub struct OpenTool {
+    /// The tool's kind, such as system-graph; an unknown kind answers the kinds there are.
+    pub kind: String,
 }
 
 /// Closes an open document.
@@ -201,6 +209,7 @@ pub(super) fn build(app: &mut App) {
             McpTool::new("import_source").needs(Needs::Project),
             import_source,
         )
+        .add_tool::<OpenTool, _>(McpTool::new("open_tool"), open_tool)
         .add_tool::<CloseDocument, _>(McpTool::new("close_document"), close_document)
         .add_tool::<Select, _>(McpTool::new("select").needs(Needs::Scene), select)
         .add_tool::<Frame, _>(McpTool::new("frame").needs(Needs::Scene), frame)
@@ -715,6 +724,30 @@ fn answer_imports(
             )),
         }
         cmd.despawn(entity);
+    }
+}
+
+fn open_tool(
+    mut calls: ToolCalls<OpenTool>,
+    tools: Res<ToolEditorRegistry>,
+    mut requests: ResMut<AssetEditorCommands>,
+) {
+    for (arguments, reply) in calls.read() {
+        let Some(tab) = tools.tab(&arguments.kind) else {
+            let kinds: Vec<&str> = tools.tabs().map(|tab| tab.kind).collect();
+            let known = if kinds.is_empty() {
+                "this editor has no tools".to_owned()
+            } else {
+                format!("the tools are: {}", kinds.join(", "))
+            };
+            reply.err(ToolError::new(
+                "refused",
+                format!("No tool `{}`; {known}.", arguments.kind),
+            ));
+            continue;
+        };
+        requests.0.push_back(AssetEditorCommand::OpenTool(tab.kind));
+        reply.ok(format!("Opened {}.", tab.title));
     }
 }
 

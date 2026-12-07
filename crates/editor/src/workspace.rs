@@ -22,25 +22,34 @@ use crate::{
     dock::{PanelRegistry, PanelState, PanelStates, Region, card},
     hosted::ViewportTarget,
     inspector::InspectedValues,
+    tool_editor::{ToolDocument, ToolEditorRegistry},
 };
 
 /// Build contextual containers for new documents.
 pub(crate) fn create_editor_hosts(
-    documents: Query<(Entity, &EditorDocument), Without<EditorHosts>>,
+    documents: Query<(Entity, &EditorDocument, Option<&ToolDocument>), Without<EditorHosts>>,
     registry: Res<PanelRegistry>,
-    editors: Res<AssetEditorRegistry>,
+    (editors, tools): (Res<AssetEditorRegistry>, Option<Res<ToolEditorRegistry>>),
     theme: Res<UITheme>,
     nodes: Query<(&UINode, &ChildOf)>,
     mut commands: CommandQueue,
 ) {
     let bases = registry.panel_bodies();
-    for (editor, doc) in documents.iter() {
+    for (editor, doc, tool) in documents.iter() {
         let mut hosts = [None; 3];
         let mut bottom = None;
+        let tool = tool.map(|_| tools.as_deref());
         if doc.asset_type != concerto_scene::scene::Scene::name() {
-            let previewing = editors.preview(doc.asset_type).is_some();
-            let form = editors.form(doc.asset_type);
-            let left = editors.left_host(doc.asset_type);
+            let previewing = tool.is_none() && editors.preview(doc.asset_type).is_some();
+            let form = tool.is_none() && editors.form(doc.asset_type);
+            let left = match tool {
+                Some(tools) => tools.is_none_or(|tools| tools.left_host(doc.asset_type)),
+                None => editors.left_host(doc.asset_type),
+            };
+            let bottom_host = match tool {
+                Some(tools) => tools.is_some_and(|tools| tools.bottom_host(doc.asset_type)),
+                None => editors.bottom_host(doc.asset_type),
+            };
             for (index, base) in bases.iter().copied().enumerate() {
                 if (index == 0 && previewing) || (index < 2 && form) || (index == 1 && !left) {
                     continue;
@@ -69,9 +78,7 @@ pub(crate) fn create_editor_hosts(
                 .entity();
                 hosts[index] = Some(host);
             }
-            if editors.bottom_host(doc.asset_type)
-                && let Some(strip) = registry.region(Region::Bottom)
-            {
+            if bottom_host && let Some(strip) = registry.region(Region::Bottom) {
                 let surface = card(&theme)
                     .width(UIValue::Px(0.0))
                     .min_width(UIValue::Px(0.0))

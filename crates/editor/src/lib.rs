@@ -33,6 +33,7 @@ pub mod scene;
 pub mod shell;
 pub mod tabs;
 pub mod timeline;
+pub mod tool_editor;
 pub mod tools;
 mod tree_items;
 pub mod viewport;
@@ -80,6 +81,7 @@ impl Plugin for EditorPlugin {
         app.register_plugin(inspector::InspectorPlugin);
         app.register_plugin(inspector::ReflectRowsPlugin);
         app.insert_resource(asset_editor::AssetEditorRegistry::default());
+        app.register_plugin(tool_editor::ToolEditorPlugin);
         app.insert_resource(asset_editor::AssetEditorCommands::default());
         app.insert_resource(asset_editor::ActiveEditor::default());
         app.insert_resource(guard::UnsavedGuard::default());

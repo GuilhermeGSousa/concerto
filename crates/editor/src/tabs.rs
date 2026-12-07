@@ -37,6 +37,7 @@ use crate::{
         AssetIcons, ICON_COLUMN, ICON_SIZE, SEMIBOLD, button_icon, draw_row_icon, glyph, icon,
     },
     hosted::{PausePlay, PausedPlay, PlayState, ResumePlay, StepPlay, toggle_play},
+    tool_editor::{ToolDocument, ToolEditorRegistry},
 };
 use concerto_foundation::assets::Asset;
 use concerto_scene::scene::Scene;
@@ -358,7 +359,7 @@ fn sync_play_buttons(
 fn sync_tabs(
     mut cmd: CommandQueue,
     contents: Query<Entity, With<TabStripContent>>,
-    documents: Query<(Entity, &EditorDocument)>,
+    documents: Query<(Entity, &EditorDocument, Option<&ToolDocument>)>,
     unsaved: Query<&Unsaved>,
     (mut labels, mut tab_icons): (
         Query<(&TabLabel, &mut UIText)>,
@@ -369,7 +370,11 @@ fn sync_tabs(
     mut tab_buttons: Query<(&EditorTab, &mut UIInteractionStyle)>,
     active: Res<ActiveEditor>,
     theme: Res<UITheme>,
-    (registry, icons): (Res<AssetEditorRegistry>, Res<AssetIcons>),
+    (registry, icons, tools): (
+        Res<AssetEditorRegistry>,
+        Res<AssetIcons>,
+        Option<Res<ToolEditorRegistry>>,
+    ),
     states: Query<&PlayState>,
 ) {
     let Some(content) = contents.iter().next() else {
@@ -377,13 +382,14 @@ fn sync_tabs(
     };
     let mut ordered: Vec<_> = documents
         .iter()
-        .map(|(entity, document)| (entity, document.order))
+        .map(|(entity, document, _)| (entity, document.order))
         .collect();
     ordered.sort_by_key(|(_, order)| *order);
     for (entity, _) in ordered {
-        let Some((_, document)) = documents.get_entity(entity) else {
+        let Some((_, document, tool)) = documents.get_entity(entity) else {
             continue;
         };
+        let tool = tool.and_then(|_| tools.as_deref()?.tab(document.asset_type));
         let title = document
             .pending
             .as_ref()
@@ -395,7 +401,7 @@ fn sync_tabs(
                     .map(|asset| qualified_name(asset).into_owned())
             })
             .unwrap_or_else(|| {
-                if document.status.is_empty() {
+                if document.status.is_empty() || tool.is_some() {
                     document.title.clone()
                 } else {
                     format!("{} · error", document.title)
@@ -413,7 +419,7 @@ fn sync_tabs(
             .map(|asset| asset.kind.as_str())
             .unwrap_or("Asset");
         let is_active = active.0 == Some(entity);
-        let mark = icons.glyph(kind);
+        let mark = tool.map_or_else(|| icons.glyph(kind), |tab| tab.icon);
         if let Some((_, mut text)) = tab_icons
             .iter_mut()
             .find(|(icon, _)| icon.document == entity)
@@ -603,7 +609,7 @@ fn sync_tabs(
     }
 
     for (button, tab) in tab_button_entities.iter() {
-        if !documents.iter().any(|(entity, _)| entity == tab.document) {
+        if !documents.iter().any(|(entity, ..)| entity == tab.document) {
             cmd.despawn(button);
         }
     }

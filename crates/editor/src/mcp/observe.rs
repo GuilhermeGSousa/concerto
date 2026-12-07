@@ -49,6 +49,7 @@ use crate::{
     links::{change_lines, link_row, state_text},
     placement::PlaceableKinds,
     project::ProjectState,
+    tool_editor::ToolDocument,
     tools::{camera::FlyCamera, links::OpenLinks, scene::SceneRoot, selection::Selection},
 };
 
@@ -196,6 +197,7 @@ type StatusInputs = (
             Option<&'static Unsaved>,
             Option<&'static PlayState>,
             Option<&'static PausedPlay>,
+            Option<&'static ToolDocument>,
         ),
     >,
     BusyInputs,
@@ -258,16 +260,17 @@ fn describe(
     let waiting = loading.filter(|target| {
         documents
             .get_entity(*target)
-            .is_some_and(|(.., paused)| held(paused))
+            .is_some_and(|(.., paused, _)| held(paused))
     });
     if open.is_empty() {
         lines.push("documents: none".to_owned());
     } else {
         lines.push("documents:".to_owned());
-        for (entity, document, unsaved, play, paused) in open {
+        for (entity, document, unsaved, play, paused, tool) in open {
             lines.push(describe_document(
                 entity,
                 document,
+                tool.is_some(),
                 unsaved.is_some(),
                 play,
                 paused.map(|_| waiting == Some(entity)),
@@ -298,18 +301,20 @@ fn describe(
 fn describe_document(
     entity: Entity,
     document: &EditorDocument,
+    tool: bool,
     unsaved: bool,
     play: Option<&PlayState>,
     paused_with_loads_waiting: Option<bool>,
 ) -> String {
+    let shown = match &document.current {
+        Some(asset) => asset.address.as_str(),
+        None if tool => document.title.as_str(),
+        None => "(nothing loaded)",
+    };
     let mut line = format!(
-        "  {} {} {}",
+        "  {} {} {shown}",
         entity.to_id_string(),
         document.asset_type,
-        document
-            .current
-            .as_ref()
-            .map_or("(nothing loaded)", |asset| asset.address.as_str())
     );
     if let Some(pending) = &document.pending {
         line.push_str(&format!(" · opening {}", pending.address));

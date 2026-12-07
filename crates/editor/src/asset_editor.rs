@@ -21,6 +21,7 @@ use crate::import_fold::qualified_name;
 use crate::inspected_asset::InspectedAssetEditor;
 use crate::project::AssetsWritten;
 use crate::scene::{SaveFailed, SceneSaved};
+use crate::tool_editor::{ToolDocument, ToolEditorRegistry};
 
 /// Installs an editor's components when its document is created.
 pub trait AssetEditor: Send + Sync + 'static {
@@ -241,20 +242,25 @@ pub trait AssetEditorAppExt {
     ///
     /// # Errors
     ///
-    /// Returns an error when [`AssetEditorRegistry`] is not installed or `T` already has an editor.
+    /// Returns an error when [`AssetEditorRegistry`] is not installed, when `T` already has an
+    /// editor, or when a tool is registered as `T`'s kind.
     fn register_asset_editor<T: Asset, E: AssetEditor + Default>(&mut self) -> Result<&mut Self>;
     /// Registers `E` for `T`, and lets the content browser create a new `T` with `T::new_asset`.
     ///
     /// # Errors
     ///
     /// Returns an error when [`AssetEditorRegistry`] is not installed, when `T` already has an
-    /// editor, or when the name of a new `T` is not a valid asset name.
+    /// editor, when a tool is registered as `T`'s kind, or when the name of a new `T` is not a
+    /// valid asset name.
     fn register_creatable_asset_editor<T: CreatableAsset, E: AssetEditor + Default>(
         &mut self,
     ) -> Result<&mut Self>;
 }
 impl AssetEditorAppExt for App {
     fn register_asset_editor<T: Asset, E: AssetEditor + Default>(&mut self) -> Result<&mut Self> {
+        if let Some(tools) = self.get_resource::<ToolEditorRegistry>() {
+            tools.refuse_asset_kind(T::name())?;
+        }
         self.get_resource_mut::<AssetEditorRegistry>()
             .ok_or_else(|| anyhow::anyhow!("AssetEditorRegistry is not installed"))?
             .register::<T, E>()?;
@@ -264,6 +270,9 @@ impl AssetEditorAppExt for App {
     fn register_creatable_asset_editor<T: CreatableAsset, E: AssetEditor + Default>(
         &mut self,
     ) -> Result<&mut Self> {
+        if let Some(tools) = self.get_resource::<ToolEditorRegistry>() {
+            tools.refuse_asset_kind(T::name())?;
+        }
         self.get_resource_mut::<AssetEditorRegistry>()
             .ok_or_else(|| anyhow::anyhow!("AssetEditorRegistry is not installed"))?
             .register_creatable::<T, E>()?;
@@ -447,6 +456,9 @@ pub struct EditorHosts {
 pub enum AssetEditorCommand {
     /// Opens an asset of the current project; one that is not in it is ignored.
     Open(AssetEntry),
+    /// Opens the tool registered as this kind, or brings its open tab to the front; an unknown
+    /// kind is ignored.
+    OpenTool(&'static str),
     /// Makes the document the active one.
     Activate(Entity),
     /// Closes the document, once the unsaved-changes prompt allows it; a game playing on it stops.
@@ -461,7 +473,7 @@ pub struct AssetEditorCommands(pub VecDeque<AssetEditorCommand>);
 /// Applies the queued [`AssetEditorCommands`]: opens, activates and closes documents.
 pub fn process_editor_commands(
     mut requests: ResMut<AssetEditorCommands>,
-    registry: Res<AssetEditorRegistry>,
+    (registry, tools): (Res<AssetEditorRegistry>, Option<Res<ToolEditorRegistry>>),
     assets: Res<AssetRegistry>,
     mut active: ResMut<ActiveEditor>,
     mut guard: ResMut<crate::guard::UnsavedGuard>,
@@ -482,6 +494,7 @@ pub fn process_editor_commands(
     let mut next_active = active.0;
     let mut staged: Vec<_> = documents.iter().map(|(e, d)| (e, d.clone())).collect();
     let mut created = HashSet::new();
+    let mut created_tools = HashSet::new();
     let mut changed = HashSet::new();
     let mut closed = HashSet::new();
     for request in requests.0.drain(..) {
@@ -538,6 +551,32 @@ pub fn process_editor_commands(
                     next_active = Some(entity);
                 }
             }
+            AssetEditorCommand::OpenTool(kind) => {
+                let Some(tab) = tools.as_deref().and_then(|tools| tools.tab(kind)) else {
+                    continue;
+                };
+                if let Some((entity, _)) = staged.iter().find(|(_, d)| d.asset_type == tab.kind) {
+                    next_active = Some(*entity);
+                    continue;
+                }
+                let order = staged.iter().map(|(_, d)| d.order).max().unwrap_or(0) + 1;
+                let entity = commands.spawn(ToolDocument).entity();
+                staged.push((
+                    entity,
+                    EditorDocument {
+                        asset_type: tab.kind,
+                        title: tab.title.clone(),
+                        current: None,
+                        pending: None,
+                        order,
+                        status: String::new(),
+                        failed: None,
+                    },
+                ));
+                created_tools.insert(entity);
+                changed.insert(entity);
+                next_active = Some(entity);
+            }
             AssetEditorCommand::Activate(entity) => {
                 if staged.iter().any(|(e, _)| *e == entity) {
                     next_active = Some(entity);
@@ -580,6 +619,11 @@ pub fn process_editor_commands(
             && let Some(editor) = registry.editors.get(doc.asset_type)
         {
             editor.build(&mut commands.entity(entity));
+        }
+        if created_tools.contains(&entity)
+            && let Some(tools) = &tools
+        {
+            tools.build(doc.asset_type, &mut commands.entity(entity));
         }
         if changed.contains(&entity) {
             commands.insert(doc, entity);

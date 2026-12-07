@@ -33,6 +33,7 @@ use concerto_editor::{
         PropertyTarget,
     },
     project::{EditorCommand, EditorCommands, ProjectState},
+    tool_editor::{ToolEditor, ToolEditorAppExt, ToolTab},
     tools::{
         camera::FlyCamera, edits::PropertyCommitted, entity_ops::EntityEdit, scene::SceneRoot,
     },
@@ -1142,6 +1143,77 @@ fn a_plugin_given_to_the_editor_is_installed_after_it_and_adds_its_tools_under_m
 
     assert!(served.result.listed);
     assert_eq!(served.result.state, "after the editor");
+}
+
+#[derive(Default)]
+struct ProbeTool;
+impl ToolEditor for ProbeTool {}
+
+fn probe_tool(app: &mut App) {
+    app.register_tool_editor::<ProbeTool>(ToolTab::new("probe", "Probe"))
+        .unwrap();
+    assert!(
+        app.register_tool_editor::<ProbeTool>(ToolTab::new("probe", "Again"))
+            .is_err()
+    );
+    assert!(
+        app.register_tool_editor::<ProbeTool>(ToolTab::new("Scene", "Scene"))
+            .is_err()
+    );
+}
+
+struct ToolReplies {
+    unknown: Value,
+    opened: Vec<String>,
+    state: String,
+    status: String,
+    closed: String,
+    after: String,
+}
+
+#[test]
+fn open_tool_opens_one_tab_per_tool_that_is_never_edited_and_close_document_closes_it() {
+    let fixture = Fixture::without_a_scene();
+    let log = Log::default();
+    let Some(served) = serve_with(&fixture, &log, game, probe_tool, |client| async move {
+        until(&client, "state", |state| state.starts_with("project")).await;
+        let unknown = error_with(&client, "open_tool", json!({ "kind": "nothing" })).await;
+        let opened = vec![
+            ok_with(&client, "open_tool", json!({ "kind": "probe" })).await,
+            ok_with(&client, "open_tool", json!({ "kind": "probe" })).await,
+        ];
+        let state = ok(&client, "state").await;
+        let status = ok(&client, "status").await;
+        let document = document_id(&status);
+        let closed = ok_with(&client, "close_document", json!({ "document": document })).await;
+        let after = ok(&client, "state").await;
+        client.cancel().await.unwrap();
+        ToolReplies {
+            unknown,
+            opened,
+            state,
+            status,
+            closed,
+            after,
+        }
+    }) else {
+        return;
+    };
+
+    let calls = served.result;
+    assert_eq!(calls.unknown["code"], "refused", "{}", calls.unknown);
+    assert!(
+        calls.unknown["message"].as_str().unwrap().contains("probe"),
+        "{}",
+        calls.unknown
+    );
+    assert_eq!(calls.opened, ["Opened Probe.", "Opened Probe."]);
+    assert_eq!(calls.state, "project Probe");
+    let id = document_id(&calls.status);
+    assert_eq!(documents(&calls.status), [format!("{id} probe Probe")]);
+    assert_eq!(line(&calls.status, "active: "), id);
+    assert_eq!(calls.closed, format!("Closed document {id}."));
+    assert_eq!(calls.after, "project");
 }
 
 struct AssetPages {
