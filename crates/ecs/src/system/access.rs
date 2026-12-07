@@ -3,7 +3,7 @@ use std::{
     collections::{HashMap, HashSet},
 };
 
-use crate::{component::Component, resource::Resource};
+use crate::{component::Component, resource::Resource, system::description::AccessDescription};
 
 /// The components a query's matches must have and must not have.
 #[derive(Default, Clone)]
@@ -195,6 +195,23 @@ impl SystemAccess {
             .or_else(|| other.names.get(&id))
             .copied()
             .unwrap_or("an unnamed type")
+    }
+
+    /// Returns what the system reads and writes by type name, each list sorted.
+    pub fn description(&self) -> AccessDescription {
+        AccessDescription {
+            reads: self.sorted_names(self.component_reads.iter().chain(&self.resource_reads)),
+            writes: self.sorted_names(self.component_writes.iter().chain(&self.resource_writes)),
+            reads_world: self.reads_world() || self.reads_all_components,
+            writes_world: self.writes_all,
+        }
+    }
+
+    fn sorted_names<'a>(&self, ids: impl Iterator<Item = &'a TypeId>) -> Vec<&'static str> {
+        let mut names: Vec<_> = ids.map(|id| self.named(self, *id)).collect();
+        names.sort_unstable();
+        names.dedup();
+        names
     }
 
     /// The first conflict found between two parameters of the system, or inside one query.

@@ -19,6 +19,7 @@ mod required_external;
 mod required_lifecycle;
 mod resource_scope;
 mod scene_component;
+mod schedule_description;
 mod signals;
 mod storage;
 mod validation_errors;
