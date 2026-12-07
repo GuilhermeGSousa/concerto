@@ -167,3 +167,33 @@ position in `Manual`, or a link's ends, slot or label, and when the zoom
 steps. A
 changed selection, emphasis, badge or subtitle text is written to the nodes
 that are there.
+
+## Navigation
+
+A graph whose nodes open into other graphs, such as a state machine or a
+system set, is shown one level at a time. `graph_canvas::navigation` holds the
+two small pieces every such owner needs; the owner decides what a level is and
+what opening one means.
+
+`GraphNavigation<L>` is the stack of levels, a plain value the owner keeps in
+its own document component. `new(root)` holds the root alone. `open(level)`
+always pushes, even a level equal to one already in the stack: an owner that
+refuses such a level, or goes back to it instead, checks `levels()` first.
+`up()` drops the level in view and answers `false` at the root, which stays.
+`depth()` is the index of the level in view in `levels()`, the root being at 0,
+and `current()` is that level. `go_to(depth)` goes back to the level at
+`depth`; a depth at or below the one in view changes nothing. It keeps no
+selection and no view: an owner clears or keeps its selection and frames its
+canvas itself. An owner whose document can be empty holds an
+`Option<GraphNavigation<L>>`.
+
+`GraphBreadcrumb { owner, labels }` is a component on a UI row, kept by
+`GraphBreadcrumbPlugin`, which `EditorPlugin` registers. `GraphBreadcrumb::new(owner)` starts with no
+labels. The row shows the labels in order, separated by `›`: the last, the
+level in view, as plain text, and each one above it as a button whose click
+sends `GraphGoTo { depth }` to `owner`, `depth` being the label's index. The
+owner writes `labels` only when they differ, and the row is
+rebuilt when they change. It answers `GraphGoTo` with a listener on `owner`,
+through its own edit path, so that going back by the breadcrumb does what going
+back by any other way does. The animation graph tab answers it with
+`GraphEdit::Up(depth() - depth)`.

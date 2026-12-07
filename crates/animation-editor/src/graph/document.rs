@@ -32,6 +32,7 @@ use concerto_foundation::assets::{
 };
 use concerto_name::Name;
 use concerto_reflect::{Reflect, ReflectDefault, ReflectedValue, TypeRegistration, TypeRegistry};
+use concerto_ui::graph_canvas::navigation::GraphNavigation;
 
 use super::{
     copy::{GraphCopy, GraphNodeId},
@@ -272,7 +273,7 @@ struct CreatingState {
 #[derive(Component, Default)]
 pub struct GraphDocument {
     graphs: Vec<HeldGraph>,
-    levels: Vec<GraphLevel>,
+    levels: Option<GraphNavigation<GraphLevel>>,
     /// What is selected in the graph in view, if anything.
     pub selection: Option<GraphSelection>,
     /// How the preview shows and plays the graph, the document value `Preview`.
@@ -376,7 +377,11 @@ impl GraphDocument {
 
     /// The stack, from the tab's asset down to the level in view.
     pub fn levels(&self) -> &[GraphLevel] {
-        &self.levels
+        self.levels.as_ref().map_or(&[], GraphNavigation::levels)
+    }
+
+    pub(super) fn navigation(&self) -> Option<&GraphNavigation<GraphLevel>> {
+        self.levels.as_ref()
     }
 
     /// The working copy of every graph asset the tab has read.
@@ -391,7 +396,7 @@ impl GraphDocument {
 
     /// The graph asset in view, or under a state diagram the one that holds the machine.
     pub fn shown_asset(&self) -> Option<AssetId> {
-        self.levels.iter().rev().find_map(|level| match level {
+        self.levels().iter().rev().find_map(|level| match level {
             GraphLevel::Graph { asset, .. } => Some(*asset),
             GraphLevel::Machine { .. } => None,
         })
@@ -399,7 +404,7 @@ impl GraphDocument {
 
     /// The state machine node whose diagram is in view, or none while a pose graph is.
     pub fn shown_machine(&self) -> Option<GraphNodeId> {
-        match self.levels.last()? {
+        match self.levels.as_ref()?.current() {
             GraphLevel::Machine { node } => Some(*node),
             GraphLevel::Graph { .. } => None,
         }
@@ -455,7 +460,7 @@ impl GraphDocument {
 
     /// The label of each level, as the breadcrumb shows them.
     pub fn breadcrumb(&self) -> Vec<String> {
-        self.levels
+        self.levels()
             .iter()
             .map(|level| match level {
                 GraphLevel::Graph {
@@ -578,10 +583,10 @@ impl GraphDocument {
     }
 
     fn show(&mut self, root: HeldGraph) {
-        self.levels = vec![GraphLevel::Graph {
+        self.levels = Some(GraphNavigation::new(GraphLevel::Graph {
             asset: root.asset.id,
             state: None,
-        }];
+        }));
         self.graphs = vec![root];
         self.selection = None;
         self.preview.from = None;
@@ -589,11 +594,10 @@ impl GraphDocument {
     }
 
     fn up(&mut self, count: usize) -> Result<GraphChange, String> {
-        if self.levels.len() < 2 {
+        let Some(levels) = self.levels.as_mut().filter(|levels| levels.depth() > 0) else {
             return Err("The tab's own graph is in view, so there is no level above it".to_owned());
-        }
-        let kept = self.levels.len().saturating_sub(count).max(1);
-        self.levels.truncate(kept);
+        };
+        levels.go_to(levels.depth().saturating_sub(count));
         self.selection = None;
         self.preview.from = None;
         Ok(GraphChange::default())
@@ -617,7 +621,10 @@ impl GraphDocument {
                     .downcast_ref::<AnimationStateMachine>()
                     .is_some()
                 {
-                    self.levels.push(GraphLevel::Machine { node: id });
+                    self.levels
+                        .as_mut()
+                        .ok_or("No graph is open")?
+                        .open(GraphLevel::Machine { node: id });
                     self.selection = None;
                     self.preview.from = None;
                     return Ok(GraphChange::default());
@@ -666,7 +673,7 @@ impl GraphDocument {
                     opened.unset.split_once("; ").map_or("", |(_, fix)| fix)
                 )
             })?;
-        let in_stack = self.levels.iter().any(
+        let in_stack = self.levels().iter().any(
             |level| matches!(level, GraphLevel::Graph { asset, .. } if *asset == opened.asset),
         );
         if in_stack {
@@ -685,10 +692,13 @@ impl GraphDocument {
                 changed: false,
             });
         }
-        self.levels.push(GraphLevel::Graph {
-            asset: opened.asset,
-            state: opened.state,
-        });
+        self.levels
+            .as_mut()
+            .ok_or("No graph is open")?
+            .open(GraphLevel::Graph {
+                asset: opened.asset,
+                state: opened.state,
+            });
         self.selection = None;
         self.preview.from = None;
         Ok(GraphChange::default())
@@ -1093,7 +1103,7 @@ impl GraphCopy {
 
 impl GraphDocument {
     fn apply(&mut self, edit: &GraphEdit, sources: &Sources) -> Result<GraphChange, String> {
-        if self.levels.is_empty() {
+        if self.levels.is_none() {
             return Err("No graph is open".to_owned());
         }
         match edit {
@@ -1278,7 +1288,7 @@ fn publish_selection(document: Entity, state: &mut GraphDocument, cmd: &mut Comm
 }
 
 struct Shown {
-    levels: Vec<GraphLevel>,
+    levels: Option<GraphNavigation<GraphLevel>>,
     selection: Option<GraphSelection>,
 }
 
