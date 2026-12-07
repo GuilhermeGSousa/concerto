@@ -35,12 +35,13 @@ use concerto_window::input::{
     Input, KeyCode, MouseButton, PhysicalKey,
     actions::{ActionFired, ActionMap, Shortcut},
 };
+use concerto_window::plugin::Window;
 use concerto_window::{define_action, define_context};
 use glam::Vec2;
 
 use layout::{
-    ArrowDirection, CanvasLayout, HEADER_HEIGHT, LinkRoute, NODE_WIDTH, PIN_ROW_HEIGHT,
-    SUBTITLE_HEIGHT,
+    ArrowDirection, CanvasLayout, Detour, HEADER_HEIGHT, LinkRoute, NODE_WIDTH, NodeBox,
+    PIN_ROW_HEIGHT, SUBTITLE_HEIGHT,
 };
 
 const TEXT_INSET: f32 = 8.0;
@@ -55,6 +56,9 @@ const FRAME_MARGIN: f32 = 24.0;
 const WHEEL_LINE: f32 = 28.0;
 const ARROW_SIZE: f32 = 16.0;
 const OPENS_OFFSET: f32 = 4.0;
+const ZOOM_STEPS: [f32; 6] = [0.25, 0.5, 0.75, 1.0, 1.5, 2.0];
+const UNZOOMED_STEP: usize = 3;
+const READOUT_ZOOM: f32 = 0.5;
 
 define_action!(
     /// Delete what the canvas under the pointer, or with focus, has selected.
@@ -289,6 +293,9 @@ pub struct GraphCanvas {
     /// Where the nodes' positions come from: the mode's layout, or each node's own
     /// [`CanvasNode::position`].
     pub placement: CanvasPlacement,
+    /// Whether Ctrl with the wheel steps the zoom of the canvas, and [`FrameCanvasGraph`] picks
+    /// the zoom that shows its whole graph.
+    pub zooms: bool,
 }
 
 impl GraphCanvas {
@@ -325,6 +332,16 @@ impl GraphCanvas {
     /// nothing on it.
     pub fn with_read_only(mut self) -> Self {
         self.read_only = true;
+        self
+    }
+
+    /// Lets the canvas zoom, in the steps 0.25, 0.5, 0.75, 1, 1.5 and 2.
+    ///
+    /// Ctrl with the wheel steps the zoom about the pointer, where it pans a canvas that does
+    /// not zoom, and [`FrameCanvasGraph`] picks the largest step, at most 1, that shows the whole
+    /// graph. The widget owns the zoom, as it owns the rest of the view.
+    pub fn with_zoom(mut self) -> Self {
+        self.zooms = true;
         self
     }
 }
@@ -497,16 +514,67 @@ enum Framing {
     Graph,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct ZoomStep(usize);
+
+impl Default for ZoomStep {
+    fn default() -> Self {
+        Self(UNZOOMED_STEP)
+    }
+}
+
+impl ZoomStep {
+    fn scale(self) -> f32 {
+        ZOOM_STEPS[self.0]
+    }
+
+    fn stepped(self, by: i32) -> Self {
+        let last = ZOOM_STEPS.len() as i32 - 1;
+        Self((self.0 as i32).saturating_add(by).clamp(0, last) as usize)
+    }
+
+    fn fitting(content: Vec2, visible: Vec2) -> Self {
+        let fits = |step: &usize| (content * ZOOM_STEPS[*step]).cmple(visible).all();
+        Self((0..=UNZOOMED_STEP).rev().find(fits).unwrap_or(0))
+    }
+}
+
 #[derive(Component, Default)]
 struct CanvasView {
     offset: Vec2,
+    zoom: ZoomStep,
+    wheel: f32,
     framing: Option<Framing>,
     connecting: Option<Connecting>,
 }
 
+impl CanvasView {
+    fn zoom_about(&mut self, travel: f32, pointer: Vec2) {
+        self.wheel += travel;
+        let notches = (self.wheel / WHEEL_LINE).trunc();
+        self.wheel -= notches * WHEEL_LINE;
+        let zoom = self.zoom.stepped(notches as i32);
+        if zoom != self.zoom {
+            let under = (pointer - self.offset) / self.zoom.scale();
+            self.offset = pointer - under * zoom.scale();
+            self.zoom = zoom;
+        }
+    }
+
+    fn wanted_zoom(&self, zooms: bool, content: Vec2, visible: Option<Vec2>) -> ZoomStep {
+        if !zooms {
+            return ZoomStep::default();
+        }
+        match (self.framing, visible) {
+            (Some(Framing::Graph), Some(visible)) => ZoomStep::fitting(content, visible),
+            _ => self.zoom,
+        }
+    }
+}
+
 struct BuiltNode {
     frame: Entity,
-    badge: Entity,
+    badge: Option<Entity>,
     subtitle: Option<Entity>,
 }
 
@@ -520,6 +588,7 @@ struct BuiltLink {
 struct CanvasBuilt {
     shown: Option<GraphCanvas>,
     layout: CanvasLayout,
+    zoom: ZoomStep,
     nodes: Vec<BuiltNode>,
     links: Vec<BuiltLink>,
 }
@@ -534,8 +603,8 @@ impl CanvasBuilt {
         self.shown.as_ref().is_some_and(|shown| shown.mode == mode)
     }
 
-    fn pointed(&self, position: Vec2, surface: &UILayout, offset: Vec2) -> Pointed {
-        let point = position - surface.content_rect.min - offset;
+    fn pointed(&self, position: Vec2, surface: &UILayout, view: &CanvasView) -> Pointed {
+        let point = (position - surface.content_rect.min - view.offset) / view.zoom.scale();
         Pointed {
             part: self.layout.part_at(point),
             point,
@@ -626,15 +695,54 @@ fn square(centre: Vec2, side: f32) -> UIBox {
 }
 
 impl LinkRoute {
-    fn arrow_box(&self, direction: ArrowDirection, theme: &UITheme, style: &CanvasStyle) -> UIBox {
-        let height = theme.line_height(style.arrow_size);
+    fn arrow_box(&self, direction: ArrowDirection, look: CanvasLook<'_>) -> UIBox {
+        let size = look.arrow_size();
+        let overlap = ARROW_OVERLAP * look.zoom;
+        let height = look.theme.line_height(size);
         let left = match direction {
-            ArrowDirection::Right => self.end.x - style.arrow_size + ARROW_OVERLAP,
-            ArrowDirection::Left => self.end.x - ARROW_OVERLAP,
+            ArrowDirection::Right => self.end.x - size + overlap,
+            ArrowDirection::Left => self.end.x - overlap,
         };
         UIBox {
             min: Vec2::new(left, self.end.y - height / 2.0),
-            size: Vec2::new(style.arrow_size, height),
+            size: Vec2::new(size, height),
+        }
+    }
+
+    fn zoomed(self, zoom: f32) -> Self {
+        Self {
+            start: self.start * zoom,
+            bend: self.bend * zoom,
+            end: self.end * zoom,
+            detour: self.detour.map(|detour| Detour {
+                turn: detour.turn * zoom,
+                lane: detour.lane * zoom,
+            }),
+            ..self
+        }
+    }
+}
+
+impl NodeBox {
+    fn zoomed(&self, zoom: f32) -> Self {
+        Self {
+            id: self.id,
+            rect: UIBox {
+                min: self.rect.min * zoom,
+                size: self.rect.size * zoom,
+            },
+            inputs: self.inputs.iter().map(|pin| *pin * zoom).collect(),
+            output: self.output.map(|pin| pin * zoom),
+        }
+    }
+}
+
+impl CanvasLayout {
+    fn zoomed(&self, zoom: f32) -> Self {
+        Self {
+            nodes: self.nodes.iter().map(|node| node.zoomed(zoom)).collect(),
+            links: self.links.iter().map(|route| route.zoomed(zoom)).collect(),
+            size: self.size * zoom,
         }
     }
 }
@@ -672,7 +780,7 @@ fn press_surface(canvas: Entity) -> Listener<UIPointerDown> {
         ) else {
             return;
         };
-        let pointed = built.pointed(signal.position, surface, view.offset);
+        let pointed = built.pointed(signal.position, surface, &view);
         let from = match pointed.part {
             CanvasPart::Output(node) => Some(node),
             CanvasPart::Node(node) if graph.mode == CanvasMode::Diagram => Some(node),
@@ -717,8 +825,9 @@ fn drag_surface(canvas: Entity) -> Listener<UIDrag> {
                 else {
                     return;
                 };
-                let pointed = built.pointed(signal.position, surface, view.offset);
-                let route = LinkRoute::between(connecting.start, pointed.point);
+                let pointed = built.pointed(signal.position, surface, &view);
+                let route =
+                    LinkRoute::between(connecting.start, pointed.point).zoomed(view.zoom.scale());
                 show_preview(&mut nodes, parts.preview, Some(route));
             }
             _ => {}
@@ -749,7 +858,7 @@ fn release_surface(canvas: Entity) -> Listener<UIPointerUp> {
             return;
         };
         let from = connecting.from;
-        match built.pointed(signal.position, surface, view.offset).part {
+        match built.pointed(signal.position, surface, &view).part {
             CanvasPart::Input { node, slot } if node != from => {
                 cmd.entity(canvas).trigger(CanvasConnected {
                     from,
@@ -787,7 +896,7 @@ fn click_surface(canvas: Entity) -> Listener<UIClick> {
         else {
             return;
         };
-        let part = built.pointed(signal.position, surface, view.offset).part;
+        let part = built.pointed(signal.position, surface, view).part;
         match signal.button {
             MouseButton::Left if part == CanvasPart::Empty => {
                 cmd.entity(canvas).trigger(CanvasSelected { target: None });
@@ -818,7 +927,7 @@ fn double_click_surface(canvas: Entity) -> Listener<UIDoubleClick> {
         else {
             return;
         };
-        if let CanvasPart::Node(node) = built.pointed(signal.position, surface, view.offset).part {
+        if let CanvasPart::Node(node) = built.pointed(signal.position, surface, view).part {
             cmd.entity(canvas).trigger(CanvasActivated { node });
         }
     })
@@ -898,10 +1007,12 @@ impl BuiltNode {
     fn build_node(
         items: &mut concerto_ecs::command::EntityCommandQueue<'_>,
         node: &CanvasNode,
-        placed: &layout::NodeBox,
+        placed: &NodeBox,
         selected: bool,
-        theme: &UITheme,
+        look: CanvasLook<'_>,
     ) -> Self {
+        let CanvasLook { theme, zoom, .. } = look;
+        let readouts = zoom >= READOUT_ZOOM;
         let mut material = UIMaterial::with_border(
             theme.surface_raised,
             node.node_border(selected, theme),
@@ -913,7 +1024,7 @@ impl BuiltNode {
                 UIMaterial::with_border(theme.surface_raised, theme.border, BORDER_WIDTH);
             outline.corner_radius = theme.radius_sm;
             let behind = UIBox {
-                min: placed.rect.min + Vec2::splat(OPENS_OFFSET),
+                min: placed.rect.min + Vec2::splat(OPENS_OFFSET * zoom),
                 size: placed.rect.size,
             };
             items.add_child((at_box(behind), outline));
@@ -922,67 +1033,77 @@ impl BuiltNode {
             at_box(placed.rect).with_flex_direction(FlexDirection::Column),
             material,
         ));
-        let line = theme.line_height(theme.font_size_md);
-        let small_line = theme.line_height(theme.font_size_sm);
-        let inner = NODE_WIDTH - 2.0 * TEXT_INSET;
+        let title_size = theme.font_size_md * zoom;
+        let small_size = theme.font_size_sm * zoom;
+        let line = theme.line_height(title_size);
+        let small_line = theme.line_height(small_size);
+        let inset = TEXT_INSET * zoom;
+        let inner = (NODE_WIDTH - 2.0 * TEXT_INSET) * zoom;
+        let badge_width = if readouts { BADGE_WIDTH * zoom } else { 0.0 };
         let mut header = frame.spawn_child(
             UINode::default()
                 .with_flex_direction(FlexDirection::Row)
                 .with_align_items(AlignItems::Center)
-                .with_height(UIValue::Px(HEADER_HEIGHT))
+                .with_height(UIValue::Px(HEADER_HEIGHT * zoom))
                 .with_flex_shrink(0.0)
-                .with_padding(UIRect::axes(0.0, TEXT_INSET)),
+                .with_padding(UIRect::axes(0.0, inset)),
         );
         header.add_child(
             theme
                 .label(node.title.clone())
+                .font_size(title_size)
                 .single_line()
-                .size(UIValue::Px(inner - BADGE_WIDTH), UIValue::Px(line))
+                .size(UIValue::Px(inner - badge_width), UIValue::Px(line))
                 .fixed()
                 .clipped(),
         );
-        let badge = header
-            .spawn_child((
-                theme
-                    .label(node.badge.clone().unwrap_or_default())
-                    .small()
-                    .muted()
-                    .mono()
-                    .single_line()
-                    .size(UIValue::Px(BADGE_WIDTH), UIValue::Px(small_line))
-                    .fixed()
-                    .clipped(),
-                CanvasReadout,
-            ))
-            .entity();
+        let badge = readouts.then(|| {
+            header
+                .spawn_child((
+                    theme
+                        .label(node.badge.clone().unwrap_or_default())
+                        .font_size(small_size)
+                        .muted()
+                        .mono()
+                        .single_line()
+                        .size(UIValue::Px(badge_width), UIValue::Px(small_line))
+                        .fixed()
+                        .clipped(),
+                    CanvasReadout,
+                ))
+                .entity()
+        });
         let row = |text: &str, height: f32| {
+            let height = height * zoom;
             theme
                 .label(text)
-                .small()
+                .font_size(small_size)
                 .muted()
                 .single_line()
                 .size(UIValue::Px(inner), UIValue::Px(height))
                 .fixed()
                 .clipped()
-                .margin(UIRect::axes(0.0, TEXT_INSET))
+                .margin(UIRect::axes(0.0, inset))
                 .padding(UIRect {
                     top: ((height - small_line) / 2.0).max(0.0),
                     ..Default::default()
                 })
         };
-        let subtitle = node.subtitle.as_ref().map(|subtitle| {
+        let subtitle = node.subtitle.as_ref().filter(|_| readouts).map(|subtitle| {
             frame
                 .spawn_child((row(subtitle, SUBTITLE_HEIGHT), CanvasReadout))
                 .entity()
         });
-        for input in node.inputs.iter().take(placed.inputs.len()) {
+        let labelled = if readouts { placed.inputs.len() } else { 0 };
+        for input in node.inputs.iter().take(labelled) {
             frame.add_child(row(input, PIN_ROW_HEIGHT));
         }
         let frame = frame.entity();
+        let pin_size = PIN_SIZE * zoom;
         for pin in placed.inputs.iter().chain(&placed.output) {
             let mut pin_material = UIMaterial::flat(theme.text_muted);
-            pin_material.corner_radius = PIN_SIZE / 2.0;
-            items.add_child((at_box(square(*pin, PIN_SIZE)), pin_material));
+            pin_material.corner_radius = pin_size / 2.0;
+            items.add_child((at_box(square(*pin, pin_size)), pin_material));
         }
         BuiltNode {
             frame,
@@ -999,9 +1120,9 @@ impl BuiltLink {
         route: &LinkRoute,
         stacked: usize,
         selected: bool,
-        theme: &UITheme,
-        style: &CanvasStyle,
+        look: CanvasLook<'_>,
     ) -> Self {
+        let CanvasLook { theme, style, zoom } = look;
         let color = link.link_color(selected, theme);
         let segments = route
             .segments()
@@ -1019,28 +1140,30 @@ impl BuiltLink {
             };
             items
                 .spawn_child((
-                    at_box(route.arrow_box(direction, theme, style)),
+                    at_box(route.arrow_box(direction, look)),
                     theme
                         .text(glyph)
                         .family(style.arrow_family.clone())
-                        .font_size(style.arrow_size)
+                        .font_size(look.arrow_size())
                         .no_wrap()
                         .color(color),
                 ))
                 .entity()
         });
         if let Some(label) = &link.label {
-            let height = theme.line_height(theme.font_size_sm);
+            let size = theme.font_size_sm * zoom;
+            let height = theme.line_height(size);
+            let offset = LABEL_OFFSET * zoom;
             let middle = (route.start.y + route.end.y) / 2.0;
-            let beside_run = route.bend + LABEL_OFFSET;
+            let beside_run = route.bend + offset;
             let below = stacked as f32 * height;
             let at = match route.arrow {
                 Some(ArrowDirection::Right) => {
-                    Vec2::new(beside_run, route.end.y - height - LABEL_OFFSET - below)
+                    Vec2::new(beside_run, route.end.y - height - offset - below)
                 }
                 Some(ArrowDirection::Left) if route.start.x > route.end.x => Vec2::new(
-                    route.end.x + style.arrow_size,
-                    route.end.y + LABEL_OFFSET + below,
+                    route.end.x + look.arrow_size(),
+                    route.end.y + offset + below,
                 ),
                 Some(ArrowDirection::Left) => Vec2::new(beside_run, middle - height / 2.0 + below),
                 None => Vec2::new(beside_run, middle - height),
@@ -1048,7 +1171,7 @@ impl BuiltLink {
             items.add_child(
                 theme
                     .label(label.clone())
-                    .small()
+                    .font_size(size)
                     .muted()
                     .no_wrap()
                     .node(|node| {
@@ -1085,7 +1208,7 @@ fn repaint(
                 material.border_width = width;
             }
         }
-        if let Some(mut text) = texts.get_entity_mut(shown.badge) {
+        if let Some(mut text) = shown.badge.and_then(|entity| texts.get_entity_mut(entity)) {
             let badge = node.badge.as_deref().unwrap_or_default();
             if text.text != badge {
                 text.text = badge.to_owned();
@@ -1125,10 +1248,23 @@ fn repaint(
 struct CanvasLook<'a> {
     theme: &'a UITheme,
     style: &'a CanvasStyle,
+    zoom: f32,
+}
+
+impl CanvasLook<'_> {
+    fn arrow_size(self) -> f32 {
+        self.style.arrow_size * self.zoom
+    }
 }
 
 fn sync_canvas(
-    mut canvases: Query<(Ref<GraphCanvas>, &CanvasParts, &mut CanvasBuilt)>,
+    mut canvases: Query<(
+        Ref<GraphCanvas>,
+        &CanvasParts,
+        &mut CanvasBuilt,
+        &mut CanvasView,
+    )>,
+    layouts: Query<&UILayout>,
     mut nodes: Query<&mut UINode>,
     mut materials: Query<&mut UIMaterial>,
     mut texts: Query<&mut UIText>,
@@ -1136,28 +1272,38 @@ fn sync_canvas(
     style: Res<CanvasStyle>,
     mut cmd: CommandQueue,
 ) {
-    let look = CanvasLook {
-        theme: &theme,
-        style: &style,
-    };
-    for (canvas, parts, mut built) in canvases.iter_mut() {
-        let Some(shown) = &built.shown else {
-            rebuild(&canvas, parts, &mut built, &mut nodes, look, &mut cmd);
-            continue;
+    for (canvas, parts, mut built, mut view) in canvases.iter_mut() {
+        let stale = match &built.shown {
+            Some(shown) => canvas.is_changed() && !same_structure(shown, &canvas),
+            None => true,
         };
-        if !canvas.is_changed() || *shown == *canvas {
-            continue;
+        if stale {
+            built.layout =
+                layout::layout(&canvas.nodes, &canvas.links, canvas.mode, canvas.placement);
         }
-        if same_structure(shown, &canvas) {
+        let visible = layouts
+            .get_entity(parts.surface)
+            .map(|surface| surface.content_rect.size);
+        let zoom = view.wanted_zoom(canvas.zooms, built.layout.size, visible);
+        if view.zoom != zoom {
+            view.zoom = zoom;
+        }
+        if stale || built.zoom != zoom {
+            let look = CanvasLook {
+                theme: &theme,
+                style: &style,
+                zoom: zoom.scale(),
+            };
+            built.zoom = zoom;
+            draw(&canvas, parts, &mut built, &mut nodes, look, &mut cmd);
+        } else if canvas.is_changed() && built.shown.as_ref() != Some(&*canvas) {
             repaint(&canvas, &built, &mut materials, &mut texts, &theme);
             built.shown = Some(GraphCanvas::clone(&canvas));
-        } else {
-            rebuild(&canvas, parts, &mut built, &mut nodes, look, &mut cmd);
         }
     }
 }
 
-fn rebuild(
+fn draw(
     canvas: &GraphCanvas,
     parts: &CanvasParts,
     built: &mut CanvasBuilt,
@@ -1165,8 +1311,7 @@ fn rebuild(
     look: CanvasLook<'_>,
     cmd: &mut CommandQueue,
 ) {
-    let CanvasLook { theme, style } = look;
-    let placed = layout::layout(&canvas.nodes, &canvas.links, canvas.mode, canvas.placement);
+    let placed = built.layout.zoomed(look.zoom);
     for entity in [parts.content, parts.items] {
         if let Some(mut node) = nodes.get_entity_mut(entity) {
             let width = UIValue::Px(placed.size.x);
@@ -1199,8 +1344,7 @@ fn rebuild(
                 route,
                 stacked,
                 selected,
-                theme,
-                style,
+                look,
             )
         })
         .collect();
@@ -1210,10 +1354,9 @@ fn rebuild(
         .zip(&placed.nodes)
         .map(|(node, node_box)| {
             let selected = canvas.selection == Some(CanvasTarget::Node(node.id));
-            BuiltNode::build_node(&mut items, node, node_box, selected, theme)
+            BuiltNode::build_node(&mut items, node, node_box, selected, look)
         })
         .collect();
-    built.layout = placed;
     built.shown = Some(canvas.clone());
 }
 
@@ -1238,14 +1381,17 @@ fn sync_canvas_view(
             && built.shown.is_some()
         {
             let visible = surface.content_rect.size;
+            let zoom = view.zoom.scale();
             let offset = match framing {
                 Framing::Node(id) => built.layout.node(id).map_or(view.offset, |node| {
+                    let min = node.rect.min * zoom;
+                    let size = node.rect.size * zoom;
                     Vec2::new(
-                        framed(view.offset.x, node.rect.min.x, node.rect.size.x, visible.x),
-                        framed(view.offset.y, node.rect.min.y, node.rect.size.y, visible.y),
+                        framed(view.offset.x, min.x, size.x, visible.x),
+                        framed(view.offset.y, min.y, size.y, visible.y),
                     )
                 }),
-                Framing::Graph => ((visible - built.layout.size) / 2.0).max(Vec2::ZERO),
+                Framing::Graph => ((visible - built.layout.size * zoom) / 2.0).max(Vec2::ZERO),
             };
             view.framing = None;
             if view.offset != offset {
@@ -1265,11 +1411,13 @@ fn sync_canvas_view(
     }
 }
 
-fn pan_canvas_on_wheel(
+fn scroll_canvas_on_wheel(
     mut events: EventReader<WindowEvent>,
     hovered: Res<HoveredNode>,
     input: Option<Res<Input>>,
-    mut canvases: Query<(&CanvasParts, &mut CanvasView)>,
+    window: Option<Res<Window>>,
+    mut canvases: Query<(&GraphCanvas, &CanvasParts, &mut CanvasView)>,
+    layouts: Query<&UILayout>,
 ) {
     let mut delta = Vec2::ZERO;
     for event in events.read() {
@@ -1284,17 +1432,30 @@ fn pan_canvas_on_wheel(
     if delta == Vec2::ZERO {
         return;
     }
-    let shift = input.is_some_and(|input| {
-        input.is_held(PhysicalKey::Code(KeyCode::ShiftLeft))
-            || input.is_held(PhysicalKey::Code(KeyCode::ShiftRight))
-    });
-    if shift {
-        delta = Vec2::new(delta.y, delta.x);
-    }
-    if let Some((_, mut view)) = canvases
+    let Some((graph, _, mut view)) = canvases
         .iter_mut()
-        .find(|(parts, _)| parts.surface == hovered)
+        .find(|(_, parts, _)| parts.surface == hovered)
+    else {
+        return;
+    };
+    let held = |key| {
+        input
+            .as_ref()
+            .is_some_and(|input| input.is_held(PhysicalKey::Code(key)))
+    };
+    let pointer = window
+        .zip(input.as_ref())
+        .map(|(window, input)| window.logical_pointer_position(input))
+        .zip(layouts.get_entity(hovered))
+        .map(|(pointer, surface)| pointer - surface.content_rect.min);
+    if let Some(pointer) = pointer
+        && graph.zooms
+        && (held(KeyCode::ControlLeft) || held(KeyCode::ControlRight))
     {
+        view.zoom_about(delta.y, pointer);
+    } else if held(KeyCode::ShiftLeft) || held(KeyCode::ShiftRight) {
+        view.offset += Vec2::new(delta.y, delta.x);
+    } else {
         view.offset += delta;
     }
 }
@@ -1380,7 +1541,7 @@ impl Plugin for GraphCanvasPlugin {
             .insert_resource(CanvasStyle::default())
             .add_system(Startup, bind_canvas_keys)
             .add_system(Update, canvas_shortcuts)
-            .add_system(LateUpdate, pan_canvas_on_wheel.in_set(UiSet::Widgets))
+            .add_system(LateUpdate, scroll_canvas_on_wheel.in_set(UiSet::Widgets))
             .add_system(LateUpdate, setup_canvas.in_set(UiSet::Setup))
             .add_system(
                 LateUpdate,
@@ -1466,6 +1627,7 @@ mod tests {
             world.insert_resource(ActionMap::default());
             world.insert_resource(EventChannel::<ActionFired>::default());
             world.insert_resource(EventChannel::<WindowEvent>::default());
+            world.insert_resource(Window::new((800, 600), 1.0));
             let canvas = world.spawn((
                 UINode::default(),
                 graph,
@@ -1498,7 +1660,7 @@ mod tests {
             let mut setup = setup_canvas.into_boxed_system();
             let mut sync = sync_canvas.into_boxed_system();
             let mut view = sync_canvas_view.into_boxed_system();
-            let mut wheel = pan_canvas_on_wheel.into_boxed_system();
+            let mut wheel = scroll_canvas_on_wheel.into_boxed_system();
             let mut context = sync_canvas_context.into_boxed_system();
             let mut shortcuts = canvas_shortcuts.into_boxed_system();
             bind.initialize(&mut world);
@@ -1539,10 +1701,21 @@ mod tests {
         }
 
         fn wheel(&mut self, delta: ScrollDelta, shift: bool) {
-            let surface = self.parts().surface;
-            **self.world.get_resource_mut::<HoveredNode>().unwrap() = Some(surface);
             let mut input = Input::new();
             input.update_key_input(PhysicalKey::Code(KeyCode::ShiftLeft), shift);
+            self.turn_wheel(delta, input);
+        }
+
+        fn ctrl_wheel(&mut self, lines: f32, pointer: Vec2) {
+            let mut input = Input::new();
+            input.update_key_input(PhysicalKey::Code(KeyCode::ControlLeft), true);
+            input.update_mouse_position(pointer.x as f64, pointer.y as f64);
+            self.turn_wheel(ScrollDelta::Lines(Vec2::new(0.0, lines)), input);
+        }
+
+        fn turn_wheel(&mut self, delta: ScrollDelta, input: Input) {
+            let surface = self.parts().surface;
+            **self.world.get_resource_mut::<HoveredNode>().unwrap() = Some(surface);
             self.world.insert_resource(input);
             self.world
                 .get_resource_mut::<EventChannel<WindowEvent>>()
@@ -1581,8 +1754,22 @@ mod tests {
                 .offset
         }
 
+        fn zoom(&self) -> f32 {
+            self.world
+                .get_component_for_entity::<CanvasView>(self.canvas)
+                .unwrap()
+                .zoom
+                .scale()
+        }
+
+        fn built(&self) -> &CanvasBuilt {
+            self.world
+                .get_component_for_entity::<CanvasBuilt>(self.canvas)
+                .unwrap()
+        }
+
         fn on_screen(&self, point: Vec2) -> Vec2 {
-            ORIGIN + self.offset() + point
+            ORIGIN + self.offset() + point * self.zoom()
         }
 
         fn press(&mut self, point: Vec2) {
@@ -1991,6 +2178,103 @@ mod tests {
         f.world.trigger_on(f.canvas, FrameCanvasGraph);
         f.frame();
         assert_eq!(f.offset(), Vec2::new(0.0, (narrow.y - size.y) / 2.0));
+    }
+
+    #[test]
+    fn ctrl_wheel_steps_the_zoom_of_a_canvas_that_opts_in_and_pans_any_other() {
+        let mut f = Fixture::new(flow().with_zoom());
+        let unzoomed = f.placed();
+        let blend = unzoomed.node(BLEND).unwrap().clone();
+        let clip = unzoomed.node(CLIP_A).unwrap().clone();
+        let size = unzoomed.size;
+        let pointer = ORIGIN + centre(blend.rect);
+
+        f.ctrl_wheel(-1.0, pointer);
+        assert_eq!(f.zoom(), 0.75);
+        f.ctrl_wheel(-1.0, pointer);
+        assert_eq!(f.zoom(), 0.5);
+        assert_eq!(f.placed(), unzoomed);
+        assert!(f.on_screen(centre(blend.rect)).distance(pointer) < 0.01);
+        let frame = f.built().nodes[2].frame;
+        let frame = f.world.get_component_for_entity::<UINode>(frame).unwrap();
+        assert_eq!(frame.width, UIValue::Px(blend.rect.size.x * 0.5));
+        assert_eq!(frame.height, UIValue::Px(blend.rect.size.y * 0.5));
+        assert!(f.built().nodes.iter().all(|node| node.badge.is_some()));
+
+        let spots = [
+            Spot {
+                name: "a node",
+                at: blend.rect.max() - Vec2::splat(2.0),
+                on: CanvasPart::Node(BLEND),
+            },
+            Spot {
+                name: "an input pin",
+                at: blend.inputs[1] + Vec2::new(layout::PIN_REACH - 1.0, 0.0),
+                on: CanvasPart::Input {
+                    node: BLEND,
+                    slot: 1,
+                },
+            },
+            Spot {
+                name: "an output pin",
+                at: clip.output.unwrap(),
+                on: CanvasPart::Output(CLIP_A),
+            },
+            Spot {
+                name: "empty space",
+                at: blend.rect.max() + Vec2::splat(2.0),
+                on: CanvasPart::Empty,
+            },
+        ];
+        for spot in &spots {
+            f.click(spot.at, MouseButton::Right);
+            let menu = *f.heard().menus.last().unwrap();
+            assert_eq!(menu.on, spot.on, "{}", spot.name);
+        }
+        f.press(centre(clip.rect));
+        assert_eq!(f.heard().selected, [Some(CanvasTarget::Node(CLIP_A))]);
+        f.double_click(centre(clip.rect));
+        assert_eq!(f.heard().activated, [CLIP_A]);
+
+        f.ctrl_wheel(-1.0, pointer);
+        f.ctrl_wheel(-1.0, pointer);
+        assert_eq!(f.zoom(), 0.25);
+        assert!(f.built().nodes.iter().all(|node| node.badge.is_none()));
+        f.world
+            .get_component_for_entity_mut::<GraphCanvas>(f.canvas)
+            .unwrap()
+            .nodes[0]
+            .badge = Some("0.5".to_owned());
+        f.frame();
+        f.ctrl_wheel(5.0, pointer);
+        f.ctrl_wheel(1.0, pointer);
+        assert_eq!(f.zoom(), 2.0);
+
+        f.world.trigger_on(f.canvas, FrameCanvasGraph);
+        f.frame();
+        assert_eq!(f.zoom(), 1.0);
+        assert_eq!(f.offset(), (VIEW - size) / 2.0);
+        let narrow = Vec2::new(size.x * 0.6, VIEW.y);
+        f.resize(narrow);
+        f.world.trigger_on(f.canvas, FrameCanvasGraph);
+        f.frame();
+        assert_eq!(f.zoom(), 0.5);
+        assert_eq!(f.offset(), (narrow - size * 0.5) / 2.0);
+        f.resize(size * 0.1);
+        f.world.trigger_on(f.canvas, FrameCanvasGraph);
+        f.frame();
+        assert_eq!(f.zoom(), 0.25);
+        assert_eq!(f.offset(), Vec2::ZERO);
+
+        let mut fixed = Fixture::new(flow());
+        fixed.ctrl_wheel(-1.0, pointer);
+        assert_eq!(fixed.zoom(), 1.0);
+        assert_eq!(fixed.offset(), Vec2::new(0.0, -WHEEL_LINE));
+        fixed.resize(size * 0.1);
+        fixed.world.trigger_on(fixed.canvas, FrameCanvasGraph);
+        fixed.frame();
+        assert_eq!(fixed.zoom(), 1.0);
+        assert_eq!(fixed.offset(), Vec2::ZERO);
     }
 
     #[test]
