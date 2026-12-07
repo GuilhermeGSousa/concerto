@@ -252,6 +252,11 @@ drops those changes and `"save"` saves them first, and the call carries on as
 if nothing had been unsaved. A save that fails answers `save_failed` with the
 editor's message, and the documents keep their changes. A call that would lose
 nothing ignores `unsaved`.
+`open_tool` opens the [tool](#tool-editors) `kind` names in its tab, as its
+row in the Tools dropdown does, or brings its open tab to the front, and
+answers `Opened <title>.` at once. An unknown kind answers `refused`, listing
+the kinds there are. `status` lists a tool's document with its title where an
+asset's document shows its address, and `close_document` closes it.
 `select` selects `entity`, or clears the selection without one. `frame` selects
 `entity` and frames it, or frames the whole scene without one. `set_camera`
 places the camera at `position`, `[x, y, z]`, facing the point `look_at`, or
@@ -2119,3 +2124,38 @@ becomes the hovered node. Releasing anywhere but over a target sends nothing.
 Esc cancels the drag, and it stays cancelled until the button is released. A
 drag also ends when its source is despawned or loses its `DragSource<P>`, or
 when the press is taken from the source some other way.
+
+## Tool editors
+
+A tool document is a tab that shows a tool of the editor rather than an asset,
+such as a view of the game's systems. Its tool implements `ToolEditor`, the
+asset-less twin of `AssetEditor`: `build` queues the document's components,
+and `left_host` and `bottom_host` say which hosts it gets, with the same
+defaults as an asset editor's. Register it after `EditorPlugin` with
+`ToolEditorAppExt`:
+
+```rust,ignore
+app.register_tool_editor::<SystemsTool>(
+    ToolTab::new("system-graph", "System graph").with_icon(glyph::GRAPH),
+)?;
+```
+
+`ToolTab` holds the tool's kind, which it is opened by, the tab's title, and
+its icon, `file` unless set. The kind lives in `ToolEditorRegistry`, apart
+from the asset kinds: a kind registered twice, or the kind of an asset editor,
+is refused, and so is an asset editor for a kind a tool already has.
+
+`AssetEditorCommand::OpenTool(kind)` opens the tool's document, or brings its
+tab to the front when it is open, so a tool has at most one tab. The document
+is an `EditorDocument` with `ToolDocument`: its `asset_type` is the kind, its
+title the tab's, and its `current` always `None`. Its tab shows the title
+alone and the tool's icon, whatever the document's status says. It gets a
+`canvas` and an `inspector` host, and `left` and `bottom` as its tool says,
+never a preview or a form. Nothing marks it `Unsaved`, so saving and the
+unsaved-changes prompt pass it by, and it never holds `EditTarget`, so
+`EditWorld` systems skip while it is in front. It closes as any tab does, and
+opening a project closes it with the rest.
+
+The Tools button at the end of the tab strip opens a dropdown with a row per
+tool, in the order they were registered, and is left out when no tool is
+registered by `Startup`. A row sends `OpenTool`, as MCP's `open_tool` does.

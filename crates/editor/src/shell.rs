@@ -59,7 +59,11 @@ enum Label {
     ChatterGlyph,
 }
 
-fn build_chrome(mut cmd: CommandQueue, registry: Res<PanelRegistry>, theme: Res<UITheme>) {
+pub(crate) fn build_chrome(
+    mut cmd: CommandQueue,
+    registry: Res<PanelRegistry>,
+    theme: Res<UITheme>,
+) {
     if let Some(brand) = registry.body(BRAND_ID) {
         cmd.entity(brand)
             .add_child_with(theme.row().grow(), |mut row| {

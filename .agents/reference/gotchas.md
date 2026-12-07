@@ -481,6 +481,11 @@ fix the entry in the same commit as the change that made it false.
   `On<Remove<EditTarget>>` listener empties it. A skipped system does not
   advance its event readers either, so on its next run it reads the events of
   the frame it missed.
+- **A tool document is never the edit target.** It has no `App`, so
+  `SetEditTarget` leaves it without `EditTarget`, and every `EditWorld<T>` and
+  `EditWorldSignals` system skips while its tab is in front. A tool that reads
+  a game's systems or world builds its own source; it cannot borrow the scene
+  of another tab through the seam.
 - **Change the edit target with `SetEditTarget`, never by moving the marker.**
   Its one listener moves `ViewportTarget` and `EditTarget` and enforces that at
   most the front tab's document holds them, and only once it has an `App`.
