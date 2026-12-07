@@ -37,7 +37,8 @@ the renderer describes only where there is a GPU, which the editor always has.
   system counts, in the order the world runs them and then by name. A
   schedule with no system is not listed. Clicking one shows it.
 - **Centre.** A breadcrumb over a read-only canvas that zooms with Ctrl and the
-  wheel, its nodes placed by `layout::layered`, so ordering runs left to right.
+  wheel, its nodes placed by `layout::layered` over the constraint links alone,
+  so ordering runs left to right and selecting never moves a node.
   At a schedule there is one node per set, titled with its name, subtitled
   `set`, badged with its member count and drawn as one that opens, and one
   node per system in no set. Double-clicking a set opens it: its systems, and
@@ -45,14 +46,19 @@ the renderer describes only where there is a GPU, which the editor always has.
   set`; double-clicking one of those goes back up and selects it. A system
   node is titled with the last segment of its path, subtitled with its module
   path, with `· game only` when it does not run at edit time, and badged with
-  its order, one valid order the schedule resolved. The breadcrumb goes back
-  up.
+  its order, one valid order the schedule resolved. A node with unconstrained
+  conflicts is outlined in the warning colour, and its subtitle ends with their
+  count, `· 3 conflicts`, summed over the links that touch it. The breadcrumb
+  goes back up.
 - **Links.** Between the nodes that hold the two ends of a declared constraint,
   or of an unconstrained data conflict: two systems whose access is not
   disjoint and that no constraint orders, so only registration order does.
   Every relation between one pair of nodes is one arrow: unlabelled for one
   constraint, labelled with the count for several, and labelled `data` when
-  only conflicts join them. A conflict the constraints order is not drawn; the
+  only conflicts join them. A `data` arrow is drawn only while one of its
+  nodes, or the arrow itself, is selected; every constraint arrow is always
+  drawn. `system_graph_inspect` with no argument lists every link, `data`
+  ones included. A conflict the constraints order is not drawn; the
   inspector lists it. A system in two sets belongs to both set nodes, and a
   relation between two members of one set is drawn only in that set.
 - **Inspector.** Nothing selected: the schedule's counts. A system: its full

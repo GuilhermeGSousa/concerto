@@ -5,7 +5,7 @@ use concerto_app::{App, edit_time::AtEditTime, schedule_groups::Update};
 use concerto_ecs::{IntoSetConfig, IntoSystemConfig, Query, Res, ResMut, Resource, SystemSet};
 use concerto_mcp::{AppMcpExt, McpTool, ToolCalls, host::run_with};
 use concerto_render::gpu::Gpu;
-use concerto_ui::graph_canvas::{CanvasTarget, GraphCanvas};
+use concerto_ui::graph_canvas::{CanvasEmphasis, CanvasTarget, GraphCanvas};
 use rmcp::{
     RoleClient, ServiceExt,
     model::{CallToolRequestParams, CallToolResult},
@@ -77,6 +77,28 @@ fn canvas_nodes(mut calls: ToolCalls<CanvasNodes>, canvases: Query<&GraphCanvas>
                     .iter()
                     .map(|node| node.title.as_str())
                     .collect();
+                let title = |id| {
+                    canvas
+                        .nodes
+                        .iter()
+                        .find(|node| node.id == id)
+                        .map_or("?", |node| node.title.as_str())
+                };
+                let links: Vec<String> = canvas
+                    .links
+                    .iter()
+                    .map(|link| format!("{} → {}", title(link.from), title(link.to)))
+                    .collect();
+                let warned: Vec<String> = canvas
+                    .nodes
+                    .iter()
+                    .filter(|node| node.emphasis == Some(CanvasEmphasis::Warning))
+                    .map(|node| {
+                        let subtitle = node.subtitle.as_deref().unwrap_or_default();
+                        let count = subtitle.rsplit(" · ").next().unwrap_or_default();
+                        format!("{} · {count}", node.title)
+                    })
+                    .collect();
                 let selected = match canvas.selection {
                     Some(CanvasTarget::Node(id)) => canvas
                         .nodes
@@ -86,7 +108,12 @@ fn canvas_nodes(mut calls: ToolCalls<CanvasNodes>, canvases: Query<&GraphCanvas>
                     Some(CanvasTarget::Link(_)) => "a link",
                     None => "nothing",
                 };
-                format!("{} | selected: {selected}", titles.join(", "))
+                format!(
+                    "{} | links: {} | warned: {} | selected: {selected}",
+                    titles.join(", "),
+                    links.join(", "),
+                    warned.join(", ")
+                )
             })
             .collect();
         reply.ok(shown.join("\n"));
@@ -294,7 +321,13 @@ fn the_system_graph_shows_a_games_schedules_sets_and_ordering_to_an_agent() {
     );
     assert_eq!(
         walked.root_canvas,
-        "Input, Physics, report, audit | selected: nothing"
+        [
+            "Input, Physics, report, audit",
+            "links: Physics → report, Input → Physics",
+            "warned: Physics · 2 conflicts, report · 1 conflict, audit · 3 conflicts",
+            "selected: nothing",
+        ]
+        .join(" | ")
     );
     assert_eq!(walked.opened, "Showing Main · Update › Physics.");
     assert_eq!(
@@ -318,7 +351,13 @@ fn the_system_graph_shows_a_games_schedules_sets_and_ordering_to_an_agent() {
     );
     assert_eq!(
         walked.set_canvas,
-        "step, step, report, Input, audit | selected: nothing"
+        [
+            "step, step, report, Input, audit",
+            "links: step → step, step → report, step → report, Input → step, Input → step",
+            "warned: step · 1 conflict, step · 1 conflict, audit · 2 conflicts",
+            "selected: nothing",
+        ]
+        .join(" | ")
     );
     assert_eq!(walked.up, "Showing Main · Update.");
     assert!(walked.top.contains("system_graph_open"), "{}", walked.top);
@@ -328,7 +367,13 @@ fn the_system_graph_shows_a_games_schedules_sets_and_ordering_to_an_agent() {
     );
     assert_eq!(
         walked.selected_canvas,
-        "step, step, report, Input, audit | selected: step"
+        [
+            "step, step, report, Input, audit",
+            "links: step → step, step → report, step → report, Input → step, Input → step, step → audit",
+            "warned: step · 1 conflict, step · 1 conflict, audit · 2 conflicts",
+            "selected: step",
+        ]
+        .join(" | ")
     );
     assert_eq!(
         walked.system,

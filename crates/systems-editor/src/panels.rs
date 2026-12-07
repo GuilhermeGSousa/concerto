@@ -58,7 +58,8 @@ fn select_on_canvas(document: Entity) -> Listener<CanvasSelected> {
                 let Some(shown) = level.find(&described.0) else {
                     return;
                 };
-                let Some(item) = shown.level(level.set).item_at(target) else {
+                let view = shown.level(level.set).focused(state.selection());
+                let Some(item) = view.item_at(target) else {
                     return;
                 };
                 Some(item)
@@ -227,19 +228,17 @@ pub(crate) fn sync_system_graph_panels(
         if panels.shown == Some(level) && panels.selected == selection {
             continue;
         }
-        let view = shown.level(level.set);
+        let view = shown.level(level.set).focused(selection);
         let target = selection.and_then(|item| view.canvas_target(item));
-        if panels.shown != Some(level) {
-            let mut wanted = shown.canvas(level.set, &view);
-            wanted.selection = target;
-            if let Some(mut canvas) = canvases.get_entity_mut(panels.canvas) {
-                **canvas = wanted;
-            }
-            cmd.entity(panels.canvas).trigger(FrameCanvasGraph);
-        } else if let Some(mut canvas) = canvases.get_entity_mut(panels.canvas)
-            && canvas.selection != target
+        let mut wanted = shown.canvas(level.set, &view);
+        wanted.selection = target;
+        if let Some(mut canvas) = canvases.get_entity_mut(panels.canvas)
+            && **canvas != wanted
         {
-            canvas.selection = target;
+            **canvas = wanted;
+        }
+        if panels.shown != Some(level) {
+            cmd.entity(panels.canvas).trigger(FrameCanvasGraph);
         }
         let labels = shown.breadcrumb(level);
         if let Some(mut breadcrumb) = breadcrumbs.get_entity_mut(panels.breadcrumb)
