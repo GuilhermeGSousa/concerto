@@ -52,6 +52,10 @@ One `App` holds two worlds, `main` and `render`, as fixed sub-apps
 `Startup` runs once in each world after every plugin has finished. Rendering is
 not on its own thread: `RenderThreadPlugin` is empty.
 
+`App::describe_schedules()` consumes an `App` and returns what the schedules of
+both worlds hold, in this order, without running any; see
+[docs/scheduling.md](../../docs/scheduling.md).
+
 Draw work in the render world is ordered with `RenderSet`
 ([crates/render/src/sets.rs](../../crates/render/src/sets.rs)).
 

@@ -281,6 +281,18 @@ real access, with `admitted` false. A schedule compiled that way is for reading
 its description and must never be run, since it would run the systems the filter
 rejected.
 
+`App::describe_schedules()` gives the description of every schedule of an
+`App`. It finishes the plugins, compiles both worlds with `compile_described`
+and the filter of the `App`'s mode, and returns an `AppDescription`: one
+`WorldDescription` for the main world and one for the render world, named
+`"Main"` and `"Render"`, each with its schedules as `NamedScheduleDescription`,
+the `Debug` text of the label and the `ScheduleDescription`. The schedules a
+frame runs come first, in the order `schedule_groups::main_frame_order()` and
+`schedule_groups::render_frame_order()` give, then the rest by name; a schedule
+with no system is not listed. It consumes the `App`, so `Startup` never runs
+and the `App` cannot be used afterwards: build a second `App` from the same
+recipe to describe a game.
+
 ## Change detection
 
 `Changed<T>`, `Added<T>` and `is_changed()` mean "since this system last ran",

@@ -49,10 +49,12 @@ use concerto_reflect::{GetTypeRegistration, Reflect};
 use crate::{
     edit_time::{AppListener, AtEditTime, EditTime, Preview},
     plugins::PluginsState,
-    schedule_groups::{First, Update},
+    schedule_groups::{main_frame_order, render_frame_order, First, Update},
     subapp::{SubApp, SubApps},
 };
 
+/// [`AppDescription`], what the schedules of an [`App`]'s worlds hold.
+pub mod description;
 /// Marking systems and listeners to run in edit and preview `App`s as well as in a game.
 pub mod edit_time;
 /// Extraction: copying data from the main world into the render world each frame.
@@ -71,6 +73,7 @@ pub mod schedule_groups;
 /// [`SubApp`], one world with its own schedules.
 pub mod subapp;
 
+pub use description::{AppDescription, NamedScheduleDescription, WorldDescription};
 pub use inspected_asset::{DecodedAsset, InspectedAsset, InspectedAssets};
 pub use placeable_asset::{FillPlaced, PlaceableAssets, PlaceableKind};
 pub use plugins::Plugin;
@@ -95,6 +98,21 @@ fn compile(schedules: Schedules, world: &mut World, filter: &TagFilter) -> Compi
     }
 }
 
+fn compile_described(
+    schedules: Schedules,
+    world: &mut World,
+    filter: &TagFilter,
+) -> CompiledSchedules {
+    #[cfg(all(feature = "multithreaded", not(target_arch = "wasm32")))]
+    {
+        schedules.compile_described::<MultiThreadedExecutor>(world, filter)
+    }
+    #[cfg(not(all(feature = "multithreaded", not(target_arch = "wasm32"))))]
+    {
+        schedules.compile_described::<SingleThreadedExecutor>(world, filter)
+    }
+}
+
 /// What an [`App`] is for, which decides the systems and listeners it keeps.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum AppMode {
@@ -105,6 +123,22 @@ pub enum AppMode {
     Edit,
     /// A preview in the editor: only what is marked to run at edit or preview time runs.
     Preview,
+}
+
+impl AppMode {
+    fn filter(self) -> TagFilter {
+        match self {
+            AppMode::Game => TagFilter::default(),
+            AppMode::Edit => TagFilter {
+                include: vec![EditTime.intern()],
+                exclude: Vec::new(),
+            },
+            AppMode::Preview => TagFilter {
+                include: vec![EditTime.intern(), Preview.intern()],
+                exclude: Vec::new(),
+            },
+        }
+    }
 }
 
 /// The top-level container: the main and render [`SubApp`]s and the registered [`Plugin`]s.
@@ -515,19 +549,7 @@ impl App {
     ///
     /// Panics if called twice, or if any schedule's explicit constraints contain a cycle.
     pub fn finish_plugin_build(&mut self) {
-        let mut hokeypokey: Box<dyn Plugin> = Box::new(HokeyPokeyPlugin);
-        let mut i = 0;
-        while i < self.plugins.len() {
-            core::mem::swap(&mut self.plugins[i], &mut hokeypokey);
-            {
-                profiling::scope!("Plugin::finish", hokeypokey.name());
-                hokeypokey.finish(self);
-            }
-            core::mem::swap(&mut self.plugins[i], &mut hokeypokey);
-            i += 1;
-        }
-
-        self.plugin_state = PluginsState::Finished;
+        self.finish_plugins();
 
         {
             profiling::scope!("App::compile_schedules");
@@ -542,22 +564,66 @@ impl App {
         self.subapps.startup();
     }
 
+    /// Finishes every plugin and returns what the schedules of both worlds hold, without running
+    /// any of them.
+    ///
+    /// The schedules are compiled with the filter of the `App`'s mode, and a system the filter
+    /// rejects is kept and described with its real access, as
+    /// [`Schedules::compile_described`] does. It consumes the `App`, so
+    /// [`Startup`](schedule_groups::Startup) never runs.
+    ///
+    /// # Panics
+    ///
+    /// Panics if [`finish_plugin_build`](Self::finish_plugin_build) was called, or if any
+    /// schedule's explicit constraints contain a cycle.
+    pub fn describe_schedules(mut self) -> AppDescription {
+        self.finish_plugins();
+
+        let filter = self.mode.filter();
+        let schedules = self
+            .remove_resource::<Schedules>()
+            .expect("Schedules resource not found!");
+        let main = compile_described(schedules, self.main_mut().world_mut(), &filter);
+        let schedules = self
+            .render_mut()
+            .remove_resource::<Schedules>()
+            .expect("Schedules resource not found on render subapp!");
+        let render = compile_described(
+            schedules,
+            self.render_mut().world_mut(),
+            &TagFilter::default(),
+        );
+
+        AppDescription {
+            worlds: vec![
+                WorldDescription::new("Main", &main, &main_frame_order()),
+                WorldDescription::new("Render", &render, &render_frame_order()),
+            ],
+        }
+    }
+
+    fn finish_plugins(&mut self) {
+        let mut hokeypokey: Box<dyn Plugin> = Box::new(HokeyPokeyPlugin);
+        let mut i = 0;
+        while i < self.plugins.len() {
+            core::mem::swap(&mut self.plugins[i], &mut hokeypokey);
+            {
+                profiling::scope!("Plugin::finish", hokeypokey.name());
+                hokeypokey.finish(self);
+            }
+            core::mem::swap(&mut self.plugins[i], &mut hokeypokey);
+            i += 1;
+        }
+
+        self.plugin_state = PluginsState::Finished;
+    }
+
     fn compile_schedules(&mut self) {
         let schedules = self
             .remove_resource::<Schedules>()
             .expect("Schedules resource not found!");
 
-        let filter = match self.mode {
-            AppMode::Game => TagFilter::default(),
-            AppMode::Edit => TagFilter {
-                include: vec![EditTime.intern()],
-                exclude: Vec::new(),
-            },
-            AppMode::Preview => TagFilter {
-                include: vec![EditTime.intern(), Preview.intern()],
-                exclude: Vec::new(),
-            },
-        };
+        let filter = self.mode.filter();
         let world = self.main_mut().world_mut();
         let compiled_schedules = compile(schedules, world, &filter);
         self.insert_resource(compiled_schedules);
