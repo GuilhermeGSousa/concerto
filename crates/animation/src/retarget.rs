@@ -1085,10 +1085,6 @@ impl std::error::Error for RetargetError {}
 /// Nodes that read the world, such as foot placement, IK and look-at, belong outside it. The
 /// node fails on a nested retarget node or an inner node whose `CreateInput` is not an update
 /// input, and stays failed until the player's graph changes.
-///
-/// The inner frame's root bone attributes, those of its bone 0, become the output's root bone
-/// attributes, as root motion goes root to root; the other bones' attributes are dropped, since
-/// the two skeletons share no bone indices.
 #[derive(Clone, Default, Reflect, Serialize, Deserialize)]
 #[reflect(AnimationNode)]
 pub struct RetargetNode {
@@ -1180,15 +1176,11 @@ impl RetargetNode {
                 ));
             }
         };
-        let reverse = match PoseRetarget::new(&target, target_skeleton, &source, source_skeleton) {
-            Ok(reverse) => reverse,
-            Err(error) => {
-                return Some(Stage::failed(
-                    error,
-                    Some(target.reference_local.into_boxed_slice()),
-                ));
-            }
-        };
+        let reverse = PoseRetarget::new(&target, target_skeleton, &source, source_skeleton)
+            .inspect_err(|error| {
+                warn!("RetargetNode gives its inner graph no drawn pose: {error}");
+            })
+            .ok();
 
         let source_root = source_skeleton
             .parents
@@ -1255,7 +1247,7 @@ enum Stage {
 struct Running {
     inner: AnimationGraphState,
     retarget: PoseRetarget,
-    reverse: PoseRetarget,
+    reverse: Option<PoseRetarget>,
     pool: FramePool,
     source_skeleton: AssetHandle<Skeleton>,
     source_root: usize,
@@ -1328,10 +1320,6 @@ impl Running {
                 warn!("RetargetNode does not retarget its inner pose: {error}");
                 self.warned = true;
             }
-            let bones = output.len();
-            output
-                .attributes_mut()
-                .copy_root_from(frame.attributes(), bones);
             for event in frame.events() {
                 output.push_event(*event);
             }
@@ -1449,10 +1437,10 @@ impl AnimationNode for RetargetNode {
             running.inner.reset(graphs);
             state.reset_pending = false;
         }
-        let retargeted = context.drawn.map(|outer| RetargetedDrawnPose {
-            outer,
-            reverse: &running.reverse,
-        });
+        let retargeted = context
+            .drawn
+            .zip(running.reverse.as_ref())
+            .map(|(outer, reverse)| RetargetedDrawnPose { outer, reverse });
         let mut inner_context = running.inner_context(context, source);
         inner_context.drawn = retargeted.as_ref().map(|drawn| drawn as &dyn DrawnPose);
         running.inner.update(delta_time, graphs, &mut inner_context);

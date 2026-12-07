@@ -652,13 +652,13 @@ the body instead of driving it:
 - it is in no collision layer while it is carried, so it collides with nothing
   and no query sees it; it gets its own layers back when it is let go;
 - when the amount at the pelvis is back at 0 it is let go where it stands, and
-  the springs restart from the body's velocity, which `Carried` holds, and the
-  yaw of the character linked to the capsule, so the first animated frame does
-  not snap. A limp character faces the way `Carried` holds: the way the pelvis
-  points across the hips, so a body on its back or front keeps one heading
-  however it rocks about its spine; only a body on its side takes it from the
-  way the pelvis faces. A capsule no `CharacterLink` names restarts from that
-  facing too.
+  the springs restart from the body's velocity, which `Carried` holds, facing
+  the way they were held during the carry: the yaw of the character linked to
+  the capsule, so the first animated frame does not snap. A limp character
+  faces the way `Carried` holds: the way the pelvis points across the hips, so
+  a body on its back or front keeps one heading however it rocks about its
+  spine; only a body on its side takes it from the way the pelvis faces. A
+  capsule no `CharacterLink` names keeps the facing it had before the carry.
 
 The capsule is not checked for a clear standing spot when it is let go; a body
 that came to rest inside a wall's reach is pushed out by the solver.
@@ -815,7 +815,7 @@ body was drawn in and plays that get-up. A `StandingNode` over it raises `Stood`
 once the get-up has stood up, hips high and trunk upright, and the state leaves on `Stood`, with `ClipEnded`
 for a get-up that never stands; the transition's blend cross-fades the amount
 out.
-The get-up sets `DataFactor` 1 on the root bone. A limp body, at 0, sits on its
+A `DataFactorNode` over the get-up sets `DataFactor` 1 on the root bone. A limp body, at 0, sits on its
 carried capsule and faces the way `Carried` holds. A `DataFactor` above 0 moves
 the character by the get-up's root motion, in ground translation and yaw, from
 the start of the fade, while the capsule is still carried. That root motion is
@@ -2311,10 +2311,8 @@ skeleton's root, netted against the source rig's reference root joint (see
 [Retargeting a pose](#retargeting-a-pose)). The output pose is then net of
 root motion against the target reference, and the node's root motion is the
 inner graph's, with its translation multiplied by `scale()` and its rotation
-unchanged. The inner frame's root bone attributes, those of its bone 0, become
-the output's root bone attributes, as root motion goes root to root; the other
-bones' attributes are dropped, since the two skeletons share no bone indices.
-Clip events fired in the inner graph reach the player as its own,
+unchanged. The inner frame's attributes are dropped, since the two skeletons
+share no bone indices; set them over the retarget node instead. Clip events fired in the inner graph reach the player as its own,
 and what the inner graph raises, its clips' `ClipEnded` among it, goes on up
 to the containers above the node. `AnimationPlayer::for_each_state` also visits
 the nodes inside the inner graph, which is how motion matching's gizmos find a
@@ -2324,7 +2322,9 @@ In `update`, `AnimationGraphContext::drawn_pose` gives a node the local pose the
 character's bones were last drawn with, read from their `Transform`s before the
 frame's update, such as the pose a ragdoll left. Inside the inner graph it is
 that pose run through a reverse `PoseRetarget`, from the target rig onto the
-source, which the node builds when it starts. The reverse solve gets none of
+source, which the node builds when it starts; when the rigs do not retarget that
+way the node warns once and its inner graph has no drawn pose, while it still
+plays. The reverse solve gets none of
 the node's `goals` settings, and scales the root by the two rigs' root heights.
 This is how a motion matcher in `FromDrawnPose` mode, under the retarget node,
 matches a pose drawn on the player's skeleton against a database on the

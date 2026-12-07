@@ -29,7 +29,7 @@ use concerto_foundation::{
 };
 use concerto_mesh::{skeleton::SkeletonComponent, JointPose, Skeleton};
 use concerto_motion_matching::{
-    DataFactor, MatchMode, MotionDatabase, MotionMatchingNode, MotionMatchingPlugin,
+    DataFactor, DataFactorNode, MatchMode, MotionDatabase, MotionMatchingNode, MotionMatchingPlugin,
 };
 use concerto_name::{name, Name};
 use glam::{Mat4, Vec3};
@@ -159,10 +159,12 @@ impl Stage {
                 MotionMatchingNode::new(database_handle).with_mode(MatchMode::FromDrawnPose),
             ),
         );
-        let retargeted = graph(
-            &mut app,
-            AnimationGraph::from_node(RetargetNode::new(matching, source_rig, target_rig)),
-        );
+        let mut getting_up_graph = AnimationGraph::new();
+        getting_up_graph
+            .result_node()
+            .input(DataFactorNode::new(1.0))
+            .add_input(RetargetNode::new(matching, source_rig, target_rig));
+        let retargeted = graph(&mut app, getting_up_graph);
         let standing = graph(
             &mut app,
             AnimationGraph::from_node(AnimationClipNode::new(standing)),

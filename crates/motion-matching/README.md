@@ -665,6 +665,9 @@ ragdoll lies:
 let get_up = MotionMatchingNode::new(getup_database).with_mode(MatchMode::FromDrawnPose);
 ```
 
+The node sets no `DataFactor`: put a `DataFactorNode` over its state for its
+root motion to move the character.
+
 A fresh state, from `create_state` or `reset`, waits to match. On the first
 update with the database baked and its clips loaded, the node reads
 `AnimationGraphContext::drawn_pose`, the local pose the character was last
@@ -770,19 +773,20 @@ numbers in the old variant.
 `data_factor` is clamped to 0..=1. A graph can raise it: `DataFactor`, a pose
 attribute read on bone 0 of the skeleton's `AnimationPlayer::attributes()`,
 gives `Synchronization` the larger of the two factors, and a missing one reads
-0. A `MotionMatchingNode` in `FromDrawnPose` mode sets it to 1 for as long as it
-plays, so a get-up's root motion moves a character whose own `data_factor` is
-0; transitions blend it, and `Adjustment` and `Clamp` ignore it. While the
+0. A `DataFactorNode` sets it to its `factor` over its input, so one over a
+get-up's state lets the get-up's root motion move a character whose own
+`data_factor` is 0; transitions blend it, and `Adjustment` and `Clamp` ignore it. While the
 capsule is `Carried`, whatever the method, a `DataFactor` above 0 moves the
 character by the root motion's ground translation and yaw, at the capsule's
 height, so a get-up moves it from the start of its fade while the body is still
-carried; at 0 it is put on the capsule, facing the way `Carried` holds. When
-the carry ends the capsule restarts its springs from the character's yaw and
-stays where it was carried to, and a `Synchronization` at the get-up's factor
+carried; at 0 it is put on the capsule, facing the way `Carried` holds. Either
+way the capsule's springs are held facing the character's yaw while it is
+carried, so when the carry ends they restart from it, and the capsule stays
+where it was carried to, and a `Synchronization` at the get-up's factor
 of 1 pulls it to the character; the transition back to the locomotion blends the
-factor to the method's own. Inside a
-`RetargetNode` it reaches the player because that node carries root bone
-attributes to its output's root bone. The average is of positions, taken once a
+factor to the method's own. A `RetargetNode` drops its inner graph's
+attributes, so the `DataFactorNode` goes over the retarget node, not inside it.
+The average is of positions, taken once a
 frame, so at 0 and at 1 the character moves at the code's speed or the data's,
 and between them its speed depends on the frame rate and is not the same average
 of the two speeds.

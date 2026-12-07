@@ -105,6 +105,12 @@ impl CharacterSimulation {
         self.pull = Vec3::ZERO;
     }
 
+    pub(crate) fn hold_facing(&mut self, facing: Quat) {
+        self.facing.value = facing;
+        self.facing.velocity = Default::default();
+        self.previous_facing = facing;
+    }
+
     fn springs(&self) -> (Spring<Vec3>, Spring<Quat>) {
         (
             Spring {

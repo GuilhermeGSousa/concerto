@@ -45,7 +45,8 @@ pub use definition::{
     TimeRange, TrajectorySettings,
 };
 pub use displacement::{
-    Adjustment, CharacterDisplacement, CharacterLink, Clamp, DataFactor, Synchronization,
+    Adjustment, CharacterDisplacement, CharacterLink, Clamp, DataFactor, DataFactorNode,
+    Synchronization,
 };
 pub use features::{
     reference_channels, BoneDirections, BonePositions, BoneVelocities, TrajectoryDirections,

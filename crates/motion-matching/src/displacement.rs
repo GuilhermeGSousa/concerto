@@ -2,18 +2,24 @@ use std::f32::consts::FRAC_PI_2;
 
 use concerto_animation::{
     attribute::PoseAttribute,
-    pose::{twist_about, RootMotion},
+    evaluation::AnimationGraphContext,
+    node::{AnimationNode, EditorAnimationNode, InputSlots, ReflectAnimationNode},
+    pose::{twist_about, AnimationFrame, EvaluatedFrame, FramePool, RootMotion},
 };
 use concerto_ecs::{
     component::scene::SceneEntityRef,
     reflect::{ReflectComponent, ReflectSceneComponent},
+    system::input::SystemInputData,
     Component,
 };
 use concerto_foundation::math::spring_damper::{
     damp_adjustment_exact, from_scaled_angle_axis, quat_abs, to_scaled_angle_axis,
 };
+use concerto_name::name;
 use concerto_reflect::{Reflect, ReflectDefault};
 use glam::{Quat, Vec3};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 const ADJUSTMENT_EPS: f32 = 1.0e-8;
 
@@ -65,11 +71,78 @@ impl PoseAttribute for DataFactor {
     }
 }
 
+/// Passes its input's pose through and sets its root bone's [`DataFactor`] to `factor`.
+///
+/// Put it over a graph state whose root motion should move the character, such as a get-up,
+/// whatever the character's own [`Synchronization`] factor.
+#[derive(Clone, Debug, PartialEq, Reflect, Serialize, Deserialize)]
+#[reflect(AnimationNode, Default)]
+pub struct DataFactorNode {
+    /// The factor set on the root bone, from 0 to 1.
+    pub factor: f32,
+}
+
+impl Default for DataFactorNode {
+    fn default() -> Self {
+        Self::new(1.0)
+    }
+}
+
+impl DataFactorNode {
+    /// A node that sets the root bone's [`DataFactor`] to `factor`.
+    pub fn new(factor: f32) -> Self {
+        Self { factor }
+    }
+}
+
+impl AnimationNode for DataFactorNode {
+    type State = ();
+    type CreateInput = ();
+    type UpdateInput = ();
+    type EvaluateInput = ();
+    type DriveInput = ();
+
+    fn create_state(&self, _: &(), _: &AnimationGraphContext<'_>) {}
+
+    fn update(&self, _: &mut (), _: f32, _: &(), _: &mut AnimationGraphContext<'_>) {}
+
+    fn evaluate(
+        &self,
+        _: &mut (),
+        _: &SystemInputData<'_, '_, ()>,
+        _: &AnimationGraphContext<'_>,
+        _: &[Uuid],
+        inputs: &[EvaluatedFrame],
+        _: &mut FramePool,
+        output: &mut AnimationFrame,
+    ) {
+        if let Some(input) = inputs.first() {
+            output.copy_from(&input.frame);
+        }
+        let bones = output.len();
+        if let Some(root) = output
+            .attributes_mut()
+            .channel_mut::<DataFactor>(bones)
+            .first_mut()
+        {
+            *root = DataFactor(self.factor);
+        }
+    }
+
+    fn reset(&self, _: &mut ()) {}
+}
+
+impl EditorAnimationNode for DataFactorNode {
+    fn input_slots(&self) -> InputSlots {
+        InputSlots::Fixed(vec![name!("pose")])
+    }
+}
+
 /// Places the character and the capsule at a weighted average of the two each frame.
 ///
 /// `data_factor` is clamped to `0..=1`: 0 is code-driven, 1 is data-driven,
 /// and how fast values in between converge depends on the frame rate. The
-/// graph's [`DataFactor`] raises it for as long as the graph sets it.
+/// graph's [`DataFactor`], set by a [`DataFactorNode`], raises it for as long as the graph sets it.
 #[derive(Reflect, Clone, Debug, PartialEq)]
 #[reflect(Default)]
 pub struct Synchronization {

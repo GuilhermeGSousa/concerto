@@ -69,15 +69,15 @@ pub fn publish_trajectory(
     }
 }
 
-/// Restarts a body's springs from the velocity it was carried at and the yaw of the character linked to it, when it is let go.
+/// Restarts a body's springs from the velocity it was carried at, keeping the way they face, when it is let go.
 ///
-/// A body that no [`CharacterLink`] names as its capsule restarts from the facing `Carried` holds.
-/// The body stays where it was carried to: a [`Synchronization`] whose factor the graph holds at 1
-/// pulls it to the character, which root motion may have moved away from it during the carry.
+/// While the body was carried, [`apply_character_displacement`] held its facing at the yaw of the
+/// character whose [`CharacterLink`] names it. The body stays where it was carried to: a
+/// [`Synchronization`] whose factor the graph holds at 1 pulls it to the character, which root
+/// motion may have moved away from it during the carry.
 pub fn restart_released_simulation(
     on: On<Remove<Carried>>,
     carried: Query<&Carried>,
-    characters: Query<(&CharacterLink, &Transform)>,
     mut simulations: Query<&mut CharacterSimulation>,
 ) {
     let entity = on.signal().entity;
@@ -87,10 +87,7 @@ pub fn restart_released_simulation(
     ) else {
         return;
     };
-    let facing = characters
-        .iter()
-        .find(|(link, _)| link.capsule.entity() == Some(entity))
-        .map_or(carried.facing, |(_, character)| yaw_of(character.rotation));
+    let facing = simulation.facing.value;
     simulation.restart(carried.velocity.with_y(0.0), facing);
 }
 
@@ -118,7 +115,8 @@ fn root_motion_of(
 /// is raised to the skeleton's [`DataFactor`] when that is larger. While a character's capsule is `Carried`
 /// and its [`DataFactor`] is above 0, the character moves by the root motion's ground translation and
 /// yaw, at the capsule's height, so a get-up moves it from the start of its fade; at 0 it is put on the
-/// capsule, facing the way `Carried` holds.
+/// capsule, facing the way `Carried` holds. Either way the capsule's springs are held facing the
+/// character's yaw, so they pick it up when the carry ends.
 pub fn apply_character_displacement(
     characters: Query<(Entity, &CharacterDisplacement, &CharacterLink)>,
     skeletons: Query<(&SkeletonComponent, &GlobalTransform)>,
@@ -160,6 +158,9 @@ pub fn apply_character_displacement(
                 } else {
                     character.translation = position;
                     character.rotation = carried.facing;
+                }
+                if let Some(mut simulation) = simulations.get_entity_mut(capsule) {
+                    simulation.hold_facing(yaw_of(character.rotation));
                 }
             }
             continue;
