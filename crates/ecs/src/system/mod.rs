@@ -3,6 +3,9 @@
 pub mod access;
 /// [`SystemConfig`], a system with its ordering, sets and tags, as a schedule takes it.
 pub mod config;
+/// [`ScheduleDescription`](description::ScheduleDescription), what a compiled schedule holds, as plain
+/// data.
+pub mod description;
 /// Executors that run a compiled schedule's systems, on one thread or across the compute pool.
 pub mod executor;
 mod graph;

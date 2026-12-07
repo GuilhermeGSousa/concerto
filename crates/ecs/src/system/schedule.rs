@@ -14,6 +14,10 @@ use crate::{
         BoxedSystem,
         access::SystemAccess,
         config::{DependencyTarget, IntoSystemConfig, NodeConfig},
+        description::{
+            ConflictDescription, ConstraintDescription, ConstraintSide, DescribedSchedule,
+            ScheduleDescription, ScheduleTarget, SetDescription, SystemDescription,
+        },
         executor::SystemExecutor,
         graph::{SystemDependencyGraph, SystemNode},
         meta::SystemMetadata,
@@ -122,11 +126,40 @@ impl Schedule {
 
     /// Like [`compile`](Schedule::compile), with every system `filter` rejects replaced by a stand-in.
     pub fn compile_filtered<T: SystemExecutor + 'static>(
-        mut self,
+        self,
         world: &mut World,
         filter: &TagFilter,
     ) -> CompiledSchedule {
-        self.stand_in_for_inactive(filter);
+        self.compile_with::<T>(world, filter, Inactive::StandIn)
+    }
+
+    /// Like [`compile_filtered`](Schedule::compile_filtered), with every system `filter` rejects
+    /// kept as it is, so its [`description`](CompiledSchedule::description) carries the system's
+    /// real access.
+    ///
+    /// It is for reading the description only: a schedule compiled this way runs the systems the
+    /// filter rejects, so it must never be run.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the explicit constraints contain a cycle.
+    pub fn compile_described<T: SystemExecutor + 'static>(
+        self,
+        world: &mut World,
+        filter: &TagFilter,
+    ) -> CompiledSchedule {
+        self.compile_with::<T>(world, filter, Inactive::Kept)
+    }
+
+    fn compile_with<T: SystemExecutor + 'static>(
+        mut self,
+        world: &mut World,
+        filter: &TagFilter,
+        inactive: Inactive,
+    ) -> CompiledSchedule {
+        if matches!(inactive, Inactive::StandIn) {
+            self.stand_in_for_inactive(filter);
+        }
         self.systems
             .iter_mut()
             .for_each(|system| system.initialize(world));
@@ -153,17 +186,145 @@ impl Schedule {
             nodes: &mut nodes,
             reachability: &mut reachability,
         };
+        let conflicts = schedule_graph.conflicts(registered);
         schedule_graph.insert_sync_points(world);
-        schedule_graph.add_implicit_edges(registered);
+        schedule_graph.add_implicit_edges(&conflicts);
         let order = schedule_graph.reduce_transitively();
 
+        let description = self.describe(
+            filter,
+            &Resolved {
+                graph: &graph,
+                nodes: &nodes,
+                order: &order,
+            },
+            conflicts,
+        );
         let compiled_data = CompiledScheduleData::build(self.systems, &graph, &nodes, &order);
 
         CompiledSchedule {
             executor: Box::new(T::init(&compiled_data)),
             compiled_data,
             graph,
+            description,
         }
+    }
+
+    fn describe(
+        &self,
+        filter: &TagFilter,
+        resolved: &Resolved,
+        mut conflicts: Vec<ConflictDescription>,
+    ) -> ScheduleDescription {
+        let mut position = vec![0; self.configs.len()];
+        let described = resolved
+            .order
+            .iter()
+            .filter(|&&index| index < self.configs.len());
+        for (rank, &index) in described.enumerate() {
+            position[index] = rank;
+        }
+        for conflict in &mut conflicts {
+            if position[conflict.earlier] > position[conflict.later] {
+                std::mem::swap(&mut conflict.earlier, &mut conflict.later);
+            }
+        }
+
+        let sets = self.sets_in_order();
+        let systems = self
+            .configs
+            .iter()
+            .enumerate()
+            .map(|(index, config)| {
+                let mut memberships: Vec<usize> = config
+                    .sets
+                    .iter()
+                    .filter_map(|set| sets.iter().position(|described| described == set))
+                    .collect();
+                memberships.sort_unstable();
+                memberships.dedup();
+                SystemDescription {
+                    name: self.systems[index].name(),
+                    sets: memberships,
+                    tags: config.tags.iter().map(|tag| format!("{tag:?}")).collect(),
+                    access: resolved.access(index).description(),
+                    admitted: filter.admits(&config.tags),
+                    position: position[index],
+                }
+            })
+            .collect();
+
+        ScheduleDescription {
+            systems,
+            sets: sets
+                .iter()
+                .map(|set| SetDescription {
+                    name: format!("{set:?}"),
+                    members: (0..self.configs.len())
+                        .filter(|&index| self.configs[index].sets.contains(set))
+                        .collect(),
+                })
+                .collect(),
+            constraints: self.constraints(&sets),
+            conflicts,
+        }
+    }
+
+    fn sets_in_order(&self) -> Vec<InternedSystemSet> {
+        let mut sets = Vec::new();
+        for set in self.configs.iter().flat_map(|config| &config.sets) {
+            if !sets.contains(set) {
+                sets.push(*set);
+            }
+        }
+        sets
+    }
+
+    fn constraints(&self, sets: &[InternedSystemSet]) -> Vec<ConstraintDescription> {
+        let by_type = self.index_by_type();
+        let ends = |target: &DependencyTarget| -> Vec<ScheduleTarget> {
+            match target {
+                DependencyTarget::System { id, .. } => by_type
+                    .get(id)
+                    .into_iter()
+                    .flat_map(FixedBitSet::ones)
+                    .map(ScheduleTarget::System)
+                    .collect(),
+                DependencyTarget::Set(set) => sets
+                    .iter()
+                    .position(|described| described == set)
+                    .map(ScheduleTarget::Set)
+                    .into_iter()
+                    .collect(),
+            }
+        };
+        let mut constraints = Vec::new();
+        let mut declare =
+            |owner: ScheduleTarget, after: &[DependencyTarget], before: &[DependencyTarget]| {
+                constraints.extend(after.iter().flat_map(&ends).map(|earlier| {
+                    ConstraintDescription {
+                        earlier,
+                        later: owner,
+                        declared_on: ConstraintSide::Later,
+                    }
+                }));
+                constraints.extend(before.iter().flat_map(&ends).map(|later| {
+                    ConstraintDescription {
+                        earlier: owner,
+                        later,
+                        declared_on: ConstraintSide::Earlier,
+                    }
+                }));
+            };
+        for (index, config) in self.configs.iter().enumerate() {
+            declare(ScheduleTarget::System(index), &config.after, &config.before);
+        }
+        for config in &self.set_configs {
+            if let Some(set) = sets.iter().position(|described| *described == config.set) {
+                declare(ScheduleTarget::Set(set), &config.after, &config.before);
+            }
+        }
+        constraints
     }
 
     fn add_explicit_edges(&self, explicit: &mut ExplicitEdges) {
@@ -228,6 +389,24 @@ impl Schedule {
             }
         }
         index
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Inactive {
+    StandIn,
+    Kept,
+}
+
+struct Resolved<'a> {
+    graph: &'a SystemDependencyGraph,
+    nodes: &'a [SystemNodeIndex],
+    order: &'a [usize],
+}
+
+impl Resolved<'_> {
+    fn access(&self, index: usize) -> &SystemAccess {
+        self.graph.node_weight(*self.nodes[index]).unwrap().access()
     }
 }
 
@@ -441,18 +620,35 @@ impl ScheduleGraph<'_> {
         index
     }
 
-    fn add_implicit_edges(&mut self, registered: usize) {
+    fn conflicts(&self, registered: usize) -> Vec<ConflictDescription> {
+        let mut conflicts = Vec::new();
         for later in 0..registered {
             for earlier in 0..later {
-                let conflicts =
-                    !SystemAccess::are_disjoint(self.access(earlier), self.access(later));
-                if conflicts
-                    && !self.reachability.reaches(earlier, later)
-                    && self.reachability.try_add_edge(earlier, later)
-                {
-                    self.graph
-                        .update_edge(*self.nodes[earlier], *self.nodes[later], ());
+                if !SystemAccess::are_disjoint(self.access(earlier), self.access(later)) {
+                    conflicts.push(ConflictDescription {
+                        earlier,
+                        later,
+                        constrained: self.reachability.reaches(earlier, later)
+                            || self.reachability.reaches(later, earlier),
+                    });
                 }
+            }
+        }
+        conflicts
+    }
+
+    fn add_implicit_edges(&mut self, conflicts: &[ConflictDescription]) {
+        for conflict in conflicts {
+            if !self.reachability.reaches(conflict.earlier, conflict.later)
+                && self
+                    .reachability
+                    .try_add_edge(conflict.earlier, conflict.later)
+            {
+                self.graph.update_edge(
+                    *self.nodes[conflict.earlier],
+                    *self.nodes[conflict.later],
+                    (),
+                );
             }
         }
     }
@@ -539,6 +735,7 @@ pub struct CompiledSchedule {
     executor: Box<dyn SystemExecutor>,
     compiled_data: CompiledScheduleData,
     graph: SystemDependencyGraph,
+    description: ScheduleDescription,
 }
 
 impl CompiledSchedule {
@@ -555,6 +752,11 @@ impl CompiledSchedule {
         for system in &mut self.compiled_data.systems {
             system.check_change_tick(check);
         }
+    }
+
+    /// Returns what the schedule holds, as it was when it compiled.
+    pub fn description(&self) -> &ScheduleDescription {
+        &self.description
     }
 }
 
@@ -644,6 +846,26 @@ impl Schedules {
                 .collect(),
         }
     }
+
+    /// Compiles every schedule with [`Schedule::compile_described`], to read their descriptions
+    /// and never to run them.
+    ///
+    /// # Panics
+    ///
+    /// Panics if any schedule's explicit constraints contain a cycle.
+    pub fn compile_described<T: SystemExecutor + 'static>(
+        self,
+        world: &mut World,
+        filter: &TagFilter,
+    ) -> CompiledSchedules {
+        CompiledSchedules {
+            compiled_schedules: self
+                .schedules
+                .into_iter()
+                .map(|(label, schedule)| (label, schedule.compile_described::<T>(world, filter)))
+                .collect(),
+        }
+    }
 }
 
 /// Every [`CompiledSchedule`] of a world, keyed by [`ScheduleLabel`].
@@ -666,6 +888,19 @@ impl CompiledSchedules {
     /// Takes the compiled schedule labelled `label` out, or returns `None` when there is none.
     pub fn remove(&mut self, label: impl ScheduleLabel) -> Option<CompiledSchedule> {
         self.compiled_schedules.remove(&label.intern())
+    }
+
+    /// Returns every stored schedule's label and description, in no particular order.
+    ///
+    /// A schedule that is running is taken out for its run, so it is missing from this while it
+    /// runs.
+    pub fn descriptions(&self) -> impl Iterator<Item = DescribedSchedule<'_>> {
+        self.compiled_schedules
+            .iter()
+            .map(|(label, schedule)| DescribedSchedule {
+                label: *label,
+                description: schedule.description(),
+            })
     }
 
     pub(crate) fn insert(&mut self, label: impl ScheduleLabel, schedule: CompiledSchedule) {
