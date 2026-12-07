@@ -4,8 +4,8 @@
 `GraphCanvasPlugin` turns into a canvas of boxes joined by links. The plugin
 is not part of `UIPlugin`: an app that shows a canvas registers it, as the
 editor does. The node's
-owner sizes it and writes its `nodes`, `links`, `mode`, `placement` and
-`selection`; the widget never writes them. Every gesture is a signal sent to the `GraphCanvas`
+owner sizes it and writes its `nodes`, `links`, `mode`, `placement`,
+`selection`, `read_only` and `zooms`; the widget never writes them. Every gesture is a signal sent to the `GraphCanvas`
 entity, and a canvas nobody answers changes nothing.
 
 - A `CanvasNode::new(id, title)` is a box, 224 px wide, with its title on the
@@ -88,7 +88,23 @@ the canvas pans it, without limit; Shift turns the wheel sideways. Sending
 `FrameCanvasNode { node }` to the canvas scrolls that node into view, 24 px
 inside the edge, and sending `FrameCanvasGraph` shows the whole graph, centred
 along an axis it fits and from its start along one it does not; both wait until
-the canvas has been laid out. There is no zoom.
+the canvas has been laid out.
+
+A canvas does not zoom unless it is built `with_zoom()`. One that is has a
+zoom the widget owns, one of the steps 0.25, 0.5, 0.75, 1, 1.5 and 2, starting
+at 1. Ctrl with the wheel over it steps the zoom, one step for each line of
+the wheel, in when the wheel turns up and out when it turns down, and keeps
+what is under the pointer there; on a canvas that does not zoom, Ctrl with the
+wheel pans as the wheel alone does. `FrameCanvasGraph` on a zooming canvas
+first picks the largest step, at most 1, at which the whole graph fits the
+view, or 0.25 when it fits at none, and then centres it as above. The UI has
+no scale transform, so a step redraws the canvas: boxes, pins, text and
+arrowheads are built at the zoomed size, while a border and a link's line
+keep their width. Below 0.5 a node shows its title only, without its badge,
+subtitle or pin labels. Positions, `layout` and `part_at` stay in unzoomed
+content space at every step: the pointer is converted through the view before
+the hit test, so a pin is hit within 7 px and a link within 4 px of content
+space, which is half as many on screen at 0.5.
 
 Where things sit is
 `graph_canvas::layout::layout(nodes, links, mode, placement)`, a pure
@@ -147,6 +163,7 @@ or five.
 
 The boxes are rebuilt only when the layout could change: the mode, the
 placement, a node's id, title, pins, having a subtitle or `with_opens`, its
-position in `Manual`, or a link's ends, slot or label. A
+position in `Manual`, or a link's ends, slot or label, and when the zoom
+steps. A
 changed selection, emphasis, badge or subtitle text is written to the nodes
 that are there.
