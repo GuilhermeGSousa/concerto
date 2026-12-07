@@ -15,11 +15,6 @@ use concerto_ecs::{
 };
 use concerto_editor::{
     asset_editor::{EditorDocument, EditorHosts},
-    graph_canvas::{
-        CanvasActivated, CanvasConnected, CanvasDeleted, CanvasEmphasis, CanvasLink,
-        CanvasLinkDropped, CanvasMenuRequested, CanvasMode, CanvasNode, CanvasNodeId, CanvasPart,
-        CanvasSelected, CanvasTarget, FrameCanvasGraph, FrameCanvasNode, GraphCanvas,
-    },
     hosted::HostedApp,
     inspector::WriteValue,
     name_menu::{NameMenu, close_menu, open_name_menu_at},
@@ -31,6 +26,11 @@ use concerto_ui::elements::prelude::*;
 use concerto_ui::{
     anchor::UIAnchoredPanel,
     focus::FocusedWidget,
+    graph_canvas::{
+        CanvasActivated, CanvasConnected, CanvasDeleted, CanvasEmphasis, CanvasLink,
+        CanvasLinkDropped, CanvasMenuRequested, CanvasMode, CanvasNode, CanvasNodeId, CanvasPart,
+        CanvasSelected, CanvasTarget, FrameCanvasGraph, FrameCanvasNode, GraphCanvas,
+    },
     interaction::UIClick,
     items::UIItemActivated,
     node::{UINode, UIRect},

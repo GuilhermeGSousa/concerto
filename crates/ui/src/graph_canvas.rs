@@ -2,23 +2,8 @@
 //! and sends each gesture on it as a signal to that node for its owner to answer.
 pub mod layout;
 
-use concerto_app::{
-    App, Plugin,
-    schedule_groups::{LateUpdate, Startup, Update},
-};
-use concerto_color::Color;
-use concerto_ecs::{
-    Component, Entity, IntoSystemConfig, Query, Ref, Res, ResMut, Resource,
-    command::CommandQueue,
-    events::event_reader::EventReader,
-    query::{change_detection::DetectChanges, filter::Added},
-    signal::{
-        EntitySignal, On, Signal,
-        listener::{IntoListener, Listener},
-    },
-};
-use concerto_ui::elements::prelude::*;
-use concerto_ui::{
+use crate::elements::prelude::*;
+use crate::{
     focus::FocusedWidget,
     interaction::{
         HoveredNode, Interactable, UIClick, UIDoubleClick, UIDrag, UIPointerDown, UIPointerUp,
@@ -26,9 +11,24 @@ use concerto_ui::{
     material::UIMaterial,
     node::{AlignItems, FlexDirection, Position, UIBox, UIInset, UILayout, UINode, UIRect},
     sets::UiSet,
-    text::UIText,
+    text::{FontFamily, UIText},
     theme::UITheme,
     transform::UIValue,
+};
+use concerto_app::{
+    App, Plugin,
+    schedule_groups::{LateUpdate, Startup, Update},
+};
+use concerto_color::Color;
+use concerto_ecs::{
+    Component, Entity, IntoSystemConfig, Query, Ref, Res, ResMut, Resource, SystemSet,
+    command::CommandQueue,
+    events::event_reader::EventReader,
+    query::{change_detection::DetectChanges, filter::Added},
+    signal::{
+        EntitySignal, On, Signal,
+        listener::{IntoListener, Listener},
+    },
 };
 use concerto_window::events::{ScrollDelta, WindowEvent};
 use concerto_window::input::{
@@ -38,8 +38,6 @@ use concerto_window::input::{
 use concerto_window::{define_action, define_context};
 use glam::Vec2;
 
-use crate::actions::{EditorContextSet, ImportDialogContext, PromptContext};
-use crate::fonts::{ICON_SIZE, glyph, icon};
 use layout::{
     ArrowDirection, CanvasLayout, HEADER_HEIGHT, LinkRoute, NODE_WIDTH, PIN_ROW_HEIGHT,
     SUBTITLE_HEIGHT,
@@ -55,6 +53,7 @@ const ARROW_OVERLAP: f32 = 4.0;
 const LABEL_OFFSET: f32 = 4.0;
 const FRAME_MARGIN: f32 = 24.0;
 const WHEEL_LINE: f32 = 28.0;
+const ARROW_SIZE: f32 = 16.0;
 
 define_action!(
     /// Delete what the canvas under the pointer, or with focus, has selected.
@@ -353,7 +352,69 @@ canvas_signals!(
 
 /// On a node's badge and subtitle, whose text an owner may rewrite on every frame of playback.
 #[derive(Component)]
-pub(crate) struct CanvasReadout;
+pub struct CanvasReadout;
+
+/// Whether every canvas ignores its keys, for an owner to set while something modal is open.
+///
+/// While it holds `true` no canvas is the keyed one and [`CanvasContext`] is not active, so
+/// Delete and Enter reach no canvas. The default is `false`.
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CanvasInputBlocked(pub bool);
+
+/// The sets of the canvas's systems in `LateUpdate`, for ordering systems against them.
+#[derive(SystemSet, Clone, PartialEq, Eq, Hash, Debug)]
+pub enum CanvasSet {
+    /// Pushing and popping [`CanvasContext`], which reads [`CanvasInputBlocked`].
+    ///
+    /// A context pushed after this set wins the canvas's keys.
+    Context,
+}
+
+/// How every canvas draws the head of a link: one glyph per direction, in one font and size.
+///
+/// The default is `<` and `>` in the UI's sans-serif family. A canvas reads it when it builds
+/// its links, so insert it before the first canvas is drawn.
+#[derive(Resource, Clone)]
+pub struct CanvasStyle {
+    /// The glyph at the end of a link that points left.
+    pub arrow_left: char,
+    /// The glyph at the end of a link that points right.
+    pub arrow_right: char,
+    /// The font family both glyphs are drawn in.
+    pub arrow_family: FontFamily,
+    /// The font size of both glyphs, and the width of the box each sits in, in logical pixels.
+    pub arrow_size: f32,
+}
+
+impl CanvasStyle {
+    /// A style drawing `arrow_left` and `arrow_right` in the UI's sans-serif family.
+    pub fn new(arrow_left: char, arrow_right: char) -> Self {
+        Self {
+            arrow_left,
+            arrow_right,
+            arrow_family: FontFamily::SansSerif,
+            arrow_size: ARROW_SIZE,
+        }
+    }
+
+    /// Draws both glyphs in `family`.
+    pub fn with_arrow_family(mut self, family: FontFamily) -> Self {
+        self.arrow_family = family;
+        self
+    }
+
+    /// Draws both glyphs at `size` logical pixels.
+    pub fn with_arrow_size(mut self, size: f32) -> Self {
+        self.arrow_size = size;
+        self
+    }
+}
+
+impl Default for CanvasStyle {
+    fn default() -> Self {
+        Self::new('<', '>')
+    }
+}
 
 #[derive(Component)]
 struct CanvasParts {
@@ -500,15 +561,15 @@ fn square(centre: Vec2, side: f32) -> UIBox {
 }
 
 impl LinkRoute {
-    fn arrow_box(&self, direction: ArrowDirection, theme: &UITheme) -> UIBox {
-        let height = theme.line_height(ICON_SIZE);
+    fn arrow_box(&self, direction: ArrowDirection, theme: &UITheme, style: &CanvasStyle) -> UIBox {
+        let height = theme.line_height(style.arrow_size);
         let left = match direction {
-            ArrowDirection::Right => self.end.x - ICON_SIZE + ARROW_OVERLAP,
+            ArrowDirection::Right => self.end.x - style.arrow_size + ARROW_OVERLAP,
             ArrowDirection::Left => self.end.x - ARROW_OVERLAP,
         };
         UIBox {
             min: Vec2::new(left, self.end.y - height / 2.0),
-            size: Vec2::new(ICON_SIZE, height),
+            size: Vec2::new(style.arrow_size, height),
         }
     }
 }
@@ -864,6 +925,7 @@ impl BuiltLink {
         stacked: usize,
         selected: bool,
         theme: &UITheme,
+        style: &CanvasStyle,
     ) -> Self {
         let color = link.link_color(selected, theme);
         let segments = route
@@ -877,13 +939,18 @@ impl BuiltLink {
             .collect();
         let arrow = route.arrow.map(|direction| {
             let glyph = match direction {
-                ArrowDirection::Left => glyph::CARET_LEFT,
-                ArrowDirection::Right => glyph::CARET_RIGHT,
+                ArrowDirection::Left => style.arrow_left,
+                ArrowDirection::Right => style.arrow_right,
             };
             items
                 .spawn_child((
-                    at_box(route.arrow_box(direction, theme)),
-                    icon(theme, glyph, ICON_SIZE).color(color),
+                    at_box(route.arrow_box(direction, theme, style)),
+                    theme
+                        .text(glyph)
+                        .family(style.arrow_family.clone())
+                        .font_size(style.arrow_size)
+                        .no_wrap()
+                        .color(color),
                 ))
                 .entity()
         });
@@ -896,9 +963,10 @@ impl BuiltLink {
                 Some(ArrowDirection::Right) => {
                     Vec2::new(beside_run, route.end.y - height - LABEL_OFFSET - below)
                 }
-                Some(ArrowDirection::Left) if route.start.x > route.end.x => {
-                    Vec2::new(route.end.x + ICON_SIZE, route.end.y + LABEL_OFFSET + below)
-                }
+                Some(ArrowDirection::Left) if route.start.x > route.end.x => Vec2::new(
+                    route.end.x + style.arrow_size,
+                    route.end.y + LABEL_OFFSET + below,
+                ),
                 Some(ArrowDirection::Left) => Vec2::new(beside_run, middle - height / 2.0 + below),
                 None => Vec2::new(beside_run, middle - height),
             };
@@ -978,17 +1046,28 @@ fn repaint(
     }
 }
 
+#[derive(Clone, Copy)]
+struct CanvasLook<'a> {
+    theme: &'a UITheme,
+    style: &'a CanvasStyle,
+}
+
 fn sync_canvas(
     mut canvases: Query<(Ref<GraphCanvas>, &CanvasParts, &mut CanvasBuilt)>,
     mut nodes: Query<&mut UINode>,
     mut materials: Query<&mut UIMaterial>,
     mut texts: Query<&mut UIText>,
     theme: Res<UITheme>,
+    style: Res<CanvasStyle>,
     mut cmd: CommandQueue,
 ) {
+    let look = CanvasLook {
+        theme: &theme,
+        style: &style,
+    };
     for (canvas, parts, mut built) in canvases.iter_mut() {
         let Some(shown) = &built.shown else {
-            rebuild(&canvas, parts, &mut built, &mut nodes, &theme, &mut cmd);
+            rebuild(&canvas, parts, &mut built, &mut nodes, look, &mut cmd);
             continue;
         };
         if !canvas.is_changed() || *shown == *canvas {
@@ -998,7 +1077,7 @@ fn sync_canvas(
             repaint(&canvas, &built, &mut materials, &mut texts, &theme);
             built.shown = Some(GraphCanvas::clone(&canvas));
         } else {
-            rebuild(&canvas, parts, &mut built, &mut nodes, &theme, &mut cmd);
+            rebuild(&canvas, parts, &mut built, &mut nodes, look, &mut cmd);
         }
     }
 }
@@ -1008,9 +1087,10 @@ fn rebuild(
     parts: &CanvasParts,
     built: &mut CanvasBuilt,
     nodes: &mut Query<&mut UINode>,
-    theme: &UITheme,
+    look: CanvasLook<'_>,
     cmd: &mut CommandQueue,
 ) {
+    let CanvasLook { theme, style } = look;
     let placed = layout::layout(&canvas.nodes, &canvas.links, canvas.mode);
     for entity in [parts.content, parts.items] {
         if let Some(mut node) = nodes.get_entity_mut(entity) {
@@ -1045,6 +1125,7 @@ fn rebuild(
                 stacked,
                 selected,
                 theme,
+                style,
             )
         })
         .collect();
@@ -1147,6 +1228,7 @@ fn sync_canvas_context(
     hovered: Res<HoveredNode>,
     focus: Res<FocusedWidget>,
     canvases: Query<(Entity, &CanvasParts)>,
+    blocked: Res<CanvasInputBlocked>,
     mut keyed: ResMut<KeyedCanvas>,
     mut actions: ResMut<ActionMap>,
 ) {
@@ -1156,10 +1238,9 @@ fn sync_canvas_context(
             .find(|(_, parts)| Some(parts.surface) == surface)
             .map(|(canvas, _)| canvas)
     };
-    let modal = actions.is_active(PromptContext) || actions.is_active(ImportDialogContext);
     let canvas = canvas_of(**hovered)
         .or_else(|| canvas_of(**focus))
-        .filter(|_| !modal);
+        .filter(|_| !blocked.0);
     if keyed.0 != canvas {
         keyed.0 = canvas;
     }
@@ -1209,12 +1290,17 @@ fn bind_canvas_keys(mut actions: ResMut<ActionMap>) {
     );
 }
 
-/// Builds and keeps every [`GraphCanvas`] drawn; `EditorPlugin` registers it.
+/// Builds and keeps every [`GraphCanvas`] drawn.
+///
+/// It inserts the default [`CanvasStyle`] and [`CanvasInputBlocked`]; an owner that wants others
+/// inserts them after registering it.
 pub struct GraphCanvasPlugin;
 
 impl Plugin for GraphCanvasPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(KeyedCanvas::default())
+            .insert_resource(CanvasInputBlocked::default())
+            .insert_resource(CanvasStyle::default())
             .add_system(Startup, bind_canvas_keys)
             .add_system(Update, canvas_shortcuts)
             .add_system(LateUpdate, pan_canvas_on_wheel.in_set(UiSet::Widgets))
@@ -1225,7 +1311,7 @@ impl Plugin for GraphCanvasPlugin {
                     .chain()
                     .in_set(UiSet::Project),
             )
-            .add_system(LateUpdate, sync_canvas_context.after(EditorContextSet));
+            .add_system(LateUpdate, sync_canvas_context.in_set(CanvasSet::Context));
     }
 }
 
@@ -1298,6 +1384,8 @@ mod tests {
             world.insert_resource(HoveredNode::default());
             world.insert_resource(FocusedWidget::default());
             world.insert_resource(KeyedCanvas::default());
+            world.insert_resource(CanvasInputBlocked::default());
+            world.insert_resource(CanvasStyle::default());
             world.insert_resource(ActionMap::default());
             world.insert_resource(EventChannel::<ActionFired>::default());
             world.insert_resource(EventChannel::<WindowEvent>::default());
@@ -1722,6 +1810,13 @@ mod tests {
         assert!(f.delete_means());
         fire(&mut f);
         assert!(f.heard().deleted.is_empty());
+
+        f.world.insert_resource(CanvasInputBlocked(true));
+        f.frame();
+        assert!(!f.delete_means());
+        f.world.insert_resource(CanvasInputBlocked(false));
+        f.frame();
+        assert!(f.delete_means());
 
         f.world
             .get_component_for_entity_mut::<GraphCanvas>(f.canvas)

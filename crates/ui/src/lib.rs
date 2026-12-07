@@ -27,6 +27,7 @@ pub mod focus;
 /// [`FrameStatsOverlayPlugin`](frame_stats_overlay::FrameStatsOverlayPlugin), an on-screen
 /// frame-time readout.
 pub mod frame_stats_overlay;
+pub mod graph_canvas;
 pub mod grid;
 /// Pointer input on UI nodes: hover, press, click, double click and drag, sent as signals to the
 /// nodes involved.

@@ -1,4 +1,4 @@
-use concerto_editor::graph_canvas::{
+use concerto_ui::graph_canvas::{
     CanvasLink, CanvasMode, CanvasNode, CanvasNodeId,
     layout::{CanvasLayout, layout},
 };
