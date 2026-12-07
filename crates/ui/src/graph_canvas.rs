@@ -9,10 +9,12 @@ use crate::{
     interaction::{
         HoveredNode, Interactable, UIClick, UIDoubleClick, UIDrag, UIPointerDown, UIPointerUp,
     },
-    material::UIMaterial,
-    node::{AlignItems, FlexDirection, Position, UIBox, UIInset, UILayout, UINode, UIRect},
+    material::{UIMaterial, UIShape},
+    node::{
+        AlignContent, AlignItems, FlexDirection, Position, UIBox, UIInset, UILayout, UINode, UIRect,
+    },
     sets::UiSet,
-    text::{FontFamily, UIText},
+    text::UIText,
     theme::UITheme,
     transform::UIValue,
 };
@@ -20,7 +22,7 @@ use concerto_app::{
     App, Plugin,
     schedule_groups::{LateUpdate, Startup, Update},
 };
-use concerto_color::Color;
+use concerto_color::{Color, LinearRgba};
 use concerto_ecs::{
     Component, Entity, IntoSystemConfig, Query, Ref, Res, ResMut, Resource, SystemSet,
     command::CommandQueue,
@@ -41,8 +43,7 @@ use concerto_window::{define_action, define_context};
 use glam::Vec2;
 
 use layout::{
-    ArrowDirection, CanvasLayout, Detour, HEADER_HEIGHT, LinkRoute, NODE_WIDTH, NodeBox,
-    PIN_ROW_HEIGHT, SUBTITLE_HEIGHT,
+    CanvasLayout, HEADER_HEIGHT, LinkRoute, NODE_WIDTH, NodeBox, PIN_ROW_HEIGHT, SUBTITLE_HEIGHT,
 };
 
 const TEXT_INSET: f32 = 8.0;
@@ -51,11 +52,11 @@ const PIN_SIZE: f32 = 8.0;
 const LINK_WIDTH: f32 = 2.0;
 const BORDER_WIDTH: f32 = 1.0;
 const MARKED_BORDER_WIDTH: f32 = 2.0;
-const ARROW_OVERLAP: f32 = 4.0;
 const LABEL_OFFSET: f32 = 4.0;
 const FRAME_MARGIN: f32 = 24.0;
 const WHEEL_LINE: f32 = 28.0;
-const ARROW_SIZE: f32 = 16.0;
+const LABEL_WIDTH: f32 = 200.0;
+const DIMMED_ALPHA: f32 = 0.3;
 const OPENS_OFFSET: f32 = 4.0;
 const ZOOM_STEPS: [f32; 6] = [0.25, 0.5, 0.75, 1.0, 1.5, 2.0];
 const UNZOOMED_STEP: usize = 3;
@@ -449,58 +450,12 @@ pub enum CanvasSet {
     Context,
 }
 
-/// How every canvas draws the head of a link: one glyph per direction, in one font and size.
-///
-/// The default is `<` and `>` in the UI's sans-serif family. A canvas reads it when it builds
-/// its links, so insert it before the first canvas is drawn.
-#[derive(Resource, Clone)]
-pub struct CanvasStyle {
-    /// The glyph at the end of a link that points left.
-    pub arrow_left: char,
-    /// The glyph at the end of a link that points right.
-    pub arrow_right: char,
-    /// The font family both glyphs are drawn in.
-    pub arrow_family: FontFamily,
-    /// The font size of both glyphs, and the width of the box each sits in, in logical pixels.
-    pub arrow_size: f32,
-}
-
-impl CanvasStyle {
-    /// A style drawing `arrow_left` and `arrow_right` in the UI's sans-serif family.
-    pub fn new(arrow_left: char, arrow_right: char) -> Self {
-        Self {
-            arrow_left,
-            arrow_right,
-            arrow_family: FontFamily::SansSerif,
-            arrow_size: ARROW_SIZE,
-        }
-    }
-
-    /// Draws both glyphs in `family`.
-    pub fn with_arrow_family(mut self, family: FontFamily) -> Self {
-        self.arrow_family = family;
-        self
-    }
-
-    /// Draws both glyphs at `size` logical pixels.
-    pub fn with_arrow_size(mut self, size: f32) -> Self {
-        self.arrow_size = size;
-        self
-    }
-}
-
-impl Default for CanvasStyle {
-    fn default() -> Self {
-        Self::new('<', '>')
-    }
-}
-
 #[derive(Component)]
 struct CanvasParts {
     surface: Entity,
     content: Entity,
     items: Entity,
-    preview: [Entity; 3],
+    preview: Entity,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -547,6 +502,7 @@ struct CanvasView {
     wheel: f32,
     framing: Option<Framing>,
     connecting: Option<Connecting>,
+    hovered: Option<CanvasNodeId>,
 }
 
 impl CanvasView {
@@ -581,8 +537,8 @@ struct BuiltNode {
 
 struct BuiltLink {
     link: usize,
-    segments: Vec<Entity>,
-    arrow: Option<Entity>,
+    curve: Entity,
+    label: Option<Entity>,
 }
 
 #[derive(Component, Default)]
@@ -592,6 +548,7 @@ struct CanvasBuilt {
     zoom: ZoomStep,
     nodes: Vec<BuiltNode>,
     links: Vec<BuiltLink>,
+    hovered: Option<CanvasNodeId>,
 }
 
 struct Pointed {
@@ -671,9 +628,52 @@ impl CanvasNode {
     }
 }
 
-impl CanvasLink {
-    fn link_color(&self, selected: bool, theme: &UITheme) -> Color {
-        mark_color(self.emphasis, selected, theme).unwrap_or(theme.text_muted)
+struct LinkPaint {
+    line: Color,
+    label: Color,
+}
+
+fn dimmed(color: Color) -> Color {
+    let linear = color.to_linear();
+    Color::LinearRgba(LinearRgba {
+        a: linear.a * DIMMED_ALPHA,
+        ..linear
+    })
+}
+
+impl GraphCanvas {
+    fn link_paint(
+        &self,
+        index: usize,
+        hovered: Option<CanvasNodeId>,
+        theme: &UITheme,
+    ) -> LinkPaint {
+        let link = &self.links[index];
+        let selected = self.selection == Some(CanvasTarget::Link(index));
+        let chosen = match self.selection {
+            Some(CanvasTarget::Node(node)) => Some(node),
+            _ => None,
+        };
+        let focus = [hovered, chosen];
+        let touches = focus
+            .iter()
+            .flatten()
+            .any(|&node| node == link.from || node == link.to);
+        let dim = focus.iter().any(Option::is_some) && !touches && !selected;
+        let base = if touches {
+            theme.text
+        } else {
+            theme.text_muted
+        };
+        let line = mark_color(link.emphasis, selected, theme).unwrap_or(base);
+        if dim {
+            LinkPaint {
+                line: dimmed(line),
+                label: dimmed(base),
+            }
+        } else {
+            LinkPaint { line, label: base }
+        }
     }
 }
 
@@ -696,29 +696,9 @@ fn square(centre: Vec2, side: f32) -> UIBox {
 }
 
 impl LinkRoute {
-    fn arrow_box(&self, direction: ArrowDirection, look: CanvasLook<'_>) -> UIBox {
-        let size = look.arrow_size();
-        let overlap = ARROW_OVERLAP * look.zoom;
-        let height = look.theme.line_height(size);
-        let left = match direction {
-            ArrowDirection::Right => self.end.x - size + overlap,
-            ArrowDirection::Left => self.end.x - overlap,
-        };
-        UIBox {
-            min: Vec2::new(left, self.end.y - height / 2.0),
-            size: Vec2::new(size, height),
-        }
-    }
-
     fn zoomed(self, zoom: f32) -> Self {
         Self {
-            start: self.start * zoom,
-            bend: self.bend * zoom,
-            end: self.end * zoom,
-            detour: self.detour.map(|detour| Detour {
-                turn: detour.turn * zoom,
-                lane: detour.lane * zoom,
-            }),
+            curve: self.curve.scaled(zoom),
             ..self
         }
     }
@@ -748,21 +728,32 @@ impl CanvasLayout {
     }
 }
 
-fn show_preview(nodes: &mut Query<&mut UINode>, preview: [Entity; 3], route: Option<LinkRoute>) {
-    let segments = route.map(|route| route.segments());
-    for (index, entity) in preview.into_iter().enumerate() {
-        let Some(mut node) = nodes.get_entity_mut(entity) else {
-            continue;
-        };
-        let wanted = match &segments {
-            Some(segments) => at_box(segments[index].bounds(LINK_WIDTH)),
-            None => UINode::default()
-                .with_position(Position::Absolute)
-                .with_visible(false),
-        };
-        if **node != wanted {
-            **node = wanted;
+fn show_preview(
+    nodes: &mut Query<&mut UINode>,
+    materials: &mut Query<&mut UIMaterial>,
+    preview: Entity,
+    route: Option<LinkRoute>,
+) {
+    let Some(mut node) = nodes.get_entity_mut(preview) else {
+        return;
+    };
+    let wanted = match route {
+        Some(route) => {
+            let bounds = route.curve.bounds();
+            if let Some(mut material) = materials.get_entity_mut(preview) {
+                let shape = UIShape::Curve(route.curve.offset(-bounds.min));
+                if material.shape != shape {
+                    material.shape = shape;
+                }
+            }
+            at_box(bounds)
         }
+        None => UINode::default()
+            .with_position(Position::Absolute)
+            .with_visible(false),
+    };
+    if **node != wanted {
+        **node = wanted;
     }
 }
 
@@ -810,7 +801,8 @@ fn drag_surface(canvas: Entity) -> Listener<UIDrag> {
     (move |on: On<UIDrag>,
            mut canvases: Query<(&CanvasParts, &CanvasBuilt, &mut CanvasView)>,
            layouts: Query<&UILayout>,
-           mut nodes: Query<&mut UINode>| {
+           mut nodes: Query<&mut UINode>,
+           mut materials: Query<&mut UIMaterial>| {
         let signal = on.signal();
         if signal.delta == Vec2::ZERO {
             return;
@@ -829,7 +821,7 @@ fn drag_surface(canvas: Entity) -> Listener<UIDrag> {
                 let pointed = built.pointed(signal.position, surface, &view);
                 let route =
                     LinkRoute::between(connecting.start, pointed.point).zoomed(view.zoom.scale());
-                show_preview(&mut nodes, parts.preview, Some(route));
+                show_preview(&mut nodes, &mut materials, parts.preview, Some(route));
             }
             _ => {}
         }
@@ -842,6 +834,7 @@ fn release_surface(canvas: Entity) -> Listener<UIPointerUp> {
            mut canvases: Query<(&CanvasParts, &CanvasBuilt, &mut CanvasView)>,
            layouts: Query<&UILayout>,
            mut nodes: Query<&mut UINode>,
+           mut materials: Query<&mut UIMaterial>,
            mut cmd: CommandQueue| {
         let signal = on.signal();
         if signal.button != MouseButton::Left {
@@ -854,7 +847,7 @@ fn release_surface(canvas: Entity) -> Listener<UIPointerUp> {
             return;
         };
         view.connecting = None;
-        show_preview(&mut nodes, parts.preview, None);
+        show_preview(&mut nodes, &mut materials, parts.preview, None);
         let Some(surface) = layouts.get_entity(on.entity()) else {
             return;
         };
@@ -977,16 +970,19 @@ fn setup_canvas(
         ));
         let mut content = surface.spawn_child(at_box(UIBox::default()));
         let items = content.spawn_child(at_box(UIBox::default())).entity();
-        let preview = [(); 3].map(|_| {
-            content
-                .spawn_child((
-                    UINode::default()
-                        .with_position(Position::Absolute)
-                        .with_visible(false),
-                    UIMaterial::flat(theme.accent),
-                ))
-                .entity()
-        });
+        let preview = content
+            .spawn_child((
+                UINode::default()
+                    .with_position(Position::Absolute)
+                    .with_visible(false),
+                UIMaterial::curve(
+                    theme.accent,
+                    LinkRoute::between(Vec2::ZERO, Vec2::ZERO)
+                        .curve
+                        .with_width(LINK_WIDTH),
+                ),
+            ))
+            .entity();
         let content = content.entity();
         let surface = surface.entity();
         root.insert((
@@ -1119,75 +1115,48 @@ impl BuiltLink {
         items: &mut concerto_ecs::command::EntityCommandQueue<'_>,
         link: &CanvasLink,
         route: &LinkRoute,
-        stacked: usize,
-        selected: bool,
+        paint: LinkPaint,
         look: CanvasLook<'_>,
     ) -> Self {
-        let CanvasLook { theme, style, zoom } = look;
-        let color = link.link_color(selected, theme);
-        let segments = route
-            .segments()
-            .into_iter()
-            .map(|segment| {
-                items
-                    .spawn_child((at_box(segment.bounds(LINK_WIDTH)), UIMaterial::flat(color)))
-                    .entity()
-            })
-            .collect();
-        let arrow = route.arrow.map(|direction| {
-            let glyph = match direction {
-                ArrowDirection::Left => style.arrow_left,
-                ArrowDirection::Right => style.arrow_right,
-            };
-            items
-                .spawn_child((
-                    at_box(route.arrow_box(direction, look)),
-                    theme
-                        .text(glyph)
-                        .family(style.arrow_family.clone())
-                        .font_size(look.arrow_size())
-                        .no_wrap()
-                        .color(color),
-                ))
-                .entity()
-        });
-        if let Some(label) = &link.label {
+        let CanvasLook { theme, zoom } = look;
+        let curve = route.curve.with_width(LINK_WIDTH);
+        let bounds = curve.bounds();
+        let curve = items
+            .spawn_child((
+                at_box(bounds),
+                UIMaterial::curve(paint.line, curve.offset(-bounds.min)),
+            ))
+            .entity();
+        let label = link.label.as_ref().map(|label| {
             let size = theme.font_size_sm * zoom;
             let height = theme.line_height(size);
-            let offset = LABEL_OFFSET * zoom;
-            let middle = (route.start.y + route.end.y) / 2.0;
-            let beside_run = route.bend + offset;
-            let below = stacked as f32 * height;
-            let at = match route.arrow {
-                Some(ArrowDirection::Right) => {
-                    Vec2::new(beside_run, route.end.y - height - offset - below)
-                }
-                Some(ArrowDirection::Left) if route.start.x > route.end.x => Vec2::new(
-                    route.end.x + look.arrow_size(),
-                    route.end.y + offset + below,
+            let width = LABEL_WIDTH * zoom;
+            let middle = route.curve.point_at(0.5);
+            let above = UIBox {
+                min: Vec2::new(
+                    middle.x - width / 2.0,
+                    middle.y - height - LABEL_OFFSET * zoom,
                 ),
-                Some(ArrowDirection::Left) => Vec2::new(beside_run, middle - height / 2.0 + below),
-                None => Vec2::new(beside_run, middle - height),
+                size: Vec2::new(width, height),
             };
-            items.add_child(
+            let mut row = items.spawn_child(
+                at_box(above)
+                    .with_flex_direction(FlexDirection::Row)
+                    .with_justify_content(AlignContent::Center),
+            );
+            row.spawn_child(
                 theme
                     .label(label.clone())
                     .font_size(size)
-                    .muted()
-                    .no_wrap()
-                    .node(|node| {
-                        node.with_position(Position::Absolute).with_inset(UIInset {
-                            left: UIValue::Px(at.x),
-                            top: UIValue::Px(at.y),
-                            ..Default::default()
-                        })
-                    }),
-            );
-        }
+                    .color(paint.label)
+                    .no_wrap(),
+            )
+            .entity()
+        });
         BuiltLink {
             link: route.link,
-            segments,
-            arrow,
+            curve,
+            label,
         }
     }
 }
@@ -1195,6 +1164,7 @@ impl BuiltLink {
 fn repaint(
     canvas: &GraphCanvas,
     built: &CanvasBuilt,
+    hovered: Option<CanvasNodeId>,
     materials: &mut Query<&mut UIMaterial>,
     texts: &mut Query<&mut UIText>,
     theme: &UITheme,
@@ -1225,22 +1195,19 @@ fn repaint(
         }
     }
     for shown in &built.links {
-        let Some(link) = canvas.links.get(shown.link) else {
+        if shown.link >= canvas.links.len() {
             continue;
-        };
-        let selected = canvas.selection == Some(CanvasTarget::Link(shown.link));
-        let color = link.link_color(selected, theme);
-        for &segment in &shown.segments {
-            if let Some(mut material) = materials.get_entity_mut(segment)
-                && material.color != color.to_linear()
-            {
-                material.color = color.to_linear();
-            }
         }
-        if let Some(mut text) = shown.arrow.and_then(|entity| texts.get_entity_mut(entity))
-            && text.color != color
+        let paint = canvas.link_paint(shown.link, hovered, theme);
+        if let Some(mut material) = materials.get_entity_mut(shown.curve)
+            && material.color != paint.line.to_linear()
         {
-            text.color = color;
+            material.color = paint.line.to_linear();
+        }
+        if let Some(mut text) = shown.label.and_then(|entity| texts.get_entity_mut(entity))
+            && text.color != paint.label
+        {
+            text.color = paint.label;
         }
     }
 }
@@ -1248,14 +1215,7 @@ fn repaint(
 #[derive(Clone, Copy)]
 struct CanvasLook<'a> {
     theme: &'a UITheme,
-    style: &'a CanvasStyle,
     zoom: f32,
-}
-
-impl CanvasLook<'_> {
-    fn arrow_size(self) -> f32 {
-        self.style.arrow_size * self.zoom
-    }
 }
 
 fn sync_canvas(
@@ -1270,7 +1230,6 @@ fn sync_canvas(
     mut materials: Query<&mut UIMaterial>,
     mut texts: Query<&mut UIText>,
     theme: Res<UITheme>,
-    style: Res<CanvasStyle>,
     mut cmd: CommandQueue,
 ) {
     for (canvas, parts, mut built, mut view) in canvases.iter_mut() {
@@ -1292,13 +1251,23 @@ fn sync_canvas(
         if stale || built.zoom != zoom {
             let look = CanvasLook {
                 theme: &theme,
-                style: &style,
                 zoom: zoom.scale(),
             };
             built.zoom = zoom;
+            built.hovered = view.hovered;
             draw(&canvas, parts, &mut built, &mut nodes, look, &mut cmd);
-        } else if canvas.is_changed() && built.shown.as_ref() != Some(&*canvas) {
-            repaint(&canvas, &built, &mut materials, &mut texts, &theme);
+        } else if (canvas.is_changed() && built.shown.as_ref() != Some(&*canvas))
+            || built.hovered != view.hovered
+        {
+            built.hovered = view.hovered;
+            repaint(
+                &canvas,
+                &built,
+                view.hovered,
+                &mut materials,
+                &mut texts,
+                &theme,
+            );
             built.shown = Some(GraphCanvas::clone(&canvas));
         }
     }
@@ -1327,26 +1296,9 @@ fn draw(
     built.links = placed
         .links
         .iter()
-        .enumerate()
-        .map(|(index, route)| {
-            let selected = canvas.selection == Some(CanvasTarget::Link(route.link));
-            let stacked = placed.links[..index]
-                .iter()
-                .filter(|other| {
-                    other.end == route.end
-                        && other.arrow == route.arrow
-                        && (other.start.x > other.end.x) == (route.start.x > route.end.x)
-                        && canvas.links[other.link].label.is_some()
-                })
-                .count();
-            BuiltLink::build_link(
-                &mut items,
-                &canvas.links[route.link],
-                route,
-                stacked,
-                selected,
-                look,
-            )
+        .map(|route| {
+            let paint = canvas.link_paint(route.link, built.hovered, look.theme);
+            BuiltLink::build_link(&mut items, &canvas.links[route.link], route, paint, look)
         })
         .collect();
     built.nodes = canvas
@@ -1461,6 +1413,34 @@ fn scroll_canvas_on_wheel(
     }
 }
 
+fn track_canvas_hover(
+    hovered: Res<HoveredNode>,
+    input: Option<Res<Input>>,
+    window: Option<Res<Window>>,
+    mut canvases: Query<(&CanvasParts, &CanvasBuilt, &mut CanvasView)>,
+    layouts: Query<&UILayout>,
+) {
+    let pointer = window
+        .zip(input)
+        .map(|(window, input)| window.logical_pointer_position(&input));
+    for (parts, built, mut view) in canvases.iter_mut() {
+        let surface = layouts
+            .get_entity(parts.surface)
+            .filter(|_| **hovered == Some(parts.surface));
+        let node = pointer.zip(surface).and_then(|(pointer, surface)| {
+            match built.pointed(pointer, surface, &view).part {
+                CanvasPart::Node(node)
+                | CanvasPart::Output(node)
+                | CanvasPart::Input { node, .. } => Some(node),
+                CanvasPart::Link(_) | CanvasPart::Empty => None,
+            }
+        });
+        if view.hovered != node {
+            view.hovered = node;
+        }
+    }
+}
+
 fn sync_canvas_context(
     hovered: Res<HoveredNode>,
     focus: Res<FocusedWidget>,
@@ -1531,18 +1511,18 @@ fn bind_canvas_keys(mut actions: ResMut<ActionMap>) {
 
 /// Builds and keeps every [`GraphCanvas`] drawn.
 ///
-/// It inserts the default [`CanvasStyle`] and [`CanvasInputBlocked`]; an owner that wants others
-/// inserts them after registering it.
+/// It inserts the default [`CanvasInputBlocked`]; an owner that wants another inserts it after
+/// registering it.
 pub struct GraphCanvasPlugin;
 
 impl Plugin for GraphCanvasPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(KeyedCanvas::default())
             .insert_resource(CanvasInputBlocked::default())
-            .insert_resource(CanvasStyle::default())
             .add_system(Startup, bind_canvas_keys)
             .add_system(Update, canvas_shortcuts)
             .add_system(LateUpdate, scroll_canvas_on_wheel.in_set(UiSet::Widgets))
+            .add_system(LateUpdate, track_canvas_hover.in_set(UiSet::Widgets))
             .add_system(LateUpdate, setup_canvas.in_set(UiSet::Setup))
             .add_system(
                 LateUpdate,
@@ -1608,6 +1588,7 @@ mod tests {
         sync: BoxedSystem,
         view: BoxedSystem,
         wheel: BoxedSystem,
+        hover: BoxedSystem,
         context: BoxedSystem,
         shortcuts: BoxedSystem,
         canvas: Entity,
@@ -1624,7 +1605,6 @@ mod tests {
             world.insert_resource(FocusedWidget::default());
             world.insert_resource(KeyedCanvas::default());
             world.insert_resource(CanvasInputBlocked::default());
-            world.insert_resource(CanvasStyle::default());
             world.insert_resource(ActionMap::default());
             world.insert_resource(EventChannel::<ActionFired>::default());
             world.insert_resource(EventChannel::<WindowEvent>::default());
@@ -1662,6 +1642,7 @@ mod tests {
             let mut sync = sync_canvas.into_boxed_system();
             let mut view = sync_canvas_view.into_boxed_system();
             let mut wheel = scroll_canvas_on_wheel.into_boxed_system();
+            let mut hover = track_canvas_hover.into_boxed_system();
             let mut context = sync_canvas_context.into_boxed_system();
             let mut shortcuts = canvas_shortcuts.into_boxed_system();
             bind.initialize(&mut world);
@@ -1669,6 +1650,7 @@ mod tests {
             sync.initialize(&mut world);
             view.initialize(&mut world);
             wheel.initialize(&mut world);
+            hover.initialize(&mut world);
             context.initialize(&mut world);
             shortcuts.initialize(&mut world);
             bind.run_and_apply((), &mut world);
@@ -1678,6 +1660,7 @@ mod tests {
                 sync,
                 view,
                 wheel,
+                hover,
                 context,
                 shortcuts,
                 canvas,
@@ -1727,6 +1710,7 @@ mod tests {
 
         fn frame(&mut self) {
             self.wheel.run_and_apply((), &mut self.world);
+            self.hover.run_and_apply((), &mut self.world);
             self.shortcuts.run_and_apply((), &mut self.world);
             self.setup.run_and_apply((), &mut self.world);
             self.sync.run_and_apply((), &mut self.world);
@@ -1857,8 +1841,11 @@ mod tests {
         let placed = f.placed();
         let blend = placed.node(BLEND).unwrap().clone();
         let clip = placed.node(CLIP_A).unwrap().clone();
-        let run = placed.links[0].segments()[1];
-        let on_link = (run.from + run.to) / 2.0 + Vec2::new(layout::LINK_REACH - 1.0, 0.0);
+        let curve = placed.links[0].curve;
+        let across = (curve.point_at(0.51) - curve.point_at(0.49))
+            .normalize()
+            .perp();
+        let on_link = curve.point_at(0.5) + across * (layout::LINK_REACH - 1.0);
         let spots = [
             Spot {
                 name: "a node",
@@ -1885,7 +1872,7 @@ mod tests {
             },
             Spot {
                 name: "beside a link",
-                at: on_link + Vec2::new(2.0, 0.0),
+                at: on_link + across * 2.0,
                 on: CanvasPart::Empty,
             },
             Spot {
@@ -2058,10 +2045,9 @@ mod tests {
 
             f.press(press);
             f.drag(release, release - press, MouseButton::Left);
-            for line in f.parts().preview {
-                let line = f.world.get_component_for_entity::<UINode>(line).unwrap();
-                assert!(!line.visible, "row {row}");
-            }
+            let preview = f.parts().preview;
+            let line = f.world.get_component_for_entity::<UINode>(preview).unwrap();
+            assert!(!line.visible, "row {row}");
             f.release(release);
             f.press(press);
             f.release(empty);
@@ -2130,9 +2116,53 @@ mod tests {
         let placed = f.placed();
         let walk = placed.node(WALK).unwrap().rect;
         assert_eq!(walk.min, moved);
-        assert_eq!(placed.links[0].end.x, walk.min.x);
+        assert_eq!(placed.links[0].curve.to.x, walk.min.x);
         f.press(centre(walk));
         assert_eq!(f.heard().selected.len(), 2);
+
+        let run = CanvasNodeId(3);
+        let mut f = Fixture::new(
+            diagram()
+                .with_node(CanvasNode::new(run, "Run"))
+                .with_link(CanvasLink::new(WALK, run)),
+        );
+        let alpha = |f: &Fixture, link: usize| {
+            f.world
+                .get_component_for_entity::<UIMaterial>(f.built().links[link].curve)
+                .unwrap()
+                .color
+                .a
+        };
+        let plain = alpha(&f, 0);
+        assert_eq!(alpha(&f, 1), plain);
+        f.world
+            .get_component_for_entity_mut::<GraphCanvas>(f.canvas)
+            .unwrap()
+            .selection = Some(CanvasTarget::Node(IDLE));
+        f.frame();
+        assert!(
+            alpha(&f, 1) < alpha(&f, 0),
+            "a link away from the selection is dimmed"
+        );
+        let pointer = f.on_screen(centre(f.placed().node(run).unwrap().rect));
+        let mut input = Input::new();
+        input.update_mouse_position(pointer.x as f64, pointer.y as f64);
+        f.world.insert_resource(input);
+        let surface = f.parts().surface;
+        **f.world.get_resource_mut::<HoveredNode>().unwrap() = Some(surface);
+        f.frame();
+        assert_eq!(
+            alpha(&f, 1),
+            alpha(&f, 0),
+            "the hovered node's links are not dimmed"
+        );
+        f.world
+            .get_component_for_entity_mut::<GraphCanvas>(f.canvas)
+            .unwrap()
+            .selection = None;
+        **f.world.get_resource_mut::<HoveredNode>().unwrap() = None;
+        f.frame();
+        assert_eq!([alpha(&f, 0), alpha(&f, 1)], [plain; 2]);
     }
 
     #[test]

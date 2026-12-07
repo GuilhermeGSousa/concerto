@@ -2,7 +2,7 @@
 //! boxes and routes it holds.
 use std::collections::{HashMap, VecDeque};
 
-use crate::node::UIBox;
+use crate::{material::UICurve, node::UIBox};
 use glam::Vec2;
 
 use super::{CanvasLink, CanvasMode, CanvasNode, CanvasNodeId, CanvasPart, CanvasPlacement};
@@ -30,22 +30,11 @@ pub const PIN_REACH: f32 = 7.0;
 /// How far from a link's line a pointer still hits it.
 pub const LINK_REACH: f32 = 4.0;
 
-const FORWARD_BEND: f32 = 110.0;
-const BACKWARD_BEND: f32 = 110.0;
-const LOOP_BEND: f32 = 40.0;
-const LOOP_OFFSET: f32 = 8.0;
-const DETOUR_TURN: f32 = 60.0;
-const FORWARD_LANE: f32 = 12.0;
-const BACKWARD_LANE: f32 = 20.0;
-
-/// Which way a link's arrowhead points.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ArrowDirection {
-    /// Points left.
-    Left,
-    /// Points right.
-    Right,
-}
+const MIN_REACH: f32 = 40.0;
+const MAX_REACH: f32 = 160.0;
+const BACKWARD_REACH: f32 = 80.0;
+const BESIDE_REACH: f32 = 60.0;
+const ARROW_LENGTH: f32 = 10.0;
 
 /// A node's box and the centres of its pins, in content space.
 #[derive(Clone, Debug, PartialEq)]
@@ -60,89 +49,79 @@ pub struct NodeBox {
     pub output: Option<Vec2>,
 }
 
-/// One straight run of a link.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Segment {
-    /// Where the run starts.
-    pub from: Vec2,
-    /// Where the run ends.
-    pub to: Vec2,
-}
-
-impl Segment {
-    /// The axis-aligned box that covers the run, `thickness` across.
-    pub fn bounds(self, thickness: f32) -> UIBox {
-        let half = Vec2::splat(thickness / 2.0);
-        let min = self.from.min(self.to) - half;
-        let max = self.from.max(self.to) + half;
-        UIBox {
-            min,
-            size: max - min,
-        }
-    }
-}
-
-/// The way a link takes round the boxes between its ends: up or down at `turn`, then along `lane`.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Detour {
-    /// The x of the vertical run that leaves the start's height.
-    pub turn: f32,
-    /// The y of the horizontal run that passes the boxes between.
-    pub lane: f32,
-}
-
-/// A link's path: out of `start`, along to `bend`, up or down, and along to `end`.
-///
-/// With a `detour`, the path first goes round the boxes between.
+/// A link's path: a curve out of its first node and into its second.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LinkRoute {
     /// The link's index in the canvas's `links`.
     pub link: usize,
-    /// Where the link leaves its first node.
-    pub start: Vec2,
-    /// The x of the vertical run.
-    pub bend: f32,
-    /// Where the link reaches its second node.
-    pub end: Vec2,
-    /// The direction of the arrowhead at `end`, or `None` for a link without one, as in `Flow`.
-    pub arrow: Option<ArrowDirection>,
-    /// Set on a diagram link that spans more than one column.
-    pub detour: Option<Detour>,
+    /// The curve, from where the link leaves its first node to where it reaches its second, with
+    /// an arrowhead in `Diagram` and none in `Flow`.
+    pub curve: UICurve,
 }
 
 impl LinkRoute {
-    /// A route between two points that bends halfway, as the connect drag draws.
+    /// A route from `start` to `end` that leaves rightward and arrives from the left, as the
+    /// connect drag draws.
     pub fn between(start: Vec2, end: Vec2) -> Self {
         Self {
             link: 0,
-            start,
-            bend: (start.x + end.x) / 2.0,
-            end,
-            arrow: None,
-            detour: None,
+            curve: Course::Forward.curve(start, end),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Course {
+    Forward,
+    Backward,
+    Beside,
+}
+
+impl Course {
+    fn of(from: UIBox, to: UIBox) -> Self {
+        if from.max().x <= to.min.x {
+            Self::Forward
+        } else if to.max().x <= from.min.x {
+            Self::Backward
+        } else {
+            Self::Beside
         }
     }
 
-    /// The runs, in order, horizontal and vertical by turns: three, or five with a `detour`.
-    pub fn segments(&self) -> Vec<Segment> {
-        let mut corners = vec![self.start];
-        match self.detour {
-            Some(detour) => corners.extend([
-                Vec2::new(detour.turn, self.start.y),
-                Vec2::new(detour.turn, detour.lane),
-                Vec2::new(self.bend, detour.lane),
-            ]),
-            None => corners.push(Vec2::new(self.bend, self.start.y)),
+    fn leaves(self) -> Side {
+        match self {
+            Self::Backward => Side::Left,
+            Self::Forward | Self::Beside => Side::Right,
         }
-        corners.extend([Vec2::new(self.bend, self.end.y), self.end]);
-        corners
-            .windows(2)
-            .map(|run| Segment {
-                from: run[0],
-                to: run[1],
-            })
-            .collect()
     }
+
+    fn enters(self) -> Side {
+        match self {
+            Self::Forward => Side::Left,
+            Self::Backward | Self::Beside => Side::Right,
+        }
+    }
+
+    fn curve(self, start: Vec2, end: Vec2) -> UICurve {
+        let reach = ((end.x - start.x).abs() / 2.0).clamp(MIN_REACH, MAX_REACH);
+        let (leave, arrive) = match self {
+            Self::Forward => (reach, -reach),
+            Self::Backward => (-reach.max(BACKWARD_REACH), reach.max(BACKWARD_REACH)),
+            Self::Beside => (BESIDE_REACH, BESIDE_REACH),
+        };
+        UICurve::new(
+            start,
+            start + Vec2::new(leave, 0.0),
+            end + Vec2::new(arrive, 0.0),
+            end,
+        )
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Side {
+    Left,
+    Right,
 }
 
 /// Every node's box and every link's route, in content space, whose origin is the content's top left.
@@ -187,12 +166,7 @@ impl CanvasLayout {
         }
         self.links
             .iter()
-            .find(|route| {
-                route
-                    .segments()
-                    .iter()
-                    .any(|segment| segment.bounds(LINK_REACH * 2.0).contains(point))
-            })
+            .find(|route| route.curve.distance(point) <= LINK_REACH)
             .map_or(CanvasPart::Empty, |route| CanvasPart::Link(route.link))
     }
 }
@@ -405,77 +379,115 @@ impl Edge {
             .slot
             .and_then(|slot| to.inputs.get(slot).copied())
             .unwrap_or(to.rect.min + Vec2::new(0.0, HEADER_HEIGHT / 2.0));
-        let bend = if end.x > start.x {
-            (start.x + end.x) / 2.0
+        let reach = ((end.x - start.x).abs() / 2.0).clamp(MIN_REACH, MAX_REACH);
+        let reach = if end.x > start.x {
+            reach
         } else {
-            start.x + COLUMN_GAP / 2.0
+            reach.max(BACKWARD_REACH)
         };
         LinkRoute {
             link: self.link,
-            start,
-            bend,
-            end,
-            arrow: None,
-            detour: None,
-        }
-    }
-
-    fn diagram_route(&self, boxes: &[NodeBox]) -> LinkRoute {
-        let from = boxes[self.from].rect;
-        let to = boxes[self.to].rect;
-        let lane = lane_under(boxes, from, to);
-        let upper = |rect: UIBox| rect.min.y + rect.size.y / 3.0;
-        let lower = |rect: UIBox| rect.min.y + rect.size.y * 2.0 / 3.0;
-        if to.min.x > from.min.x {
-            LinkRoute {
-                link: self.link,
-                start: Vec2::new(from.max().x, upper(from)),
-                bend: to.min.x - FORWARD_BEND,
-                end: Vec2::new(to.min.x, upper(to)),
-                arrow: Some(ArrowDirection::Right),
-                detour: lane.map(|lane| Detour {
-                    turn: from.max().x + DETOUR_TURN,
-                    lane: lane + FORWARD_LANE,
-                }),
-            }
-        } else if to.min.x < from.min.x {
-            LinkRoute {
-                link: self.link,
-                start: Vec2::new(from.min.x, lower(from)),
-                bend: to.max().x + BACKWARD_BEND,
-                end: Vec2::new(to.max().x, lower(to)),
-                arrow: Some(ArrowDirection::Left),
-                detour: lane.map(|lane| Detour {
-                    turn: from.min.x - DETOUR_TURN,
-                    lane: lane + BACKWARD_LANE,
-                }),
-            }
-        } else {
-            let offset = if to.min.y < from.min.y {
-                LOOP_OFFSET
-            } else {
-                -LOOP_OFFSET
-            };
-            LinkRoute {
-                link: self.link,
-                start: Vec2::new(from.max().x, upper(from)),
-                bend: from.max().x + LOOP_BEND + offset,
-                end: Vec2::new(to.max().x, lower(to)),
-                arrow: Some(ArrowDirection::Left),
-                detour: None,
-            }
+            curve: UICurve::new(
+                start,
+                start + Vec2::new(reach, 0.0),
+                end - Vec2::new(reach, 0.0),
+                end,
+            ),
         }
     }
 }
 
-fn lane_under(boxes: &[NodeBox], from: UIBox, to: UIBox) -> Option<f32> {
-    let left = from.min.x.min(to.min.x);
-    let right = from.min.x.max(to.min.x);
-    boxes
+struct Attachment {
+    edge: usize,
+    leaving: bool,
+    key: f32,
+    link: usize,
+}
+
+#[derive(Default)]
+struct NodeSides {
+    left: Vec<Attachment>,
+    right: Vec<Attachment>,
+}
+
+impl NodeSides {
+    fn side(&mut self, side: Side) -> &mut Vec<Attachment> {
+        match side {
+            Side::Left => &mut self.left,
+            Side::Right => &mut self.right,
+        }
+    }
+}
+
+struct EndPoints {
+    start: Vec2,
+    end: Vec2,
+}
+
+fn diagram_routes(edges: &[Edge], boxes: &[NodeBox]) -> Vec<LinkRoute> {
+    let centre = |node: usize| boxes[node].rect.min.y + boxes[node].rect.size.y / 2.0;
+    let courses: Vec<Course> = edges
         .iter()
-        .filter(|node| node.rect.min.x > left && node.rect.min.x < right)
-        .map(|node| node.rect.max().y)
-        .reduce(f32::max)
+        .map(|edge| Course::of(boxes[edge.from].rect, boxes[edge.to].rect))
+        .collect();
+    let mut sides: Vec<NodeSides> = boxes.iter().map(|_| NodeSides::default()).collect();
+    for (index, (edge, course)) in edges.iter().zip(&courses).enumerate() {
+        sides[edge.from].side(course.leaves()).push(Attachment {
+            edge: index,
+            leaving: true,
+            key: centre(edge.to),
+            link: edge.link,
+        });
+        sides[edge.to].side(course.enters()).push(Attachment {
+            edge: index,
+            leaving: false,
+            key: centre(edge.from),
+            link: edge.link,
+        });
+    }
+    let mut ends: Vec<EndPoints> = edges
+        .iter()
+        .map(|_| EndPoints {
+            start: Vec2::ZERO,
+            end: Vec2::ZERO,
+        })
+        .collect();
+    for (node, node_sides) in sides.iter_mut().enumerate() {
+        let rect = boxes[node].rect;
+        for side in [Side::Left, Side::Right] {
+            let x = match side {
+                Side::Left => rect.min.x,
+                Side::Right => rect.max().x,
+            };
+            let side = node_sides.side(side);
+            side.sort_by(|first, second| {
+                first
+                    .key
+                    .total_cmp(&second.key)
+                    .then(first.link.cmp(&second.link))
+                    .then(second.leaving.cmp(&first.leaving))
+            });
+            let count = side.len() as f32;
+            for (row, attachment) in side.iter().enumerate() {
+                let y = rect.min.y + rect.size.y * (row as f32 + 1.0) / (count + 1.0);
+                let point = Vec2::new(x, y);
+                if attachment.leaving {
+                    ends[attachment.edge].start = point;
+                } else {
+                    ends[attachment.edge].end = point;
+                }
+            }
+        }
+    }
+    edges
+        .iter()
+        .zip(courses)
+        .zip(ends)
+        .map(|((edge, course), ends)| LinkRoute {
+            link: edge.link,
+            curve: course.curve(ends.start, ends.end).with_arrow(ARROW_LENGTH),
+        })
+        .collect()
 }
 
 /// Lays out `nodes` and `links`: a tree per root growing leftward in `Flow`, layers left to right in `Diagram`.
@@ -495,21 +507,15 @@ pub fn layout(
         CanvasMode::Diagram => place_diagram(nodes, &edges, &heights),
     };
     let boxes = boxes(nodes, &placements, &heights, mode, placement);
-    let links: Vec<LinkRoute> = edges
-        .iter()
-        .map(|edge| match mode {
-            CanvasMode::Flow => edge.flow_route(&boxes),
-            CanvasMode::Diagram => edge.diagram_route(&boxes),
-        })
-        .collect();
+    let links: Vec<LinkRoute> = match mode {
+        CanvasMode::Flow => edges.iter().map(|edge| edge.flow_route(&boxes)).collect(),
+        CanvasMode::Diagram => diagram_routes(&edges, &boxes),
+    };
     let extent = boxes
         .iter()
-        .fold(Vec2::ZERO, |extent, node| extent.max(node.rect.max()));
-    let lowest = links
-        .iter()
-        .filter_map(|route| route.detour)
-        .fold(extent.y, |lowest, detour| lowest.max(detour.lane));
-    let extent = Vec2::new(extent.x, lowest);
+        .map(|node| node.rect.max())
+        .chain(links.iter().map(|route| route.curve.bounds().max()))
+        .fold(Vec2::ZERO, Vec2::max);
     CanvasLayout {
         nodes: boxes,
         links,

@@ -134,39 +134,46 @@ crossing, and stack top to bottom. `mode` gives the node heights and the space
 between columns, 72 px in `Flow` and 200 px in `Diagram`. It is not a
 `CanvasMode`: the canvas does not call it.
 
-A link between neighbouring columns is three thin boxes: out of its start, up
-or down, and into its end. In
-`Diagram` it ends in an arrowhead, a glyph of the `CanvasStyle` resource:
-`CanvasStyle::new(arrow_left, arrow_right)` with `with_arrow_family` and
-`with_arrow_size`, by default `<` and `>` in the UI's sans-serif family at
-16 px. A canvas reads the style when it builds its links, so an app inserts
-its own after registering the plugin and before a canvas is drawn; the editor
-inserts Phosphor's `caret-left` and `caret-right`. A
-link to a later column leaves the right side of its box a third of the way
-down and enters the left side at the same height; a link to an earlier column
-leaves the left side two thirds of the way down and enters the right side
-there. A link within a column, or from a node to itself, leaves the right side
-at the upper height and comes back into the right side at the lower one. Two
-links between the same pair in opposite directions so differ in height at
-both ends and in where they turn. Columns of a diagram are 200 px apart, which
-leaves room for the labels: a link to a later column has its label over its
-last run, before the arrowhead, a link to an earlier column under its last
-run, after the arrowhead, and a link within a column beside its vertical run.
-Labels of links that end at the same place stack, in link order, away from the
-line. A link that spans more than one column goes round the boxes between: it
-turns 60 px out of its start, runs along a lane under the lowest box of the
-columns it passes, and comes up to its end, five boxes in all. In `Manual`,
-where there are no columns, the boxes between are those whose left edge lies
-between the left edges of the link's two ends, however far above or below.
-`LinkRoute::detour` is that turn and lane, and `segments()` answers three runs
-or five.
+A link is a curve, a `UICurve` drawn by a `UIMaterial` of shape
+`UIShape::Curve`: `LinkRoute::curve`. It leaves and arrives horizontally, its
+handles half the horizontal distance between its ends long, at least 40 px and
+at most 160. In `Flow` it runs from the output pin to the input pin, and one
+running back to an earlier pin has handles at least 80 px long, so it loops
+out and round. In `Diagram` it ends in an arrowhead 10 px long, drawn by the
+curve along its last tangent, and which sides of the boxes it joins depends on
+where the boxes are:
+
+- forward, when the start's box ends left of where the end's begins: out of
+  the right side, into the left;
+- backward, when the end's box ends left of where the start's begins: out of
+  the left side, into the right, with handles at least 80 px long;
+- beside, when the boxes overlap across, as in one column, or for a node to
+  itself: out of the right side and back into the right side, with 60 px
+  handles.
+
+The ends on one side of a box are spread down it: the `k` ends there sit at
+`i + 1` over `k + 1` of its height, ordered by the centre height of the box at
+each link's other end, then by link index, a link to itself leaving above
+where it comes back. Links leaving a box toward boxes above and below so do
+not cross at it, and two links between one pair never share an end. A link
+spanning several columns is one curve and passes behind the boxes between.
+Columns of a diagram are 200 px apart, which leaves room for the labels: a
+link's label is centred over the middle of its curve.
+
+While a node is hovered or selected, the links that touch it, at either end,
+are drawn in the theme's `text` colour, and every other link and its label at
+30% of its alpha. A selected link keeps the accent and an emphasised one its
+colour. With nothing hovered or selected every link is drawn in `text_muted`.
+The canvas finds the hovered node itself, a pin counting as its node; the
+owner only sets `selection`, so an agent that selects a node sees its links
+stand out too.
 
 The boxes are rebuilt only when the layout could change: the mode, the
 placement, a node's id, title, pins, having a subtitle or `with_opens`, its
 position in `Manual`, or a link's ends, slot or label, and when the zoom
 steps. A
-changed selection, emphasis, badge or subtitle text is written to the nodes
-that are there.
+changed selection, emphasis, badge or subtitle text, or hovered node, is
+written to the nodes that are there.
 
 ## Navigation
 
