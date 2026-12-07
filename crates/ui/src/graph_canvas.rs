@@ -83,6 +83,17 @@ pub enum CanvasMode {
     Diagram,
 }
 
+/// Where a canvas takes the positions of its nodes from.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CanvasPlacement {
+    /// Every node sits where the mode's layout puts it, and [`CanvasNode::position`] is ignored.
+    #[default]
+    Auto,
+    /// A node with a [`CanvasNode::position`] sits there, and one without sits where the mode's
+    /// layout puts it.
+    Manual,
+}
+
 /// A mark that sets a node or a link apart.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CanvasEmphasis {
@@ -143,6 +154,9 @@ pub struct CanvasNode {
     /// Whether the node is drawn with a second outline behind it, as one that opens onto
     /// something when activated.
     pub opens: bool,
+    /// Where the node's top left corner sits in content space, in logical pixels, on a canvas
+    /// whose placement is [`CanvasPlacement::Manual`]; ignored otherwise.
+    pub position: Option<Vec2>,
 }
 
 impl CanvasNode {
@@ -157,6 +171,7 @@ impl CanvasNode {
             badge: None,
             emphasis: None,
             opens: false,
+            position: None,
         }
     }
 
@@ -196,6 +211,15 @@ impl CanvasNode {
     /// owner's to decide.
     pub fn with_opens(mut self) -> Self {
         self.opens = true;
+        self
+    }
+
+    /// Puts the node's top left corner at `position`, in content space, on a canvas whose
+    /// placement is [`CanvasPlacement::Manual`].
+    ///
+    /// [`layout::layered`] answers positions that arrange a graph in columns.
+    pub fn with_position(mut self, position: Vec2) -> Self {
+        self.position = Some(position);
         self
     }
 }
@@ -262,6 +286,9 @@ pub struct GraphCanvas {
     /// and [`CanvasMenuRequested`], and never [`CanvasConnected`], [`CanvasLinkDropped`] or
     /// [`CanvasDeleted`].
     pub read_only: bool,
+    /// Where the nodes' positions come from: the mode's layout, or each node's own
+    /// [`CanvasNode::position`].
+    pub placement: CanvasPlacement,
 }
 
 impl GraphCanvas {
@@ -282,6 +309,15 @@ impl GraphCanvas {
     /// Adds one link.
     pub fn with_link(mut self, link: CanvasLink) -> Self {
         self.links.push(link);
+        self
+    }
+
+    /// Sets where the nodes' positions come from.
+    ///
+    /// The canvas never writes a position: with [`CanvasPlacement::Manual`] its owner gives each
+    /// node one with [`CanvasNode::with_position`].
+    pub fn with_placement(mut self, placement: CanvasPlacement) -> Self {
+        self.placement = placement;
         self
     }
 
@@ -511,7 +547,9 @@ impl CanvasBuilt {
 struct KeyedCanvas(Option<Entity>);
 
 fn same_structure(shown: &GraphCanvas, wanted: &GraphCanvas) -> bool {
+    let positioned = wanted.placement == CanvasPlacement::Manual;
     shown.mode == wanted.mode
+        && shown.placement == wanted.placement
         && shown.nodes.len() == wanted.nodes.len()
         && shown.links.len() == wanted.links.len()
         && shown
@@ -524,6 +562,7 @@ fn same_structure(shown: &GraphCanvas, wanted: &GraphCanvas) -> bool {
                     && shown.inputs == wanted.inputs
                     && shown.output == wanted.output
                     && shown.opens == wanted.opens
+                    && (!positioned || shown.position == wanted.position)
                     && shown.subtitle.is_some() == wanted.subtitle.is_some()
             })
         && shown
@@ -1127,7 +1166,7 @@ fn rebuild(
     cmd: &mut CommandQueue,
 ) {
     let CanvasLook { theme, style } = look;
-    let placed = layout::layout(&canvas.nodes, &canvas.links, canvas.mode);
+    let placed = layout::layout(&canvas.nodes, &canvas.links, canvas.mode, canvas.placement);
     for entity in [parts.content, parts.items] {
         if let Some(mut node) = nodes.get_entity_mut(entity) {
             let width = UIValue::Px(placed.size.x);
@@ -1874,6 +1913,38 @@ mod tests {
             assert!(f.heard().deleted.is_empty(), "row {row}");
             assert_eq!(f.heard().activated, [case.node, case.node], "row {row}");
         }
+    }
+
+    #[test]
+    fn a_manual_canvas_draws_a_node_at_its_position_and_the_rest_where_the_layout_puts_them() {
+        let auto = Fixture::new(diagram()).placed();
+        let at = Vec2::new(40.0, 300.0);
+        let mut positioned = diagram();
+        positioned.nodes[1] = positioned.nodes[1].clone().with_position(at);
+        assert_eq!(Fixture::new(positioned.clone()).placed(), auto);
+
+        let mut f = Fixture::new(positioned.with_placement(CanvasPlacement::Manual));
+        let placed = f.placed();
+        let walk = placed.node(WALK).unwrap().rect;
+        assert_eq!(walk.min, at);
+        assert_eq!(placed.node(IDLE), auto.node(IDLE));
+        assert!(placed.size.cmpge(walk.max()).all());
+        f.press(centre(walk));
+        assert_eq!(f.heard().selected, [Some(CanvasTarget::Node(WALK))]);
+
+        let moved = Vec2::new(520.0, 80.0);
+        f.world
+            .get_component_for_entity_mut::<GraphCanvas>(f.canvas)
+            .unwrap()
+            .nodes[1]
+            .position = Some(moved);
+        f.frame();
+        let placed = f.placed();
+        let walk = placed.node(WALK).unwrap().rect;
+        assert_eq!(walk.min, moved);
+        assert_eq!(placed.links[0].end.x, walk.min.x);
+        f.press(centre(walk));
+        assert_eq!(f.heard().selected.len(), 2);
     }
 
     #[test]
