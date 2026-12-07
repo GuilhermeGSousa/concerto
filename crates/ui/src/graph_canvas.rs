@@ -54,6 +54,7 @@ const LABEL_OFFSET: f32 = 4.0;
 const FRAME_MARGIN: f32 = 24.0;
 const WHEEL_LINE: f32 = 28.0;
 const ARROW_SIZE: f32 = 16.0;
+const OPENS_OFFSET: f32 = 4.0;
 
 define_action!(
     /// Delete what the canvas under the pointer, or with focus, has selected.
@@ -139,6 +140,9 @@ pub struct CanvasNode {
     pub badge: Option<String>,
     /// A mark that outlines the node in its colour.
     pub emphasis: Option<CanvasEmphasis>,
+    /// Whether the node is drawn with a second outline behind it, as one that opens onto
+    /// something when activated.
+    pub opens: bool,
 }
 
 impl CanvasNode {
@@ -152,6 +156,7 @@ impl CanvasNode {
             output: false,
             badge: None,
             emphasis: None,
+            opens: false,
         }
     }
 
@@ -182,6 +187,15 @@ impl CanvasNode {
     /// Outlines the node in the emphasis's colour.
     pub fn with_emphasis(mut self, emphasis: CanvasEmphasis) -> Self {
         self.emphasis = Some(emphasis);
+        self
+    }
+
+    /// Draws a second outline behind the node, to show that activating it opens something.
+    ///
+    /// The canvas sends [`CanvasActivated`] for the node as for any other; what opens is the
+    /// owner's to decide.
+    pub fn with_opens(mut self) -> Self {
+        self.opens = true;
         self
     }
 }
@@ -244,6 +258,10 @@ pub struct GraphCanvas {
     /// What is drawn selected, in the accent colour; the owner sets it, usually on
     /// [`CanvasSelected`].
     pub selection: Option<CanvasTarget>,
+    /// Whether the canvas only shows its graph: it sends [`CanvasSelected`], [`CanvasActivated`]
+    /// and [`CanvasMenuRequested`], and never [`CanvasConnected`], [`CanvasLinkDropped`] or
+    /// [`CanvasDeleted`].
+    pub read_only: bool,
 }
 
 impl GraphCanvas {
@@ -264,6 +282,13 @@ impl GraphCanvas {
     /// Adds one link.
     pub fn with_link(mut self, link: CanvasLink) -> Self {
         self.links.push(link);
+        self
+    }
+
+    /// Makes the canvas read-only: no drag connects, no connect line is drawn, and Delete does
+    /// nothing on it.
+    pub fn with_read_only(mut self) -> Self {
+        self.read_only = true;
         self
     }
 }
@@ -498,6 +523,7 @@ fn same_structure(shown: &GraphCanvas, wanted: &GraphCanvas) -> bool {
                     && shown.title == wanted.title
                     && shown.inputs == wanted.inputs
                     && shown.output == wanted.output
+                    && shown.opens == wanted.opens
                     && shown.subtitle.is_some() == wanted.subtitle.is_some()
             })
         && shown
@@ -613,7 +639,7 @@ fn press_surface(canvas: Entity) -> Listener<UIPointerDown> {
             CanvasPart::Node(node) if graph.mode == CanvasMode::Diagram => Some(node),
             _ => None,
         };
-        let connecting = from.map(|from| Connecting {
+        let connecting = from.filter(|_| !graph.read_only).map(|from| Connecting {
             from,
             start: pointed.point,
         });
@@ -843,6 +869,16 @@ impl BuiltNode {
             node.node_border_width(selected),
         );
         material.corner_radius = theme.radius_sm;
+        if node.opens {
+            let mut outline =
+                UIMaterial::with_border(theme.surface_raised, theme.border, BORDER_WIDTH);
+            outline.corner_radius = theme.radius_sm;
+            let behind = UIBox {
+                min: placed.rect.min + Vec2::splat(OPENS_OFFSET),
+                size: placed.rect.size,
+            };
+            items.add_child((at_box(behind), outline));
+        }
         let mut frame = items.spawn_child((
             at_box(placed.rect).with_flex_direction(FlexDirection::Column),
             material,
@@ -1261,14 +1297,16 @@ fn canvas_shortcuts(
         let Some(canvas) = keyed.0 else {
             continue;
         };
-        let Some(target) = canvases
-            .get_entity(canvas)
-            .and_then(|canvas| canvas.selection)
-        else {
+        let Some(graph) = canvases.get_entity(canvas) else {
+            continue;
+        };
+        let Some(target) = graph.selection else {
             continue;
         };
         if action.is(DeleteCanvasSelection) {
-            cmd.entity(canvas).trigger(CanvasDeleted { target });
+            if !graph.read_only {
+                cmd.entity(canvas).trigger(CanvasDeleted { target });
+            }
         } else if action.is(ActivateCanvasSelection)
             && let CanvasTarget::Node(node) = target
         {
@@ -1669,6 +1707,12 @@ mod tests {
         dropped: Vec<CanvasLinkDropped>,
     }
 
+    struct ReadOnlyCase {
+        canvas: GraphCanvas,
+        connect: Gesture,
+        node: CanvasNodeId,
+    }
+
     #[test]
     fn a_drag_connects_what_it_starts_on_to_what_it_ends_on_in_either_mode() {
         let flow_placed = Fixture::new(flow()).placed();
@@ -1743,6 +1787,92 @@ mod tests {
 
             assert_eq!(f.heard().connected, [case.connected], "row {row}");
             assert_eq!(f.heard().dropped, case.dropped, "row {row}");
+        }
+    }
+
+    #[test]
+    fn a_read_only_canvas_selects_activates_and_asks_for_menus_and_sends_no_edit() {
+        let openable = |mut canvas: GraphCanvas| {
+            canvas.nodes = canvas
+                .nodes
+                .into_iter()
+                .map(CanvasNode::with_opens)
+                .collect();
+            canvas.with_read_only()
+        };
+        let flow_placed = Fixture::new(flow()).placed();
+        let diagram_placed = Fixture::new(diagram()).placed();
+        let cases = [
+            ReadOnlyCase {
+                canvas: openable(flow()),
+                connect: Gesture {
+                    press: flow_placed.node(CLIP_B).unwrap().output.unwrap(),
+                    release: flow_placed.node(BLEND).unwrap().inputs[1],
+                },
+                node: CLIP_B,
+            },
+            ReadOnlyCase {
+                canvas: openable(diagram()),
+                connect: Gesture {
+                    press: centre(diagram_placed.node(WALK).unwrap().rect),
+                    release: centre(diagram_placed.node(IDLE).unwrap().rect),
+                },
+                node: WALK,
+            },
+        ];
+        let empty = Vec2::new(2.0, 2.0);
+
+        for (row, case) in cases.into_iter().enumerate() {
+            let mut f = Fixture::new(case.canvas);
+            let placed = f.placed();
+            let Gesture { press, release } = case.connect;
+            let node = centre(placed.node(case.node).unwrap().rect);
+            let surface = f.parts().surface;
+
+            f.press(press);
+            f.drag(release, release - press, MouseButton::Left);
+            for line in f.parts().preview {
+                let line = f.world.get_component_for_entity::<UINode>(line).unwrap();
+                assert!(!line.visible, "row {row}");
+            }
+            f.release(release);
+            f.press(press);
+            f.release(empty);
+            assert!(f.heard().connected.is_empty(), "row {row}");
+            assert!(f.heard().dropped.is_empty(), "row {row}");
+
+            f.press(node);
+            assert_eq!(
+                f.heard().selected.last(),
+                Some(&Some(CanvasTarget::Node(case.node))),
+                "row {row}"
+            );
+            f.click(empty, MouseButton::Left);
+            assert_eq!(f.heard().selected.last(), Some(&None), "row {row}");
+            f.click(node, MouseButton::Right);
+            assert_eq!(
+                f.heard().menus.last().map(|menu| menu.on),
+                Some(CanvasPart::Node(case.node)),
+                "row {row}"
+            );
+            f.double_click(node);
+            assert_eq!(f.heard().activated, [case.node], "row {row}");
+
+            f.world
+                .get_component_for_entity_mut::<GraphCanvas>(f.canvas)
+                .unwrap()
+                .selection = Some(CanvasTarget::Node(case.node));
+            **f.world.get_resource_mut::<HoveredNode>().unwrap() = Some(surface);
+            f.frame();
+            let keys = f
+                .world
+                .get_resource_mut::<EventChannel<ActionFired>>()
+                .unwrap();
+            keys.push_event(ActionFired::new(DeleteCanvasSelection));
+            keys.push_event(ActionFired::new(ActivateCanvasSelection));
+            f.frame();
+            assert!(f.heard().deleted.is_empty(), "row {row}");
+            assert_eq!(f.heard().activated, [case.node, case.node], "row {row}");
         }
     }
 

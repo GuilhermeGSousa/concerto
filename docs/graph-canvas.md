@@ -18,7 +18,10 @@ entity, and a canvas nobody answers changes nothing.
   `u32` the owner chooses; links, the selection and the signals name a node by
   it. An owner may rewrite a badge and a subtitle on every frame: they change
   in place. Their text nodes carry `CanvasReadout`, which the editor reads so
-  that under `--mcp` a change of either does not keep it busy.
+  that under `--mcp` a change of either does not keep it busy. `with_opens()`
+  draws a second outline behind the box, 4 px down and to the right, to show
+  that activating the node opens something; the node is activated as any other
+  is, and its owner decides what opens.
 - A `CanvasLink::new(from, to)` runs out of `from` and into `to`. `with_slot`
   names the input pin of `to` it ends on, `with_label` writes a label beside
   it, and `with_emphasis` colours it as it does a node. A link
@@ -34,6 +37,13 @@ entity, and a canvas nobody answers changes nothing.
 
 `GraphCanvas::new(mode)`, `with_node` and `with_link` build one. An owner
 compares what it wants with what is shown and writes only when they differ.
+
+`with_read_only()` makes a canvas that only shows its graph. It sends
+`CanvasSelected`, `CanvasActivated` and `CanvasMenuRequested` as any canvas
+does, and never `CanvasConnected`, `CanvasLinkDropped` or `CanvasDeleted`: a
+drag from a pin or a box starts nothing and draws no line, and Delete does
+nothing on it. The gestures below that connect and delete are those of a
+canvas that is not read-only.
 
 - Pressing a node or a link sends `CanvasSelected { target: Some(..) }`; a
   click on empty space sends `target: None`. Pressing a pin selects nothing.
@@ -112,6 +122,7 @@ columns it passes, and comes up to its end, five boxes in all.
 or five.
 
 The boxes are rebuilt only when the layout could change: the mode, a node's
-id, title, pins or having a subtitle, or a link's ends, slot or label. A
+id, title, pins, having a subtitle or `with_opens`, or a link's ends, slot or
+label. A
 changed selection, emphasis, badge or subtitle text is written to the nodes
 that are there.
