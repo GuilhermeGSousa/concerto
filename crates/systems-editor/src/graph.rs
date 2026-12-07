@@ -3,8 +3,8 @@ use concerto_ecs::system::description::{
     ConstraintDescription, ConstraintSide, ScheduleDescription, ScheduleTarget,
 };
 use concerto_ui::graph_canvas::{
-    CanvasLink, CanvasMode, CanvasNode, CanvasNodeId, CanvasPlacement, CanvasTarget, GraphCanvas,
-    layout::layered,
+    CanvasEmphasis, CanvasLink, CanvasMode, CanvasNode, CanvasNodeId, CanvasPlacement,
+    CanvasTarget, GraphCanvas, layout::layered,
 };
 
 /// A level of the system graph: a schedule of one world, or one of its sets opened.
@@ -116,9 +116,17 @@ impl<'a> SystemName<'a> {
 pub(crate) struct ShownNode {
     pub(crate) target: ScheduleTarget,
     pub(crate) context: bool,
+    pub(crate) conflicts: usize,
 }
 
 impl ShownNode {
+    fn note_conflicts(&self, subtitle: &mut String) {
+        if self.conflicts > 0 {
+            subtitle.push_str(" · ");
+            subtitle.push_str(&count(self.conflicts, "conflict"));
+        }
+    }
+
     pub(crate) fn canvas_id(&self) -> CanvasNodeId {
         match self.target {
             ScheduleTarget::System(index) => CanvasNodeId(index as u32 * 2),
@@ -272,6 +280,7 @@ impl<'a> ShownSchedule<'a> {
                     .extend((0..description.sets.len()).map(|set| ShownNode {
                         target: ScheduleTarget::Set(set),
                         context: false,
+                        conflicts: 0,
                     }));
                 view.nodes.extend(
                     description
@@ -282,6 +291,7 @@ impl<'a> ShownSchedule<'a> {
                         .map(|(index, _)| ShownNode {
                             target: ScheduleTarget::System(index),
                             context: false,
+                            conflicts: 0,
                         }),
                 );
             }
@@ -290,6 +300,7 @@ impl<'a> ShownSchedule<'a> {
                 .extend(self.members(open).iter().map(|member| ShownNode {
                     target: ScheduleTarget::System(*member),
                     context: false,
+                    conflicts: 0,
                 })),
         }
         for relation in self.relations() {
@@ -314,6 +325,7 @@ impl<'a> ShownSchedule<'a> {
                 }
             }
         }
+        view.count_conflicts();
         view
     }
 
@@ -328,19 +340,22 @@ impl<'a> ShownSchedule<'a> {
                 ScheduleTarget::System(index) => {
                     let system = &description.systems[index];
                     let name = SystemName::of(system.name);
-                    let subtitle = if system.admitted {
+                    let mut subtitle = if system.admitted {
                         name.module.to_owned()
                     } else {
                         format!("{} · game only", name.module)
                     };
+                    node.note_conflicts(&mut subtitle);
                     CanvasNode::new(node.canvas_id(), name.short)
                         .with_subtitle(subtitle)
                         .with_badge(system.position.to_string())
                 }
                 ScheduleTarget::Set(index) => {
                     let shown = &description.sets[index];
+                    let mut subtitle = "set".to_owned();
+                    node.note_conflicts(&mut subtitle);
                     let node = CanvasNode::new(node.canvas_id(), shown.name.as_str())
-                        .with_subtitle("set")
+                        .with_subtitle(subtitle)
                         .with_badge(shown.members.len().to_string());
                     if set.is_none() {
                         node.with_opens()
@@ -349,29 +364,41 @@ impl<'a> ShownSchedule<'a> {
                     }
                 }
             };
-            canvas.nodes.push(if node.context {
+            let shown = if node.context {
+                let mut subtitle = "outside this set".to_owned();
+                node.note_conflicts(&mut subtitle);
                 CanvasNode {
-                    subtitle: Some("outside this set".to_owned()),
+                    subtitle: Some(subtitle),
                     badge: None,
                     opens: false,
                     ..shown
                 }
             } else {
                 shown
+            };
+            canvas.nodes.push(if node.conflicts > 0 {
+                shown.with_emphasis(CanvasEmphasis::Warning)
+            } else {
+                shown
             });
         }
+        let mut ordering = Vec::new();
         for link in &view.links {
             let (Some(from), Some(to)) = (view.node(link.from), view.node(link.to)) else {
                 continue;
             };
             let shown = CanvasLink::new(from.canvas_id(), to.canvas_id());
-            canvas.links.push(match link.constraints.len() {
+            let shown = match link.constraints.len() {
                 0 => shown.with_label("data"),
                 1 => shown,
                 many => shown.with_label(many.to_string()),
-            });
+            };
+            if link.ordered() {
+                ordering.push(shown.clone());
+            }
+            canvas.links.push(shown);
         }
-        let placed = layered(&canvas.nodes, &canvas.links, CanvasMode::Diagram);
+        let placed = layered(&canvas.nodes, &ordering, CanvasMode::Diagram);
         for (node, placement) in canvas.nodes.iter_mut().zip(placed) {
             node.position = Some(placement.position);
         }
@@ -575,13 +602,49 @@ impl<'a> ShownSchedule<'a> {
     }
 }
 
+impl ShownLink {
+    fn ordered(&self) -> bool {
+        !self.constraints.is_empty()
+    }
+
+    fn touches(&self, target: ScheduleTarget) -> bool {
+        self.from == target || self.to == target
+    }
+
+    fn drawn_for(&self, selection: Option<GraphItem>) -> bool {
+        match selection {
+            _ if self.ordered() => true,
+            Some(GraphItem::Node(target)) => self.touches(target),
+            Some(GraphItem::Link { from, to }) => self.from == from && self.to == to,
+            None => false,
+        }
+    }
+}
+
 impl LevelView {
+    fn count_conflicts(&mut self) {
+        for node in &mut self.nodes {
+            node.conflicts = self
+                .links
+                .iter()
+                .filter(|link| link.touches(node.target))
+                .map(|link| link.conflicts.len())
+                .sum();
+        }
+    }
+
+    pub(crate) fn focused(mut self, selection: Option<GraphItem>) -> Self {
+        self.links.retain(|link| link.drawn_for(selection));
+        self
+    }
+
     fn add(&mut self, from: ScheduleTarget, to: ScheduleTarget, relation: &Relation) {
         for end in [from, to] {
             if self.node(end).is_none() {
                 self.nodes.push(ShownNode {
                     target: end,
                     context: true,
+                    conflicts: 0,
                 });
             }
         }
