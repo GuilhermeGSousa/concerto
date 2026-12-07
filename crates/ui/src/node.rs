@@ -52,7 +52,7 @@ use wgpu::{Buffer, util::DeviceExt};
 use crate::{
     anchor::{UIAnchoredPanel, UIPanelStack},
     items::UIWidgetPart,
-    material::{UIGradient, UIMaterial},
+    material::{UIGradient, UIMaterial, UIShape},
     resources::UIRenderDiagnostics,
     scroll::UIScrollArea,
     transform::UIValue,
@@ -1750,6 +1750,32 @@ pub(crate) fn sync_material_params(
         }
         if material.gradient_color != gradient_color {
             material.gradient_color = gradient_color;
+        }
+        let (shape, curve_start, curve_end, curve_params) = match material.shape {
+            UIShape::Box => (0.0, [0.0; 4], [0.0; 4], [0.0; 4]),
+            UIShape::Curve(curve) => (
+                1.0,
+                [
+                    curve.from.x,
+                    curve.from.y,
+                    curve.from_handle.x,
+                    curve.from_handle.y,
+                ],
+                [curve.to_handle.x, curve.to_handle.y, curve.to.x, curve.to.y],
+                [curve.width, curve.arrow.unwrap_or(0.0), 0.0, 0.0],
+            ),
+        };
+        if material.flags[3] != shape {
+            material.flags[3] = shape;
+        }
+        if material.curve_start != curve_start {
+            material.curve_start = curve_start;
+        }
+        if material.curve_end != curve_end {
+            material.curve_end = curve_end;
+        }
+        if material.curve_params != curve_params {
+            material.curve_params = curve_params;
         }
     }
 }

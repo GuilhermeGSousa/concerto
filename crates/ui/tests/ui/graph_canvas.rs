@@ -1,7 +1,8 @@
 use concerto_ui::graph_canvas::{
-    CanvasLink, CanvasMode, CanvasNode, CanvasNodeId, CanvasPlacement,
+    CanvasLink, CanvasMode, CanvasNode, CanvasNodeId, CanvasPart, CanvasPlacement,
     layout::{CanvasLayout, layered, layout},
 };
+use concerto_ui::node::UIBox;
 use glam::Vec2;
 use proptest::prelude::*;
 
@@ -201,11 +202,21 @@ fn a_canvas_lays_out_trees_leftward_and_diagrams_in_layers() {
         CanvasMode::Diagram,
         CanvasPlacement::Auto,
     );
-    let there = there_and_back.links[0];
-    let back = there_and_back.links[1];
-    assert_ne!(there.start.y, back.end.y);
-    assert_ne!(there.end.y, back.start.y);
-    assert_ne!(there.bend, back.bend);
+    let one = there_and_back.node(CanvasNodeId(1)).unwrap().rect;
+    let two = there_and_back.node(CanvasNodeId(2)).unwrap().rect;
+    let there = there_and_back.links[0].curve;
+    let back = there_and_back.links[1].curve;
+    assert_eq!(there.from.x, one.max().x);
+    assert_eq!(there.to.x, two.min.x);
+    assert_eq!(back.from.x, two.min.x);
+    assert_eq!(back.to.x, one.max().x);
+    assert!(there.arrow.is_some() && back.arrow.is_some());
+    let middle = there.point_at(0.5);
+    assert_eq!(there_and_back.part_at(middle), CanvasPart::Link(0));
+    assert_eq!(
+        there_and_back.part_at(middle + Vec2::new(0.0, 20.0)),
+        CanvasPart::Empty
+    );
 
     let beside = layout(
         &[node(1), node(2), node(3)],
@@ -213,87 +224,81 @@ fn a_canvas_lays_out_trees_leftward_and_diagrams_in_layers() {
         CanvasMode::Diagram,
         CanvasPlacement::Auto,
     );
-    let down = beside.links[2];
-    let up = beside.links[3];
-    assert_ne!(down.start.y, up.end.y);
-    assert_ne!(down.end.y, up.start.y);
-    assert_ne!(down.bend, up.bend);
+    let down = beside.links[2].curve;
+    let up = beside.links[3].curve;
+    let right = beside.node(CanvasNodeId(2)).unwrap().rect.max().x;
+    assert!([down.from.x, down.to.x, up.from.x, up.to.x] == [right; 4]);
+    assert_ne!(down.from, up.to);
+    assert_ne!(down.to, up.from);
 
-    let spanning = layout(
-        &[node(1), node(2), node(3)],
-        &[link(1, 2), link(2, 3), link(3, 1)],
+    let fanned = Arrange::Layered.layout(
+        &[node(1), node(2), node(3), node(4), node(5)],
+        &[
+            link(1, 4),
+            link(1, 2),
+            link(1, 3),
+            link(4, 5),
+            link(2, 5),
+            link(3, 5),
+        ],
         CanvasMode::Diagram,
-        CanvasPlacement::Auto,
     );
-    let between = spanning.node(CanvasNodeId(2)).unwrap().rect;
-    let round = spanning.links[2];
-    assert_eq!(spanning.links[0].detour, None);
-    assert!(
-        round
-            .detour
-            .is_some_and(|detour| detour.lane > between.max().y)
-    );
-    assert!(
-        round
-            .segments()
-            .iter()
-            .all(|run| !run.bounds(1.0).intersection(between).has_area())
-    );
-    assert!(spanning.size.y > round.detour.unwrap().lane);
-
-    let ends = [
-        node(1).with_position(Vec2::new(0.0, 0.0)),
-        node(2).with_position(Vec2::new(900.0, 0.0)),
+    let centre = |id: CanvasNodeId| {
+        let rect = fanned.node(id).unwrap().rect;
+        rect.min.y + rect.size.y / 2.0
+    };
+    let links = [
+        link(1, 4),
+        link(1, 2),
+        link(1, 3),
+        link(4, 5),
+        link(2, 5),
+        link(3, 5),
     ];
-    let lanes = [
-        Lane {
-            name: "a box the span crosses",
-            between: Vec2::new(150.0, 40.0),
-            under: true,
-        },
-        Lane {
-            name: "a box in the span, below both ends",
-            between: Vec2::new(400.0, 500.0),
-            under: true,
-        },
-        Lane {
-            name: "a box outside the span",
-            between: Vec2::new(1200.0, 0.0),
-            under: false,
-        },
-    ];
-    for lane in lanes {
-        let nodes = [
-            ends[0].clone(),
-            ends[1].clone(),
-            node(3).with_position(lane.between),
-        ];
-        let placed = layout(
-            &nodes,
-            &[link(1, 2), link(2, 1)],
-            CanvasMode::Diagram,
-            CanvasPlacement::Manual,
+    let source = fanned.node(CanvasNodeId(1)).unwrap().rect;
+    let sink = fanned.node(CanvasNodeId(5)).unwrap().rect;
+    let mut out: Vec<Spread> = links[..3]
+        .iter()
+        .zip(&fanned.links[..3])
+        .map(|(link, route)| Spread {
+            other: centre(link.to),
+            end: route.curve.from,
+        })
+        .collect();
+    let mut into: Vec<Spread> = links[3..]
+        .iter()
+        .zip(&fanned.links[3..])
+        .map(|(link, route)| Spread {
+            other: centre(link.from),
+            end: route.curve.to,
+        })
+        .collect();
+    Spread::along(&mut out, source.max().x, source);
+    Spread::along(&mut into, sink.min.x, sink);
+    for (index, route) in fanned.links.iter().enumerate() {
+        assert_eq!(
+            fanned.part_at(route.curve.point_at(0.5)),
+            CanvasPart::Link(index)
         );
-        let between = placed.node(CanvasNodeId(3)).unwrap().rect;
-        assert_eq!(between.min, lane.between, "{}", lane.name);
-        for route in &placed.links {
-            assert_eq!(
-                route
-                    .detour
-                    .is_some_and(|detour| detour.lane > between.max().y),
-                lane.under,
-                "{}",
-                lane.name
-            );
-            assert_eq!(route.detour.is_some(), lane.under, "{}", lane.name);
-        }
     }
 }
 
-struct Lane {
-    name: &'static str,
-    between: Vec2,
-    under: bool,
+struct Spread {
+    other: f32,
+    end: Vec2,
+}
+
+impl Spread {
+    fn along(spread: &mut [Spread], side: f32, rect: UIBox) {
+        spread.sort_by(|first, second| first.other.total_cmp(&second.other));
+        assert!(spread.iter().all(|spread| spread.end.x == side));
+        assert!(spread.windows(2).all(|pair| pair[0].end.y < pair[1].end.y));
+        assert!(
+            spread
+                .iter()
+                .all(|spread| spread.end.y > rect.min.y && spread.end.y < rect.max().y)
+        );
+    }
 }
 
 fn overlapping(placed: &CanvasLayout) -> Option<String> {

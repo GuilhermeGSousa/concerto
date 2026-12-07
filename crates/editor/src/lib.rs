@@ -110,14 +110,6 @@ impl Plugin for EditorPlugin {
         app.register_plugin(timeline::TimelinePlugin);
         app.register_plugin(concerto_ui::graph_canvas::GraphCanvasPlugin);
         app.register_plugin(concerto_ui::graph_canvas::navigation::GraphBreadcrumbPlugin);
-        app.insert_resource(
-            concerto_ui::graph_canvas::CanvasStyle::new(
-                fonts::glyph::CARET_LEFT,
-                fonts::glyph::CARET_RIGHT,
-            )
-            .with_arrow_family(concerto_ui::text::FontFamily::Name(fonts::PHOSPHOR.into()))
-            .with_arrow_size(fonts::ICON_SIZE),
-        );
         app.register_plugin(drag_drop::DragDropPlugin);
         app.add_system(
             concerto_app::schedule_groups::Update,
