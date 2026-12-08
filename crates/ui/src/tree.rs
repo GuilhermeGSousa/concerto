@@ -556,7 +556,7 @@ fn sync_connectors(
                         .with_position(Position::Absolute)
                         .with_inset(inset)
                         .with_size(width, height),
-                    UIMaterial::flat(theme.border),
+                    UIMaterial::flat(theme.divider),
                     UIWidgetPart,
                     UITreeConnector,
                 ))

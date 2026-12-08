@@ -4,7 +4,7 @@ use concerto_ecs::component::bundle::IntoBundle;
 use super::{Layout, Shape, Themed};
 use crate::{
     material::UIMaterial,
-    node::{AlignItems, UINode},
+    node::{AlignContent, AlignItems, UINode},
     theme::UITheme,
     transform::UIValue,
 };
@@ -21,7 +21,7 @@ pub struct Stack {
     node: UINode,
 }
 
-/// A one-pixel rule in the theme's border colour.
+/// A one-pixel rule in the theme's divider colour.
 pub struct Divider {
     node: UINode,
     material: UIMaterial,
@@ -69,6 +69,15 @@ impl UITheme {
         .gap(self.spacing_sm)
     }
 
+    /// The full-window dim behind a modal dialog, centring its children in a column.
+    pub fn scrim(&self) -> Surface {
+        self.surface_of(self.scrim, 0.0)
+            .size(UIValue::Percent(100.0), UIValue::Percent(100.0))
+            .column()
+            .align_items(AlignItems::Center)
+            .justify(AlignContent::Center)
+    }
+
     /// A horizontal rule.
     ///
     /// [`Divider::vertical`] turns it on its side.
@@ -78,7 +87,7 @@ impl UITheme {
                 .with_height(UIValue::Px(1.0))
                 .with_flex_shrink(0.0)
                 .with_align_self(AlignItems::Stretch),
-            material: UIMaterial::flat(self.border),
+            material: UIMaterial::flat(self.divider),
         }
     }
 
