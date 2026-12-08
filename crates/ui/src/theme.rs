@@ -62,6 +62,8 @@ pub struct UITheme {
     pub row_height: f32,
     /// The height of a button or field, in logical pixels.
     pub control_height: f32,
+    /// Gap between dock cards and the splitter's hit size, in logical pixels.
+    pub dock_gap: f32,
     /// The small corner radius, in logical pixels.
     pub radius_sm: f32,
     /// The medium corner radius, in logical pixels.
@@ -213,6 +215,7 @@ impl UITheme {
             spacing_lg: 18.0,
             row_height: 26.0,
             control_height: 28.0,
+            dock_gap: 8.0,
             radius_sm: 4.0,
             radius_md: 8.0,
             radius_lg: 14.0,

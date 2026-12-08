@@ -20,9 +20,6 @@ use crate::{
     transform::UIValue,
 };
 
-/// The width of a [`UISplitter`]'s hit area across its axis, in logical pixels.
-pub const SPLITTER_HIT_SIZE: f32 = 8.0;
-
 /// A draggable gap between two siblings that reports drags along its axis.
 ///
 /// It moves nothing itself: its owner listens for [`UISplitterDragged`] and decides

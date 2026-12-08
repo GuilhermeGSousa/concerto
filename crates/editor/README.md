@@ -664,13 +664,14 @@ exactly the space the panels leave. A panel declares its region in its
 Each panel in `Left`, `Right` and `Bottom` is a card, `dock::card`: the
 theme's panel with its large corner radius and a faint outline, on the opaque
 canvas backdrop. The viewport's picture has the same corners. The cards stand
-8 px apart and 8 px from the window's left and right edges; the top bar and
-the status line have no fill of their own. A tab's hosts are cards too, and
-two cards in one side region stand 8 px apart. The Play button on the Scene
-tab is a pill filled with the accent that shows `play` and "Play"; while the
-game runs it is outlined in the error colour and shows `stop` and "Stop".
-Beside it, while the game plays, stand a "Pause" button, which reads "Resume"
-while the game is paused, and a "Step" button, enabled while it is paused.
+the theme's `dock_gap` (8 px) apart and as far from the window's left and
+right edges; the top bar and the status line have no fill of their own. A
+tab's hosts are cards too, and two cards in one side region stand `dock_gap`
+apart. The Play button on the Scene tab is a pill filled with the accent that
+shows `play` and "Play"; while the game runs it is outlined in the error
+colour and shows `stop` and "Stop". Beside it, while the game plays, stand a
+"Pause" button, which reads "Resume" while the game is paused, and a "Step"
+button, enabled while it is paused.
 
 Four splitters resize the panels: between `Left` and `Centre`, between
 `Centre` and `Right`, above the `Bottom` strip, and, on a tab with a bottom

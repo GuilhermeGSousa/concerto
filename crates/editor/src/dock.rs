@@ -19,7 +19,7 @@ use concerto_ui::{
     interaction::Interactable,
     node::{UINode, UIRect},
     scroll::UISplitAxis,
-    splitter::{SPLITTER_HIT_SIZE, UISplitterDragged},
+    splitter::UISplitterDragged,
     theme::UITheme,
     transform::UIValue,
 };
@@ -250,7 +250,6 @@ const TOP: f32 = 34.0;
 /// Height of the top bar.
 pub const TOP_STRIP: f32 = 40.0;
 const STATUS: f32 = 28.0;
-const GAP: f32 = SPLITTER_HIT_SIZE;
 
 impl EditorLayout {
     /// The stored size of `panel`.
@@ -272,9 +271,10 @@ impl EditorLayout {
         }
     }
 
-    /// The sizes shown in a window of `window` logical pixels: the stored ones, or smaller where they do not fit.
-    pub fn shown(&self, states: &PanelStates, window: Vec2) -> EditorLayout {
-        let room = states.row_room(window);
+    /// The sizes shown in a window of `window` logical pixels with cards `gap` apart: the stored ones, or smaller where
+    /// they do not fit.
+    pub fn shown(&self, states: &PanelStates, window: Vec2, gap: f32) -> EditorLayout {
+        let room = states.row_room(window, gap);
         let mut shown = *self;
         if states.right == PanelState::Sized {
             let left = sized(states.left, self.left);
@@ -284,15 +284,24 @@ impl EditorLayout {
             let right = sized(states.right, shown.right);
             shown.left = self.left.min(room - right).max(LEFT_MIN);
         }
-        shown.bottom = self.bottom.min(column_room(window)).max(BOTTOM_MIN);
-        shown.browser = self.browser.min(strip_room(window)).max(BROWSER_MIN);
+        shown.bottom = self.bottom.min(column_room(window, gap)).max(BOTTOM_MIN);
+        shown.browser = self.browser.min(strip_room(window, gap)).max(BROWSER_MIN);
         shown
     }
 
-    /// `size` held within what `panel` may take in a window of `window` logical pixels.
-    pub fn clamp(&self, panel: LayoutPanel, size: f32, states: &PanelStates, window: Vec2) -> f32 {
-        let shown = self.shown(states, window);
-        let room = states.row_room(window);
+    /// `size` held within what `panel` may take in a window of `window` logical pixels with cards `gap` apart.
+    ///
+    /// Pass the theme's [`dock_gap`](UITheme::dock_gap), the gap the dock is built with.
+    pub fn clamp(
+        &self,
+        panel: LayoutPanel,
+        size: f32,
+        states: &PanelStates,
+        window: Vec2,
+        gap: f32,
+    ) -> f32 {
+        let shown = self.shown(states, window, gap);
+        let room = states.row_room(window, gap);
         let range = match panel {
             LayoutPanel::Left => Range {
                 min: LEFT_MIN,
@@ -304,11 +313,11 @@ impl EditorLayout {
             },
             LayoutPanel::Bottom => Range {
                 min: BOTTOM_MIN,
-                max: column_room(window),
+                max: column_room(window, gap),
             },
             LayoutPanel::Browser => Range {
                 min: BROWSER_MIN,
-                max: strip_room(window),
+                max: strip_room(window, gap),
             },
         };
         size.min(range.max).max(range.min)
@@ -329,27 +338,27 @@ fn sized(state: PanelState, size: f32) -> f32 {
 }
 
 impl PanelStates {
-    fn row_room(&self, window: Vec2) -> f32 {
+    fn row_room(&self, window: Vec2, gap: f32) -> f32 {
         let splitters = [self.left, self.right]
             .into_iter()
             .filter(|state| *state == PanelState::Sized)
             .count() as f32
-            * GAP;
+            * gap;
         let rest = if self.right == PanelState::Fill {
             RIGHT_MIN
         } else {
             CENTRE_MIN_WIDTH
         };
-        window.x - GAP * 2.0 - splitters - rest
+        window.x - gap * 2.0 - splitters - rest
     }
 }
 
-fn column_room(window: Vec2) -> f32 {
-    window.y - TOP_STRIP - STATUS - GAP - CENTRE_MIN_HEIGHT
+fn column_room(window: Vec2, gap: f32) -> f32 {
+    window.y - TOP_STRIP - STATUS - gap - CENTRE_MIN_HEIGHT
 }
 
-fn strip_room(window: Vec2) -> f32 {
-    window.x - GAP * 3.0 - BOTTOM_HOST_MIN
+fn strip_room(window: Vec2, gap: f32) -> f32 {
+    window.x - gap * 3.0 - BOTTOM_HOST_MIN
 }
 
 /// Sets the stored size of a panel, clamped to what the window allows; ignored for a panel that is hidden or filling.
@@ -368,12 +377,13 @@ fn resize_panel(
     mut layout: ResMut<EditorLayout>,
     states: Res<PanelStates>,
     window: Res<Window>,
+    theme: Res<UITheme>,
 ) {
     let ResizePanel { panel, size } = *on.signal();
     if states.of(panel) != PanelState::Sized {
         return;
     }
-    let size = layout.clamp(panel, size, &states, window.logical_size());
+    let size = layout.clamp(panel, size, &states, window.logical_size(), theme.dock_gap);
     if layout.size(panel) != size {
         layout.set(panel, size);
     }
@@ -395,8 +405,11 @@ fn drag_panel(panel: LayoutPanel) -> Listener<UISplitterDragged> {
            layout: Res<EditorLayout>,
            states: Res<PanelStates>,
            window: Res<Window>,
+           theme: Res<UITheme>,
            mut cmd: CommandQueue| {
-        let shown = layout.shown(&states, window.logical_size()).size(panel);
+        let shown = layout
+            .shown(&states, window.logical_size(), theme.dock_gap)
+            .size(panel);
         let delta = on.signal().delta;
         let size = match panel {
             LayoutPanel::Left | LayoutPanel::Browser => shown + delta,
@@ -412,12 +425,13 @@ pub(crate) fn apply_layout(
     layout: Res<EditorLayout>,
     states: Res<PanelStates>,
     window: Res<Window>,
+    theme: Res<UITheme>,
     mut parts: Query<(&LayoutPart, &mut UINode)>,
 ) {
     if !(layout.is_changed() || states.is_changed() || window.is_changed()) {
         return;
     }
-    let shown = layout.shown(&states, window.logical_size());
+    let shown = layout.shown(&states, window.logical_size(), theme.dock_gap);
     for (part, mut node) in parts.iter_mut() {
         let panel = match *part {
             LayoutPart::Splitter(panel) => {
@@ -486,7 +500,7 @@ fn build_dock(
                 .with_flex_grow(1.0)
                 .with_min_height(UIValue::Px(0.0))
                 .with_flex_direction(FlexDirection::Column)
-                .with_padding(UIRect::axes(0.0, GAP))
+                .with_padding(UIRect::axes(0.0, theme.dock_gap))
                 .clipped(),
         )
         .entity();
@@ -526,7 +540,7 @@ fn build_dock(
         UINode::default()
             .with_flex_shrink(0.0)
             .with_flex_direction(FlexDirection::Column)
-            .with_gap(Vec2::new(0.0, GAP))
+            .with_gap(Vec2::new(0.0, theme.dock_gap))
             .clipped()
     };
     let left = cmd
@@ -706,6 +720,7 @@ mod tests {
             let mut world = World::new();
             world.insert_resource(case.window.window());
             world.insert_resource(EditorLayout::default());
+            world.insert_resource(UITheme::default());
             world.insert_resource(PanelStates {
                 browser: case.browser,
                 ..Default::default()
@@ -743,6 +758,7 @@ mod tests {
             .window(),
         );
         world.insert_resource(EditorLayout::default());
+        world.insert_resource(UITheme::default());
         world.insert_resource(PanelStates::default());
         world.add_listener(resize_panel);
         world.trigger(ResizePanel {
@@ -751,7 +767,7 @@ mod tests {
         });
         let stored = *world.get_resource::<EditorLayout>().unwrap();
         let window = world.get_resource::<Window>().unwrap().logical_size();
-        let shown = stored.shown(&PanelStates::default(), window);
+        let shown = stored.shown(&PanelStates::default(), window, UITheme::default().dock_gap);
         assert_eq!(shown.left, 228.0);
         assert_eq!(shown.right, 220.0);
         assert_eq!(stored.left, 260.0);

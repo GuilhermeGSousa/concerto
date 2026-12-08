@@ -14,7 +14,7 @@ use crate::{
     node::{AlignContent, AlignItems, FlexDirection, UINode, UIRect},
     scroll::UISplitAxis,
     slider::{UISlider, UISliderChanged, drag_slider, press_slider},
-    splitter::{SPLITTER_HIT_SIZE, UISplitter, UISplitterDragged, drag_splitter},
+    splitter::{UISplitter, UISplitterDragged, drag_splitter},
     text::UIText,
     theme::UITheme,
     transform::UIValue,
@@ -101,16 +101,16 @@ impl UITheme {
         }
     }
 
-    /// A splitter dragged along `axis`.
+    /// A splitter dragged along `axis`, [`dock_gap`](UITheme::dock_gap) across.
     ///
     /// A `Horizontal` splitter stands between columns, a `Vertical` one between rows.
     pub fn splitter(&self, axis: UISplitAxis) -> Splitter {
         let node = match axis {
             UISplitAxis::Horizontal => UINode::default()
-                .with_width(UIValue::Px(SPLITTER_HIT_SIZE))
+                .with_width(UIValue::Px(self.dock_gap))
                 .with_flex_direction(FlexDirection::Row),
             UISplitAxis::Vertical => UINode::default()
-                .with_height(UIValue::Px(SPLITTER_HIT_SIZE))
+                .with_height(UIValue::Px(self.dock_gap))
                 .with_flex_direction(FlexDirection::Column),
         };
         Splitter {
