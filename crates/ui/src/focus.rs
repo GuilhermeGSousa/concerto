@@ -322,6 +322,7 @@ mod tests {
     }
 
     struct Widgets {
+        root: Entity,
         field: Entity,
         list: Entity,
         rows: Vec<Entity>,
@@ -435,7 +436,12 @@ mod tests {
                         .is_some()
                 })
                 .collect();
-            Widgets { field, list, rows }
+            Widgets {
+                root,
+                field,
+                list,
+                rows,
+            }
         }
 
         fn frame(&mut self) {
@@ -503,7 +509,12 @@ mod tests {
     fn the_focus_ring_follows_the_keyboard_around_a_field_and_a_list_and_hides_when_it_cannot_be_drawn_whole()
      {
         let mut scene = FocusScene::new();
-        let Widgets { field, list, rows } = scene.spawn_widgets();
+        let Widgets {
+            root,
+            field,
+            list,
+            rows,
+        } = scene.spawn_widgets();
         let focus = scene
             .world
             .get_resource::<UITheme>()
@@ -559,6 +570,20 @@ mod tests {
         assert!(scene.drawn_ring().is_some());
 
         **scene.world.get_resource_mut::<FocusedWidget>().unwrap() = Some(field);
+        scene.settle();
+        assert!(scene.drawn_ring().is_some());
+        scene
+            .world
+            .get_component_for_entity_mut::<UINode>(root)
+            .unwrap()
+            .visible = false;
+        scene.settle();
+        assert_eq!(scene.drawn_ring(), None, "a field under a hidden parent");
+        scene
+            .world
+            .get_component_for_entity_mut::<UINode>(root)
+            .unwrap()
+            .visible = true;
         scene.settle();
         assert!(scene.drawn_ring().is_some());
         scene.world.despawn(field);
