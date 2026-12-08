@@ -28,9 +28,9 @@ struct VertexOutput {
 @group(0) @binding(6) var<uniform> gradient_params: vec4<f32>;
 @group(0) @binding(7) var<uniform> gradient_color: vec4<f32>;
 
-@group(0) @binding(8) var<uniform> curve_start: vec4<f32>;
-@group(0) @binding(9) var<uniform> curve_end: vec4<f32>;
-@group(0) @binding(10) var<uniform> curve_params: vec4<f32>;
+@group(0) @binding(8) var<uniform> shape_a: vec4<f32>;
+@group(0) @binding(9) var<uniform> shape_b: vec4<f32>;
+@group(0) @binding(10) var<uniform> shape_c: vec4<f32>;
 
 const CURVE_STEPS: i32 = 24;
 
@@ -84,20 +84,20 @@ fn segment_distance(point: vec2<f32>, start: vec2<f32>, end: vec2<f32>) -> f32 {
 
 fn cubic_point(t: f32) -> vec2<f32> {
     let rest = 1.0 - t;
-    return curve_start.xy * (rest * rest * rest)
-        + curve_start.zw * (3.0 * rest * rest * t)
-        + curve_end.xy * (3.0 * rest * t * t)
-        + curve_end.zw * (t * t * t);
+    return shape_a.xy * (rest * rest * rest)
+        + shape_a.zw * (3.0 * rest * rest * t)
+        + shape_b.xy * (3.0 * rest * t * t)
+        + shape_b.zw * (t * t * t);
 }
 
 fn end_direction() -> vec2<f32> {
-    let to = curve_end.zw;
-    var run = to - curve_end.xy;
+    let to = shape_b.zw;
+    var run = to - shape_b.xy;
     if dot(run, run) < 1e-6 {
-        run = to - curve_start.zw;
+        run = to - shape_a.zw;
     }
     if dot(run, run) < 1e-6 {
-        run = to - curve_start.xy;
+        run = to - shape_a.xy;
     }
     if dot(run, run) < 1e-6 {
         return vec2<f32>(1.0, 0.0);
@@ -116,16 +116,16 @@ fn triangle(point: vec2<f32>, a: vec2<f32>, b: vec2<f32>, c: vec2<f32>) -> f32 {
 
 fn curve_coverage(point: vec2<f32>) -> f32 {
     var nearest = 1e9;
-    var previous = curve_start.xy;
+    var previous = shape_a.xy;
     for (var step = 1; step <= CURVE_STEPS; step++) {
         let next = cubic_point(f32(step) / f32(CURVE_STEPS));
         nearest = min(nearest, segment_distance(point, previous, next));
         previous = next;
     }
-    var coverage = 1.0 - smoothstep(-0.5, 0.5, nearest - curve_params.x * 0.5);
-    let arrow = curve_params.y;
+    var coverage = 1.0 - smoothstep(-0.5, 0.5, nearest - shape_c.x * 0.5);
+    let arrow = shape_c.y;
     if arrow > 0.0 {
-        let tip = curve_end.zw;
+        let tip = shape_b.zw;
         let direction = end_direction();
         let base = tip - direction * arrow;
         if dot(point - base, direction) > 0.0 {
@@ -138,12 +138,39 @@ fn curve_coverage(point: vec2<f32>) -> f32 {
     return coverage;
 }
 
+fn grid_lines(point: vec2<f32>, spacing: f32, width: f32) -> f32 {
+    let away = abs(point - spacing * round(point / spacing));
+    return 1.0 - smoothstep(-0.5, 0.5, min(away.x, away.y) - width * 0.5);
+}
+
+fn grid_color(point: vec2<f32>) -> vec4<f32> {
+    let spacing = max(shape_a.x, 1e-3);
+    let local = point - shape_a.yz;
+    let width = shape_b.x;
+    let detail = smoothstep(6.0, 12.0, spacing);
+    let major_color = mix(color, shape_c, detail);
+    let major = major_color.a * grid_lines(local, spacing * shape_a.w, width);
+    let minor = color.a * grid_lines(local, spacing, width) * detail;
+    let alpha = major + minor * (1.0 - major);
+    if alpha <= 0.0 {
+        return vec4<f32>(0.0);
+    }
+    let rgb = (major_color.rgb * major + color.rgb * minor * (1.0 - major)) / alpha;
+    return vec4<f32>(rgb, alpha);
+}
+
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let border_w = border_params.x;
     let node_w = border_params.y;
     let node_h = border_params.z;
 
+    if flags.w > 1.5 {
+        if node_w <= 0.0 || node_h <= 0.0 {
+            return vec4<f32>(0.0);
+        }
+        return grid_color(in.uv * vec2<f32>(node_w, node_h));
+    }
     if flags.w > 0.5 {
         if node_w <= 0.0 || node_h <= 0.0 {
             return vec4<f32>(0.0);

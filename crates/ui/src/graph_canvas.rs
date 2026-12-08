@@ -9,7 +9,7 @@ use crate::{
     interaction::{
         HoveredNode, Interactable, UIClick, UIDoubleClick, UIDrag, UIPointerDown, UIPointerUp,
     },
-    material::{UIMaterial, UIShape},
+    material::{UIGrid, UIMaterial, UIShape},
     node::{
         AlignContent, AlignItems, FlexDirection, Position, UIBox, UIInset, UILayout, UINode, UIRect,
     },
@@ -61,6 +61,9 @@ const OPENS_OFFSET: f32 = 4.0;
 const ZOOM_STEPS: [f32; 6] = [0.25, 0.5, 0.75, 1.0, 1.5, 2.0];
 const UNZOOMED_STEP: usize = 3;
 const READOUT_ZOOM: f32 = 0.5;
+const GRID_SPACING: f32 = 16.0;
+const GRID_MINOR_ALPHA: f32 = 0.18;
+const GRID_MAJOR_ALPHA: f32 = 0.35;
 
 define_action!(
     /// Delete what the canvas under the pointer, or with focus, has selected.
@@ -453,6 +456,7 @@ pub enum CanvasSet {
 #[derive(Component)]
 struct CanvasParts {
     surface: Entity,
+    grid: Entity,
     content: Entity,
     items: Entity,
     preview: Entity,
@@ -506,6 +510,14 @@ struct CanvasView {
 }
 
 impl CanvasView {
+    fn grid(&self, theme: &UITheme) -> UIGrid {
+        UIGrid::new(
+            GRID_SPACING * self.zoom.scale(),
+            faded(theme.border, GRID_MAJOR_ALPHA),
+        )
+        .with_origin(self.offset)
+    }
+
     fn zoom_about(&mut self, travel: f32, pointer: Vec2) {
         self.wheel += travel;
         let notches = (self.wheel / WHEEL_LINE).trunc();
@@ -633,10 +645,10 @@ struct LinkPaint {
     label: Color,
 }
 
-fn dimmed(color: Color) -> Color {
+fn faded(color: Color, by: f32) -> Color {
     let linear = color.to_linear();
     Color::LinearRgba(LinearRgba {
-        a: linear.a * DIMMED_ALPHA,
+        a: linear.a * by,
         ..linear
     })
 }
@@ -668,8 +680,8 @@ impl GraphCanvas {
         let line = mark_color(link.emphasis, selected, theme).unwrap_or(base);
         if dim {
             LinkPaint {
-                line: dimmed(line),
-                label: dimmed(base),
+                line: faded(line, DIMMED_ALPHA),
+                label: faded(base, DIMMED_ALPHA),
             }
         } else {
             LinkPaint { line, label: base }
@@ -968,6 +980,22 @@ fn setup_canvas(
             click_surface(canvas),
             double_click_surface(canvas),
         ));
+        let grid = surface
+            .spawn_child((
+                UINode::default()
+                    .with_position(Position::Absolute)
+                    .with_inset(UIInset {
+                        left: UIValue::Px(0.0),
+                        top: UIValue::Px(0.0),
+                        right: UIValue::Px(0.0),
+                        bottom: UIValue::Px(0.0),
+                    }),
+                UIMaterial::grid(
+                    faded(theme.border, GRID_MINOR_ALPHA),
+                    CanvasView::default().grid(&theme),
+                ),
+            ))
+            .entity();
         let mut content = surface.spawn_child(at_box(UIBox::default()));
         let items = content.spawn_child(at_box(UIBox::default())).entity();
         let preview = content
@@ -988,6 +1016,7 @@ fn setup_canvas(
         root.insert((
             CanvasParts {
                 surface,
+                grid,
                 content,
                 items,
                 preview,
@@ -1328,6 +1357,8 @@ fn sync_canvas_view(
     mut canvases: Query<(&CanvasParts, &CanvasBuilt, &mut CanvasView)>,
     layouts: Query<&UILayout>,
     mut nodes: Query<&mut UINode>,
+    mut materials: Query<&mut UIMaterial>,
+    theme: Res<UITheme>,
 ) {
     for (parts, built, mut view) in canvases.iter_mut() {
         if let (Some(framing), Some(surface)) = (view.framing, layouts.get_entity(parts.surface))
@@ -1359,6 +1390,12 @@ fn sync_canvas_view(
             };
             if content.inset != inset {
                 content.inset = inset;
+            }
+        }
+        if let Some(mut material) = materials.get_entity_mut(parts.grid) {
+            let shape = UIShape::Grid(view.grid(&theme));
+            if material.shape != shape {
+                material.shape = shape;
             }
         }
     }
@@ -1737,6 +1774,18 @@ mod tests {
                 .get_component_for_entity::<CanvasView>(self.canvas)
                 .unwrap()
                 .offset
+        }
+
+        fn grid(&self) -> UIGrid {
+            match self
+                .world
+                .get_component_for_entity::<UIMaterial>(self.parts().grid)
+                .unwrap()
+                .shape
+            {
+                UIShape::Grid(grid) => grid,
+                shape => panic!("the canvas's grid draws {shape:?}"),
+            }
         }
 
         fn zoom(&self) -> f32 {
@@ -2179,6 +2228,8 @@ mod tests {
         f.frame();
 
         assert_eq!(f.offset(), pan);
+        assert_eq!(f.grid().origin, pan);
+        assert_eq!(f.grid().spacing, GRID_SPACING);
         f.click(centre(blend.rect), MouseButton::Right);
         let menu = *f.heard().menus.last().unwrap();
         assert_eq!(menu.on, CanvasPart::Node(BLEND));
@@ -2224,6 +2275,8 @@ mod tests {
         assert_eq!(f.zoom(), 0.75);
         f.ctrl_wheel(-1.0, pointer);
         assert_eq!(f.zoom(), 0.5);
+        assert_eq!(f.grid().spacing, GRID_SPACING * 0.5);
+        assert_eq!(f.grid().origin, f.offset());
         assert_eq!(f.placed(), unzoomed);
         assert!(f.on_screen(centre(blend.rect)).distance(pointer) < 0.01);
         let frame = f.built().nodes[2].frame;

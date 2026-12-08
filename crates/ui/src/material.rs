@@ -9,6 +9,8 @@ use crate::{node::UIBox, vertex::UIVertex};
 
 const CURVE_STEPS: usize = 24;
 const CURVE_WIDTH: f32 = 2.0;
+const GRID_WIDTH: f32 = 1.0;
+const GRID_MAJOR_EVERY: u32 = 8;
 
 /// What a [`UIMaterial`] draws inside its node.
 #[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -18,6 +20,63 @@ pub enum UIShape {
     Box,
     /// A stroked curve, in `color`, with the box's other settings ignored.
     Curve(UICurve),
+    /// The lines of a square grid over the whole node, the minor ones in `color`, with the box's
+    /// other settings ignored.
+    Grid(UIGrid),
+}
+
+/// The lines of a square grid, the shape [`UIShape::Grid`] draws.
+///
+/// Lines run both ways, `spacing` logical pixels apart, and one of each passes through `origin`,
+/// in logical pixels from the top left of the node. Every `major_every`th line, counted from the
+/// ones through `origin`, is a major line in `major_color`; the rest are minor lines in the
+/// material's colour. As `spacing` falls from 12 to 6 logical pixels the minor lines fade out and
+/// the major lines take on the minor lines' colour, so a grid zoomed far out keeps the weight of a
+/// minor grid.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct UIGrid {
+    /// The distance between neighbouring lines, in logical pixels.
+    pub spacing: f32,
+    /// A point both a horizontal and a vertical major line pass through.
+    pub origin: Vec2,
+    /// How many spaces apart the major lines are; 1 makes every line major.
+    pub major_every: u32,
+    /// The colour of the major lines.
+    pub major_color: Color,
+    /// The width of every line, in logical pixels.
+    pub width: f32,
+}
+
+impl UIGrid {
+    /// A grid of 1 px lines `spacing` apart through the node's top left, every 8th a major line in
+    /// `major_color`.
+    pub fn new(spacing: f32, major_color: Color) -> Self {
+        Self {
+            spacing,
+            origin: Vec2::ZERO,
+            major_every: GRID_MAJOR_EVERY,
+            major_color,
+            width: GRID_WIDTH,
+        }
+    }
+
+    /// Moves the grid so that major lines pass through `origin`.
+    pub fn with_origin(mut self, origin: Vec2) -> Self {
+        self.origin = origin;
+        self
+    }
+
+    /// Makes every `every`th line a major line.
+    pub fn with_major_every(mut self, every: u32) -> Self {
+        self.major_every = every;
+        self
+    }
+
+    /// Sets the width of every line, in logical pixels.
+    pub fn with_width(mut self, width: f32) -> Self {
+        self.width = width;
+        self
+    }
 }
 
 /// A stroked cubic Bézier, the shape [`UIShape::Curve`] draws.
@@ -270,25 +329,25 @@ pub struct UIMaterial {
     /// Its alpha still comes from `color`.
     pub gradient: UIGradient,
 
-    /// GPU-side curve points, managed by the engine.
+    /// GPU-side shape data, managed by the engine.
     ///
     /// Do not set it; set [`shape`](Self::shape) instead.
     #[uniform(8)]
-    pub curve_start: [f32; 4],
+    pub shape_a: [f32; 4],
 
-    /// GPU-side curve points, managed by the engine.
+    /// GPU-side shape data, managed by the engine.
     ///
     /// Do not set it; set [`shape`](Self::shape) instead.
     #[uniform(9)]
-    pub curve_end: [f32; 4],
+    pub shape_b: [f32; 4],
 
-    /// GPU-side curve stroke, managed by the engine.
+    /// GPU-side shape data, managed by the engine.
     ///
     /// Do not set it; set [`shape`](Self::shape) instead.
     #[uniform(10)]
-    pub curve_params: [f32; 4],
+    pub shape_c: [f32; 4],
 
-    /// What the material draws: the node's box, or a curve inside it.
+    /// What the material draws: the node's box, a curve inside it, or a grid over it.
     pub shape: UIShape,
 }
 
@@ -309,9 +368,9 @@ impl UIMaterial {
             gradient_color: [0.0; 4],
             rotation: 0.0,
             gradient: UIGradient::None,
-            curve_start: [0.0; 4],
-            curve_end: [0.0; 4],
-            curve_params: [0.0; 4],
+            shape_a: [0.0; 4],
+            shape_b: [0.0; 4],
+            shape_c: [0.0; 4],
             shape: UIShape::Box,
         }
     }
@@ -320,6 +379,14 @@ impl UIMaterial {
     pub fn curve(color: Color, curve: UICurve) -> Self {
         Self {
             shape: UIShape::Curve(curve),
+            ..Self::flat(color)
+        }
+    }
+
+    /// A grid's lines over the whole node, the minor ones in `color`.
+    pub fn grid(color: Color, grid: UIGrid) -> Self {
+        Self {
+            shape: UIShape::Grid(grid),
             ..Self::flat(color)
         }
     }
@@ -338,9 +405,9 @@ impl UIMaterial {
             gradient_color: [0.0; 4],
             rotation: 0.0,
             gradient: UIGradient::None,
-            curve_start: [0.0; 4],
-            curve_end: [0.0; 4],
-            curve_params: [0.0; 4],
+            shape_a: [0.0; 4],
+            shape_b: [0.0; 4],
+            shape_c: [0.0; 4],
             shape: UIShape::Box,
         }
     }
