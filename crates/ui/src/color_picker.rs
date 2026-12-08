@@ -196,21 +196,6 @@ fn shown_of(color: Color) -> (Shown, Space) {
     }
 }
 
-fn format_hex(srgb: Srgba) -> String {
-    let byte = |channel: f32| (channel.clamp(0.0, 1.0) * 255.0).round() as u8;
-    let rgb = format!(
-        "#{:02X}{:02X}{:02X}",
-        byte(srgb.r),
-        byte(srgb.g),
-        byte(srgb.b)
-    );
-    if srgb.a == 1.0 {
-        rgb
-    } else {
-        format!("{rgb}{:02X}", byte(srgb.a))
-    }
-}
-
 fn parse_hex(text: &str) -> Option<Srgba> {
     let digits = text.strip_prefix('#').unwrap_or(text);
     if !matches!(digits.len(), 6 | 8) || !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
@@ -699,7 +684,7 @@ impl Shown {
 impl FieldKind {
     fn text(self, shown: Shown) -> String {
         match self {
-            FieldKind::Hex => format_hex(shown.srgb()),
+            FieldKind::Hex => shown.srgb().to_hex(),
             FieldKind::Intensity => format_intensity(shown.intensity),
         }
     }
@@ -1082,11 +1067,7 @@ mod tests {
     }
 
     #[test]
-    fn hex_formats_rgb_or_rgba_and_parses_six_or_eight_digits() {
-        assert_eq!(format_hex(Srgba::new(1.0, 0.5, 0.0, 1.0)), "#FF8000");
-        assert_eq!(format_hex(Srgba::new(1.0, 0.5, 0.0, 0.5)), "#FF800080");
-        assert_eq!(format_hex(Srgba::new(1.0, 0.5, 0.0, 0.999)), "#FF8000FF");
-
+    fn hex_parses_six_or_eight_digits() {
         {
             let orange = Srgba::from_bytes(0xff, 0x80, 0x00, 0xff);
             assert_eq!(parse_hex("#FF8000"), Some(orange));
