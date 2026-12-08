@@ -5,7 +5,6 @@ use concerto_app::{
     App, Plugin,
     schedule_groups::{Startup, Update},
 };
-use concerto_color::Color;
 use concerto_ecs::{
     Component, Entity, Query, Res, ResMut, Resource,
     command::CommandQueue,
@@ -382,10 +381,7 @@ fn resize_panel(
 
 /// A region's card: the theme's panel, outlined so it reads on the backdrop.
 pub fn card(theme: &UITheme) -> Surface {
-    let border = theme.border.to_srgba();
-    theme
-        .panel()
-        .border(Color::srgba(border.r, border.g, border.b, 0.55), 1.0)
+    theme.panel().border(theme.border_card, 1.0)
 }
 
 #[derive(Component, Clone, Copy)]

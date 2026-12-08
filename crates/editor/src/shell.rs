@@ -179,7 +179,7 @@ fn refresh_chrome(
                 let lowered = chatter.to_lowercase();
                 let warning = lowered.contains("fail") || lowered.contains("error");
                 let color = if warning {
-                    theme.accent
+                    theme.warning
                 } else {
                     theme.text_muted
                 };

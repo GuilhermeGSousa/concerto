@@ -225,7 +225,7 @@ impl PlayLook {
             },
             Some(PlayState::Editing) | None => PlayLook {
                 glyph: glyph::PLAY,
-                ink: theme.canvas,
+                ink: theme.on_accent,
                 border: theme.accent,
                 style: UIInteractionStyle {
                     normal: theme.accent,
