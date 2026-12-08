@@ -90,6 +90,11 @@ inside the edge, and sending `FrameCanvasGraph` shows the whole graph, centred
 along an axis it fits and from its start along one it does not; both wait until
 the canvas has been laid out.
 
+Behind the content the canvas draws a faint grid that pans and zooms with it:
+minor lines 16 px of content apart and a stronger line every eighth. Zoomed
+out until the minor lines would crowd, they fade and the stronger lines take
+their place.
+
 A canvas does not zoom unless it is built `with_zoom()`. One that is has a
 zoom the widget owns, one of the steps 0.25, 0.5, 0.75, 1, 1.5 and 2, starting
 at 1. Ctrl with the wheel over it steps the zoom, one step for each line of

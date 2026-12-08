@@ -876,7 +876,7 @@ impl FromWorld for WatchedMaterials {
 #[derive(Component)]
 pub(crate) struct RenderUIMaterial {
     pub(crate) material_bind_group: wgpu::BindGroup,
-    signature: [u32; 27],
+    signature: [u32; 39],
 }
 
 struct TreeSync {
@@ -1751,7 +1751,7 @@ pub(crate) fn sync_material_params(
         if material.gradient_color != gradient_color {
             material.gradient_color = gradient_color;
         }
-        let (shape, curve_start, curve_end, curve_params) = match material.shape {
+        let (shape, shape_a, shape_b, shape_c) = match material.shape {
             UIShape::Box => (0.0, [0.0; 4], [0.0; 4], [0.0; 4]),
             UIShape::Curve(curve) => (
                 1.0,
@@ -1764,18 +1764,29 @@ pub(crate) fn sync_material_params(
                 [curve.to_handle.x, curve.to_handle.y, curve.to.x, curve.to.y],
                 [curve.width, curve.arrow.unwrap_or(0.0), 0.0, 0.0],
             ),
+            UIShape::Grid(grid) => (
+                2.0,
+                [
+                    grid.spacing,
+                    grid.origin.x,
+                    grid.origin.y,
+                    grid.major_every.max(1) as f32,
+                ],
+                [grid.width, 0.0, 0.0, 0.0],
+                grid.major_color.to_linear().to_array(),
+            ),
         };
         if material.flags[3] != shape {
             material.flags[3] = shape;
         }
-        if material.curve_start != curve_start {
-            material.curve_start = curve_start;
+        if material.shape_a != shape_a {
+            material.shape_a = shape_a;
         }
-        if material.curve_end != curve_end {
-            material.curve_end = curve_end;
+        if material.shape_b != shape_b {
+            material.shape_b = shape_b;
         }
-        if material.curve_params != curve_params {
-            material.curve_params = curve_params;
+        if material.shape_c != shape_c {
+            material.shape_c = shape_c;
         }
     }
 }
@@ -1932,49 +1943,35 @@ pub(crate) fn extract_ui_materials(
 fn material_signature(
     material: &UIMaterial,
     render_textures: &RenderAssets<RenderTexture>,
-) -> [u32; 27] {
-    let color = material.color.to_array();
-    let border = material.border_color.to_array();
-    let params = material.gradient_params;
-    let gradient = material.gradient_color;
-    [
-        color[0].to_bits(),
-        color[1].to_bits(),
-        color[2].to_bits(),
-        color[3].to_bits(),
-        border[0].to_bits(),
-        border[1].to_bits(),
-        border[2].to_bits(),
-        border[3].to_bits(),
-        material.border_params[0].to_bits(),
-        material.border_params[1].to_bits(),
-        material.border_params[2].to_bits(),
-        material.border_params[3].to_bits(),
-        material.border_width.to_bits(),
-        material.corner_radius.to_bits(),
-        material.flags[0].to_bits(),
-        material.flags[1].to_bits(),
-        material.flags[2].to_bits(),
-        material.flags[3].to_bits(),
-        params[0].to_bits(),
-        params[1].to_bits(),
-        params[2].to_bits(),
-        params[3].to_bits(),
-        gradient[0].to_bits(),
-        gradient[1].to_bits(),
-        gradient[2].to_bits(),
-        gradient[3].to_bits(),
-        material.texture.as_ref().map_or(0, |handle| {
-            use std::hash::{Hash, Hasher};
-            let mut hasher = std::collections::hash_map::DefaultHasher::new();
-            handle.id().hash(&mut hasher);
-            render_textures
-                .get(&handle.id())
-                .map(|texture| &texture.view)
-                .hash(&mut hasher);
-            hasher.finish() as u32
-        }),
-    ]
+) -> [u32; 39] {
+    let values = material
+        .color
+        .to_array()
+        .into_iter()
+        .chain(material.border_color.to_array())
+        .chain(material.border_params)
+        .chain([material.border_width, material.corner_radius])
+        .chain(material.flags)
+        .chain(material.gradient_params)
+        .chain(material.gradient_color)
+        .chain(material.shape_a)
+        .chain(material.shape_b)
+        .chain(material.shape_c);
+    let mut signature = [0; 39];
+    for (slot, value) in signature.iter_mut().zip(values) {
+        *slot = value.to_bits();
+    }
+    signature[38] = material.texture.as_ref().map_or(0, |handle| {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        handle.id().hash(&mut hasher);
+        render_textures
+            .get(&handle.id())
+            .map(|texture| &texture.view)
+            .hash(&mut hasher);
+        hasher.finish() as u32
+    });
+    signature
 }
 
 impl UINode {
