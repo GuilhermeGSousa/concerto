@@ -1233,6 +1233,9 @@ pub struct GraphCanvasPlugin;
 
 impl Plugin for GraphCanvasPlugin {
     fn build(&self, app: &mut App) {
+        if app.get_resource::<EditorMetrics>().is_none() {
+            app.insert_resource(EditorMetrics::default());
+        }
         app.insert_resource(KeyedCanvas::default())
             .add_system(Startup, bind_canvas_keys)
             .add_system(Update, canvas_shortcuts)

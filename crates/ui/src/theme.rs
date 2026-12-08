@@ -64,6 +64,10 @@ pub struct UITheme {
     pub control_height: f32,
     /// Gap between dock cards and the splitter's hit size, in logical pixels.
     pub dock_gap: f32,
+    /// Horizontal padding inside a picker button, in logical pixels.
+    pub picker_padding: f32,
+    /// Gap between a picker button's label and its caret, in logical pixels.
+    pub picker_gap: f32,
     /// The small corner radius, in logical pixels.
     pub radius_sm: f32,
     /// The medium corner radius, in logical pixels.
@@ -216,6 +220,8 @@ impl UITheme {
             row_height: 26.0,
             control_height: 28.0,
             dock_gap: 8.0,
+            picker_padding: 8.0,
+            picker_gap: 6.0,
             radius_sm: 4.0,
             radius_md: 8.0,
             radius_lg: 14.0,

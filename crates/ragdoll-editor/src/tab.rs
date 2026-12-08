@@ -1090,6 +1090,9 @@ pub(crate) struct RagdollTabPlugin;
 
 impl Plugin for RagdollTabPlugin {
     fn build(&self, app: &mut App) {
+        if app.get_resource::<EditorMetrics>().is_none() {
+            app.insert_resource(EditorMetrics::default());
+        }
         app.register_asset_icon(Ragdoll::name(), glyph::BONE);
         app.register_creatable_asset_editor::<Ragdoll, RagdollEditor>()
             .expect("the editor's App holds the asset-editor registry")

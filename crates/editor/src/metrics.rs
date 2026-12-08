@@ -8,10 +8,6 @@ pub struct EditorMetrics {
     pub tab_height: f32,
     /// Height of a pill button, such as a scene tab's Play, Pause and Step.
     pub pill_height: f32,
-    /// Horizontal padding inside a picker button.
-    pub picker_padding: f32,
-    /// Gap between a picker button's label and its caret.
-    pub picker_gap: f32,
     /// Width of every picker menu.
     pub picker_menu_width: f32,
     /// Width of every node box on a graph canvas.
@@ -24,8 +20,6 @@ impl EditorMetrics {
         Self {
             tab_height: 30.0,
             pill_height: 24.0,
-            picker_padding: 8.0,
-            picker_gap: 6.0,
             picker_menu_width: 240.0,
             graph_node_width: 224.0,
         }

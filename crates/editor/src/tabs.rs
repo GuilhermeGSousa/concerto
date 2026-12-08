@@ -116,6 +116,9 @@ pub struct TabsPlugin;
 
 impl Plugin for TabsPlugin {
     fn build(&self, app: &mut App) {
+        if app.get_resource::<EditorMetrics>().is_none() {
+            app.insert_resource(EditorMetrics::default());
+        }
         if app.get_resource::<AssetIcons>().is_none() {
             app.insert_resource(AssetIcons::default());
         }

@@ -45,6 +45,9 @@ pub struct EntityPickerPlugin;
 
 impl Plugin for EntityPickerPlugin {
     fn build(&self, app: &mut App) {
+        if app.get_resource::<EditorMetrics>().is_none() {
+            app.insert_resource(EditorMetrics::default());
+        }
         app.add_system(LateUpdate, refresh_entity_picker_labels)
             .add_listener(forget_scene);
     }

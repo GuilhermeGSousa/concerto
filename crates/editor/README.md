@@ -677,8 +677,11 @@ The sizes of the editor's own elements, which the theme does not hold, are the
 `EditorMetrics` resource (`metrics` module), in logical pixels: `tab_height` 30,
 the tabs and their strip; `pill_height` 24, the Play, Pause and Step pills;
 `picker_menu_width` 240, every picker menu; and `graph_node_width` 224, a graph
-canvas's node box. It also holds `picker_padding` 8 and `picker_gap` 6, a
-picker button's padding and gap.
+canvas's node box. A picker button's padding and gap are the theme's
+`picker_padding` (8 px) and `picker_gap` (6 px); the inspector's variant picker
+uses the same button.
+Each plugin that reads `EditorMetrics` inserts the default when it is missing,
+so an `App` built from part of the editor gets these sizes too.
 
 Four splitters resize the panels: between `Left` and `Centre`, between
 `Centre` and `Right`, above the `Bottom` strip, and, on a tab with a bottom

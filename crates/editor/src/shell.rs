@@ -39,6 +39,9 @@ pub struct ShellPlugin;
 
 impl Plugin for ShellPlugin {
     fn build(&self, app: &mut App) {
+        if app.get_resource::<EditorMetrics>().is_none() {
+            app.insert_resource(EditorMetrics::default());
+        }
         app.add_panel(PanelDescriptor {
             id: BRAND_ID,
             title: "Concerto",

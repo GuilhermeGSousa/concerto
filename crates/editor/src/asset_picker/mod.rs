@@ -57,6 +57,9 @@ pub struct AssetPickerPlugin;
 
 impl Plugin for AssetPickerPlugin {
     fn build(&self, app: &mut App) {
+        if app.get_resource::<EditorMetrics>().is_none() {
+            app.insert_resource(EditorMetrics::default());
+        }
         app.add_system(LateUpdate, refresh_asset_picker_labels)
             .add_listener(forget_scene);
     }
@@ -161,9 +164,9 @@ pub fn picker_button(theme: &UITheme) -> Pressable {
         .bordered()
         .radius_sm()
         .row()
-        .gap(6.0)
+        .gap(theme.picker_gap)
         .height(UIValue::Px(theme.control_height))
-        .padding(UIRect::axes(0.0, 8.0))
+        .padding(UIRect::axes(0.0, theme.picker_padding))
         .grow()
         .shrink(1.0)
         .min_width(UIValue::Px(0.0))
