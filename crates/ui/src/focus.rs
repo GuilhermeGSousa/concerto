@@ -4,7 +4,7 @@ use concerto_ecs::{
     IntoSystemConfig,
     command::CommandQueue,
     component::Component,
-    entity::Entity,
+    entity::{Entity, hierarchy::ChildOf},
     events::{Event, event_reader::EventReader, event_writer::EventWriter},
     query::{
         Query,
@@ -150,9 +150,10 @@ pub(crate) struct FocusRingHost;
 /// Draws a 1px [`UITheme::focus`] ring just outside the focused widget while [`FocusVisible`]
 /// is on.
 ///
-/// The ring sits one layer above the widget, and hides while the widget is disabled, hidden or
-/// clipped by a scrolling ancestor, since it cannot be clipped with it. It follows the widget's
-/// layout one frame late. [`UIPlugin`](crate::plugin::UIPlugin) adds it.
+/// The ring sits one layer above the widget and is cut to the clip the widget inherits from its
+/// parent, so at a list's edge it lies on the row's own edge pixel. It hides while the widget is
+/// disabled, hidden or not wholly inside that clip, as when it is partly scrolled out. It follows
+/// the widget's layout one frame late. [`UIPlugin`](crate::plugin::UIPlugin) adds it.
 pub struct FocusRingPlugin;
 
 impl Plugin for FocusRingPlugin {
@@ -168,15 +169,21 @@ struct RingPlacement {
 }
 
 impl RingPlacement {
-    fn around(node: &UINode, layout: &UILayout, material: Option<&UIMaterial>) -> Option<Self> {
-        let rect = UIBox {
-            min: layout.rect.min - Vec2::ONE,
-            size: layout.rect.size + Vec2::splat(2.0),
+    fn around(
+        node: &UINode,
+        layout: &UILayout,
+        material: Option<&UIMaterial>,
+        clip: Option<UIBox>,
+    ) -> Option<Self> {
+        let own = layout.rect;
+        let grown = UIBox {
+            min: own.min - Vec2::ONE,
+            size: own.size + Vec2::splat(2.0),
         };
-        let clip = layout.clip_rect;
-        let inside = clip.min.cmple(rect.min).all() && rect.max().cmple(clip.max()).all();
-        (node.visible && inside).then(|| Self {
-            rect,
+        let inside = clip
+            .is_none_or(|clip| clip.min.cmple(own.min).all() && own.max().cmple(clip.max()).all());
+        (node.visible && layout.is_shown() && inside).then(|| Self {
+            rect: clip.map_or(grown, |clip| grown.intersection(clip)),
             radius: material.map_or(0.0, |material| material.corner_radius) + 1.0,
             layer: ((layout.paint_order >> 32) as i32).saturating_add(1),
         })
@@ -212,14 +219,20 @@ fn place_focus_ring(
             Without<FocusRingHost>,
         ),
     >,
+    parents: Query<&ChildOf>,
+    layouts: Query<&UILayout>,
     mut hosts: Query<&mut UINode, (With<FocusRingHost>, Without<FocusRing>)>,
     mut rings: Query<(&mut UINode, &mut UIMaterial), With<FocusRing>>,
     mut cmd: CommandQueue,
 ) {
-    let placement = (**focused)
-        .filter(|_| **visible)
-        .and_then(|entity| widgets.get_entity(entity))
-        .and_then(|(node, layout, material)| RingPlacement::around(node, layout, material));
+    let placement = (**focused).filter(|_| **visible).and_then(|entity| {
+        let (node, layout, material) = widgets.get_entity(entity)?;
+        let clip = parents
+            .get_entity(entity)
+            .and_then(|parent| layouts.get_entity(parent.parent()))
+            .map(|parent| parent.clip_rect);
+        RingPlacement::around(node, layout, material, clip)
+    });
     let mut hosted = false;
     for mut host in hosts.iter_mut() {
         hosted = true;
@@ -274,61 +287,166 @@ fn place_focus_ring(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::node::{UICulled, blank_culled_layouts};
+    use crate::{
+        anchor::UIPanelStack,
+        elements::prelude::*,
+        interaction::{HoveredNode, UIInputState},
+        items::{UIItem, keep_focus_on_shown_items, navigate_items, paint_items},
+        list::{UIList, update_lists},
+        node::{
+            AlignItems, FlexDirection, UILayoutDiagnostics, UILayoutEngine, UIRect, UITextMeasure,
+            compute_ui_nodes, install_layout_listeners,
+        },
+        scroll::{UIScrollArea, setup_scrollbars, sync_scroll_content},
+        text::fonts::UIFonts,
+        text_input::{
+            UITextInputCancelled, UITextInputChanged, UITextInputSubmitted, project_text_inputs,
+            setup_text_inputs, update_text_inputs,
+        },
+    };
     use concerto_color::LinearRgba;
-    use concerto_ecs::{IntoSystem, System, World, events::event_channel::EventChannel};
+    use concerto_ecs::{
+        IntoSetConfig, IntoSystem, Schedule, System, World,
+        entity::hierarchy::{ChildOf, Children},
+        events::event_channel::EventChannel,
+        system::{executor::single_thread::SingleThreadedExecutor, schedule::CompiledSchedule},
+    };
+    use concerto_window::{
+        clipboard::{ClipboardPasted, WindowClipboard},
+        plugin::Window,
+    };
 
     struct FocusScene {
         world: World,
-        systems: Vec<Box<dyn System<In = ()>>>,
+        schedule: CompiledSchedule,
+    }
+
+    struct Widgets {
+        field: Entity,
+        list: Entity,
+        rows: Vec<Entity>,
+    }
+
+    #[derive(Debug, PartialEq)]
+    struct DrawnRing {
+        rect: UIBox,
+        border: LinearRgba,
     }
 
     impl FocusScene {
         fn new() -> Self {
             let mut world = World::new();
+            world.insert_resource(Window::new((800, 600), 1.0));
+            world.insert_resource(UILayoutEngine::default());
+            world.insert_resource(UILayoutDiagnostics::default());
+            world.insert_resource(UIPanelStack::default());
+            world.insert_resource(UITextMeasure::new(UIFonts::default().build_font_system()));
+            world.insert_resource(UITheme::nocturne());
+            world.insert_resource(Input::new());
+            world.insert_resource(HoveredNode::default());
+            world.insert_resource(UIInputState::default());
             world.insert_resource(FocusedWidget::default());
             world.insert_resource(FocusVisible::default());
-            world.insert_resource(HoveredNode::default());
-            world.insert_resource(Input::new());
-            world.insert_resource(UITheme::default());
+            world.insert_resource(WindowClipboard::default());
             world.insert_resource(EventChannel::<ActionFired>::default());
             world.insert_resource(EventChannel::<UIFocusGained>::default());
             world.insert_resource(EventChannel::<UIFocusLost>::default());
-            world.add_listener(blank_culled_layouts);
-            let mut systems: Vec<Box<dyn System<In = ()>>> = vec![
-                Box::new(update_focus.into_system()),
-                Box::new(place_focus_ring.into_system()),
-            ];
-            for system in &mut systems {
-                system.initialize(&mut world);
-            }
-            Self { world, systems }
+            world.insert_resource(EventChannel::<UITextInputChanged>::default());
+            world.insert_resource(EventChannel::<UITextInputSubmitted>::default());
+            world.insert_resource(EventChannel::<UITextInputCancelled>::default());
+            world.insert_resource(EventChannel::<ClipboardPasted>::default());
+            crate::list::install_listeners(&mut world);
+            crate::items::install_listeners(&mut world);
+            install_layout_listeners(&mut world);
+            let mut schedule = Schedule::new();
+            schedule.configure_sets(
+                (
+                    UiSet::Input,
+                    UiSet::Widgets,
+                    UiSet::Setup,
+                    UiSet::Project,
+                    UiSet::Materials,
+                    UiSet::Layout,
+                    UiSet::PostLayout,
+                )
+                    .chain(),
+            );
+            schedule.add_system(update_focus.in_set(UiSet::Input));
+            schedule.add_system(
+                (
+                    update_text_inputs,
+                    keep_focus_on_shown_items,
+                    navigate_items.after(keep_focus_on_shown_items),
+                )
+                    .in_set(UiSet::Widgets),
+            );
+            schedule.add_system((setup_scrollbars, setup_text_inputs).in_set(UiSet::Setup));
+            schedule.add_system(
+                (project_text_inputs, sync_scroll_content, update_lists).in_set(UiSet::Project),
+            );
+            schedule.add_system(paint_items.in_set(UiSet::Materials));
+            schedule.add_system(compute_ui_nodes.in_set(UiSet::Layout));
+            schedule.add_system(place_focus_ring.in_set(UiSet::PostLayout));
+            let schedule = schedule.compile::<SingleThreadedExecutor>(&mut world);
+            Self { world, schedule }
         }
 
-        fn row(&mut self, index: i64) -> Entity {
-            let rect = UIBox {
-                min: Vec2::new(0.0, index as f32 * 20.0),
-                size: Vec2::new(100.0, 20.0),
-            };
-            self.world.spawn((
-                UILayout {
-                    rect,
-                    content_rect: rect,
-                    clip_rect: UIBox {
-                        min: Vec2::splat(-10.0),
-                        size: Vec2::splat(200.0),
-                    },
-                    paint_order: index,
-                },
-                UINode::default(),
-                Interactable,
-                UIFocusable,
-            ))
+        fn spawn_widgets(&mut self) -> Widgets {
+            let root = self.world.spawn(
+                UINode::default()
+                    .with_size(UIValue::Px(800.0), UIValue::Px(600.0))
+                    .with_flex_direction(FlexDirection::Column)
+                    .with_align_items(AlignItems::Start)
+                    .with_padding(UIRect::all(8.0)),
+            );
+            let theme = self.world.get_resource::<UITheme>().unwrap().clone();
+            let field = self.world.spawn((
+                theme.text_field("Name").width(UIValue::Px(160.0)),
+                ChildOf::new(root),
+            ));
+            let mut spawn_list = (move |theme: Res<UITheme>, mut cmd: CommandQueue| {
+                theme
+                    .list()
+                    .width(UIValue::Px(200.0))
+                    .height(UIValue::Px(100.0))
+                    .items((0..10).map(|row| theme.list_item(format!("Row {row}"))))
+                    .spawn_in(root, &mut cmd);
+            })
+            .into_system();
+            spawn_list.initialize(&mut self.world);
+            spawn_list.run_and_apply((), &mut self.world);
+            self.settle();
+            let list = self
+                .world
+                .query::<(Entity, &UIList), ()>()
+                .iter(&mut self.world)
+                .next()
+                .unwrap()
+                .0;
+            let rows = self
+                .world
+                .get_component_for_entity::<Children>(list)
+                .unwrap()
+                .iter()
+                .copied()
+                .filter(|row| {
+                    self.world
+                        .get_component_for_entity::<UIItem>(*row)
+                        .is_some()
+                })
+                .collect();
+            Widgets { field, list, rows }
         }
 
         fn frame(&mut self) {
-            for system in &mut self.systems {
-                system.run_and_apply((), &mut self.world);
+            self.schedule.run(&mut self.world);
+            self.world.tick();
+            self.world.get_resource_mut::<Input>().unwrap().update();
+        }
+
+        fn settle(&mut self) {
+            for _ in 0..3 {
+                self.frame();
             }
         }
 
@@ -337,139 +455,122 @@ mod tests {
                 .get_resource_mut::<EventChannel<ActionFired>>()
                 .unwrap()
                 .push_event(ActionFired::new(UIFocusNext));
-            self.frame();
+            self.settle();
         }
 
-        fn click(&mut self, on: Entity) {
+        fn press(&mut self, on: Entity) {
             **self.world.get_resource_mut::<HoveredNode>().unwrap() = Some(on);
             self.world
                 .get_resource_mut::<Input>()
                 .unwrap()
                 .update_mouse_button(MouseButton::Left, true);
-            self.frame();
+            self.settle();
         }
 
         fn focused(&self) -> Option<Entity> {
             **self.world.get_resource::<FocusedWidget>().unwrap()
         }
 
-        fn layout_of(&mut self, entity: Entity) -> &mut UILayout {
+        fn rect(&self, entity: Entity) -> UIBox {
             self.world
-                .get_component_for_entity_mut::<UILayout>(entity)
+                .get_component_for_entity::<UILayout>(entity)
                 .unwrap()
+                .rect
+        }
+
+        fn clip(&self, entity: Entity) -> UIBox {
+            self.world
+                .get_component_for_entity::<UILayout>(entity)
+                .unwrap()
+                .clip_rect
         }
 
         fn drawn_ring(&mut self) -> Option<DrawnRing> {
-            let host = self
+            let (layout, material) = self
                 .world
-                .query::<&UINode, With<FocusRingHost>>()
-                .iter(&mut self.world)
-                .next()?
-                .clone();
-            let (node, material) = self
-                .world
-                .query::<(&UINode, &UIMaterial), With<FocusRing>>()
+                .query::<(&UILayout, &UIMaterial), With<FocusRing>>()
                 .iter(&mut self.world)
                 .next()?;
-            let px = |value: UIValue| match value {
-                UIValue::Px(px) => px,
-                other => panic!("the ring is placed in pixels, not {other:?}"),
-            };
-            host.visible.then(|| DrawnRing {
-                rect: UIBox {
-                    min: Vec2::new(px(node.inset.left), px(node.inset.top)),
-                    size: Vec2::new(px(node.width), px(node.height)),
-                },
+            let drawn = layout.is_shown() && layout.rect.intersection(layout.clip_rect).has_area();
+            drawn.then_some(DrawnRing {
+                rect: layout.rect,
                 border: material.border_color,
-                border_width: material.border_width,
-                radius: material.corner_radius,
-                z_index: host.z_index,
             })
         }
     }
 
-    #[derive(Debug, PartialEq)]
-    struct DrawnRing {
-        rect: UIBox,
-        border: LinearRgba,
-        border_width: f32,
-        radius: f32,
-        z_index: i32,
-    }
-
     #[test]
-    fn the_focus_ring_follows_tab_past_a_culled_row_and_hides_on_a_click_a_clip_or_a_hidden_field()
-    {
+    fn the_focus_ring_follows_the_keyboard_around_a_field_and_a_list_and_hides_when_it_cannot_be_drawn_whole()
+     {
         let mut scene = FocusScene::new();
-        let first = scene.row(0);
-        let culled = scene.row(1);
-        let last = scene.row(2);
-        scene.world.insert(UICulled, culled);
-        let mut rounded = UIMaterial::flat(Color::WHITE);
-        rounded.corner_radius = 3.0;
-        scene.world.insert(rounded, first);
+        let Widgets { field, list, rows } = scene.spawn_widgets();
         let focus = scene
             .world
             .get_resource::<UITheme>()
             .unwrap()
             .focus
             .to_linear();
+        let grown = |rect: UIBox| UIBox {
+            min: rect.min - Vec2::ONE,
+            size: rect.size + Vec2::splat(2.0),
+        };
 
         scene.tab();
-        assert_eq!(scene.focused(), Some(first));
+        assert_eq!(scene.focused(), Some(field));
         assert!(**scene.world.get_resource::<FocusVisible>().unwrap());
         assert_eq!(
             scene.drawn_ring(),
             Some(DrawnRing {
-                rect: UIBox {
-                    min: Vec2::new(-1.0, -1.0),
-                    size: Vec2::new(102.0, 22.0),
-                },
+                rect: grown(scene.rect(field)),
                 border: focus,
-                border_width: 1.0,
-                radius: 4.0,
-                z_index: 1,
             })
         );
 
         scene.tab();
-        assert_eq!(scene.focused(), Some(last));
-        let moved = scene.drawn_ring().unwrap();
+        assert_eq!(scene.focused(), Some(rows[0]));
+        let cut = grown(scene.rect(rows[0])).intersection(scene.clip(list));
+        assert_eq!(scene.drawn_ring().map(|ring| ring.rect), Some(cut));
         assert_eq!(
-            moved.rect,
-            UIBox {
-                min: Vec2::new(-1.0, 39.0),
-                size: Vec2::new(102.0, 22.0),
-            }
+            cut.min,
+            scene.rect(rows[0]).min,
+            "at the list's corner the ring lies on the row's own edge"
         );
-        assert_eq!(moved.radius, 1.0);
-
-        let clip = scene.layout_of(last).clip_rect;
-        scene.layout_of(last).clip_rect = scene.layout_of(last).rect;
-        scene.frame();
-        assert_eq!(scene.drawn_ring(), None);
-        scene.layout_of(last).clip_rect = clip;
-        scene.frame();
-        assert!(scene.drawn_ring().is_some());
 
         scene
             .world
-            .get_component_for_entity_mut::<UINode>(last)
+            .get_component_for_entity_mut::<UIScrollArea>(list)
             .unwrap()
-            .visible = false;
-        scene.frame();
-        assert_eq!(scene.drawn_ring(), None);
+            .offset = 10.0;
+        scene.settle();
+        assert_eq!(scene.drawn_ring(), None, "a row partly scrolled out");
         scene
             .world
-            .get_component_for_entity_mut::<UINode>(last)
+            .get_component_for_entity_mut::<UIScrollArea>(list)
             .unwrap()
-            .visible = true;
-        scene.frame();
+            .offset = 0.0;
+        scene.settle();
         assert!(scene.drawn_ring().is_some());
 
-        scene.click(first);
-        assert_eq!(scene.focused(), Some(first));
+        scene.world.insert(UIDisabled, rows[0]);
+        scene.settle();
+        assert_eq!(scene.drawn_ring(), None, "a disabled row");
+        scene.world.remove_component::<UIDisabled>(rows[0]);
+        scene.settle();
+        assert!(scene.drawn_ring().is_some());
+
+        **scene.world.get_resource_mut::<FocusedWidget>().unwrap() = Some(field);
+        scene.settle();
+        assert!(scene.drawn_ring().is_some());
+        scene.world.despawn(field);
+        scene.settle();
+        assert_eq!(scene.drawn_ring(), None, "a despawned field");
+
+        scene.tab();
+        assert_eq!(scene.focused(), Some(rows[0]));
+        assert!(scene.drawn_ring().is_some());
+        scene.press(rows[0]);
+        assert_eq!(scene.focused(), Some(rows[0]));
         assert!(!**scene.world.get_resource::<FocusVisible>().unwrap());
-        assert_eq!(scene.drawn_ring(), None);
+        assert_eq!(scene.drawn_ring(), None, "a left press");
     }
 }

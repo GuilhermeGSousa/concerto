@@ -683,6 +683,10 @@ pub(crate) mod tests {
         harness.focus(rows[2]);
         harness.fire(UIListNext);
         assert_eq!(harness.focused(), Some(rows[3]));
+        assert!(
+            **harness.world.get_resource::<FocusVisible>().unwrap(),
+            "an arrow step shows the focus ring"
+        );
         assert_eq!(harness.selected(&rows), [3]);
         assert_eq!(harness.heard(), [heard(rows[3], Heard::Selected)]);
 
