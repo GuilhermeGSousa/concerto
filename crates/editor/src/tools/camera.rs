@@ -225,7 +225,8 @@ fn frame_all(_: On<FrameAll>, mut commands: ResMut<ViewportCommands>) {
 }
 
 pub(crate) const SKY: Color = Camera::DEFAULT_CLEAR_COLOR;
-const GRID_LINES: Color = Color::srgba(0.247, 0.259, 0.322, 0.6);
+/// The colour of the editor camera's grid lines on the ground plane.
+pub const GRID_LINES: Color = Color::srgba(0.247, 0.259, 0.322, 0.6);
 const GRID_SURFACE: Color = Color::srgba(0.247, 0.259, 0.322, 0.0);
 
 fn spawn_editor_camera(cmd: &mut CommandQueue, fly: &FlyCamera) {

@@ -238,20 +238,27 @@ impl Default for EditorLayout {
     }
 }
 
-const LEFT_MIN: f32 = 180.0;
-const RIGHT_MIN: f32 = 220.0;
-const BOTTOM_MIN: f32 = 120.0;
-const BROWSER_MIN: f32 = 200.0;
-const CENTRE_MIN_WIDTH: f32 = 320.0;
-const CENTRE_MIN_HEIGHT: f32 = 240.0;
-const BOTTOM_HOST_MIN: f32 = 240.0;
-
 const TOP: f32 = 34.0;
 /// Height of the top bar.
 pub const TOP_STRIP: f32 = 40.0;
 const STATUS: f32 = 28.0;
 
 impl EditorLayout {
+    /// The narrowest the left card is shown, in logical pixels.
+    pub const LEFT_MIN: f32 = 180.0;
+    /// The narrowest the right card is shown, in logical pixels.
+    pub const RIGHT_MIN: f32 = 220.0;
+    /// The shortest the bottom strip is shown, in logical pixels.
+    pub const BOTTOM_MIN: f32 = 120.0;
+    /// The narrowest the Asset Browser is shown in the bottom strip, in logical pixels.
+    pub const BROWSER_MIN: f32 = 200.0;
+    /// The narrowest the centre is left beside the side cards, in logical pixels.
+    pub const CENTRE_MIN_WIDTH: f32 = 320.0;
+    /// The shortest the centre is left above the bottom strip, in logical pixels.
+    pub const CENTRE_MIN_HEIGHT: f32 = 240.0;
+    /// The narrowest the bottom host is left beside the Asset Browser, in logical pixels.
+    pub const BOTTOM_HOST_MIN: f32 = 240.0;
+
     /// The stored size of `panel`.
     pub fn size(&self, panel: LayoutPanel) -> f32 {
         match panel {
@@ -278,14 +285,20 @@ impl EditorLayout {
         let mut shown = *self;
         if states.right == PanelState::Sized {
             let left = sized(states.left, self.left);
-            shown.right = self.right.min(room - left).max(RIGHT_MIN);
+            shown.right = self.right.min(room - left).max(Self::RIGHT_MIN);
         }
         if states.left == PanelState::Sized {
             let right = sized(states.right, shown.right);
-            shown.left = self.left.min(room - right).max(LEFT_MIN);
+            shown.left = self.left.min(room - right).max(Self::LEFT_MIN);
         }
-        shown.bottom = self.bottom.min(column_room(window, gap)).max(BOTTOM_MIN);
-        shown.browser = self.browser.min(strip_room(window, gap)).max(BROWSER_MIN);
+        shown.bottom = self
+            .bottom
+            .min(column_room(window, gap))
+            .max(Self::BOTTOM_MIN);
+        shown.browser = self
+            .browser
+            .min(strip_room(window, gap))
+            .max(Self::BROWSER_MIN);
         shown
     }
 
@@ -304,19 +317,19 @@ impl EditorLayout {
         let room = states.row_room(window, gap);
         let range = match panel {
             LayoutPanel::Left => Range {
-                min: LEFT_MIN,
+                min: Self::LEFT_MIN,
                 max: room - sized(states.right, shown.right),
             },
             LayoutPanel::Right => Range {
-                min: RIGHT_MIN,
+                min: Self::RIGHT_MIN,
                 max: room - sized(states.left, shown.left),
             },
             LayoutPanel::Bottom => Range {
-                min: BOTTOM_MIN,
+                min: Self::BOTTOM_MIN,
                 max: column_room(window, gap),
             },
             LayoutPanel::Browser => Range {
-                min: BROWSER_MIN,
+                min: Self::BROWSER_MIN,
                 max: strip_room(window, gap),
             },
         };
@@ -345,20 +358,20 @@ impl PanelStates {
             .count() as f32
             * gap;
         let rest = if self.right == PanelState::Fill {
-            RIGHT_MIN
+            EditorLayout::RIGHT_MIN
         } else {
-            CENTRE_MIN_WIDTH
+            EditorLayout::CENTRE_MIN_WIDTH
         };
         window.x - gap * 2.0 - splitters - rest
     }
 }
 
 fn column_room(window: Vec2, gap: f32) -> f32 {
-    window.y - TOP_STRIP - STATUS - gap - CENTRE_MIN_HEIGHT
+    window.y - TOP_STRIP - STATUS - gap - EditorLayout::CENTRE_MIN_HEIGHT
 }
 
 fn strip_room(window: Vec2, gap: f32) -> f32 {
-    window.x - gap * 3.0 - BOTTOM_HOST_MIN
+    window.x - gap * 3.0 - EditorLayout::BOTTOM_HOST_MIN
 }
 
 /// Sets the stored size of a panel, clamped to what the window allows; ignored for a panel that is hidden or filling.

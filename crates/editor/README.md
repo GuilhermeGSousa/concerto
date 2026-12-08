@@ -683,6 +683,12 @@ uses the same button.
 Each plugin that reads `EditorMetrics` inserts the default when it is missing,
 so an `App` built from part of the editor gets these sizes too.
 
+The theme's colours and sizes, these metrics, the gizmo colours and the dock's
+sizes are published as the design system's tokens,
+`docs/design-system/tokens.json`, which a test generates from the code;
+[`docs/design-system/README.md`](../../docs/design-system/README.md) says how to
+regenerate and publish it.
+
 Four splitters resize the panels: between `Left` and `Centre`, between
 `Centre` and `Right`, above the `Bottom` strip, and, on a tab with a bottom
 host, between the Asset Browser and that host. A splitter is the gap between
