@@ -37,11 +37,11 @@ use crate::{
         AssetIcons, ICON_COLUMN, ICON_SIZE, SEMIBOLD, button_icon, draw_row_icon, glyph, icon,
     },
     hosted::{PausePlay, PausedPlay, PlayState, ResumePlay, StepPlay, toggle_play},
+    metrics::EditorMetrics,
 };
 use concerto_foundation::assets::Asset;
 use concerto_scene::scene::Scene;
 
-const PLAY_HEIGHT: f32 = 24.0;
 const PLAY_INSET: f32 = 9.0;
 const PLAY_GLYPH: f32 = 13.0;
 
@@ -368,7 +368,7 @@ fn sync_tabs(
     tab_button_entities: Query<(Entity, &EditorTab)>,
     mut tab_buttons: Query<(&EditorTab, &mut UIInteractionStyle)>,
     active: Res<ActiveEditor>,
-    theme: Res<UITheme>,
+    (theme, metrics): (Res<UITheme>, Res<EditorMetrics>),
     (registry, icons): (Res<AssetEditorRegistry>, Res<AssetIcons>),
     states: Query<&PlayState>,
 ) {
@@ -462,7 +462,7 @@ fn sync_tabs(
                         .tab()
                         .selected(is_active)
                         .radius_md()
-                        .height(UIValue::Px(30.0))
+                        .height(UIValue::Px(metrics.tab_height))
                         .row()
                         .padding(UIRect::axes(0.0, theme.spacing_sm))
                         .z_index(70)
@@ -524,16 +524,16 @@ fn sync_tabs(
                                 pill.add_child((
                                     theme
                                         .button(play)
-                                        .height(UIValue::Px(PLAY_HEIGHT))
+                                        .height(UIValue::Px(metrics.pill_height))
                                         .padding(UIRect {
                                             left: PLAY_INSET + PLAY_GLYPH + theme.spacing_xs,
                                             right: PLAY_INSET + 2.0,
-                                            top: (PLAY_HEIGHT
+                                            top: (metrics.pill_height
                                                 - theme.line_height(theme.font_size_md))
                                                 / 2.0,
                                             bottom: 0.0,
                                         })
-                                        .radius(PLAY_HEIGHT / 2.0)
+                                        .radius(metrics.pill_height / 2.0)
                                         .border(look.border, 1.0)
                                         .normal(look.style.normal)
                                         .hovered(look.style.hovered)
@@ -551,7 +551,9 @@ fn sync_tabs(
                                         .with_inset(UIInset {
                                             left: UIValue::Px(PLAY_INSET),
                                             top: UIValue::Px(
-                                                (PLAY_HEIGHT - theme.line_height(PLAY_GLYPH)) / 2.0,
+                                                (metrics.pill_height
+                                                    - theme.line_height(PLAY_GLYPH))
+                                                    / 2.0,
                                             ),
                                             ..Default::default()
                                         }),
@@ -561,13 +563,14 @@ fn sync_tabs(
                                 .add_child((
                                     theme
                                         .button("Pause")
-                                        .height(UIValue::Px(PLAY_HEIGHT))
+                                        .height(UIValue::Px(metrics.pill_height))
                                         .padding(UIRect::axes(
-                                            (PLAY_HEIGHT - theme.line_height(theme.font_size_md))
+                                            (metrics.pill_height
+                                                - theme.line_height(theme.font_size_md))
                                                 / 2.0,
                                             PLAY_INSET,
                                         ))
-                                        .radius(PLAY_HEIGHT / 2.0)
+                                        .radius(metrics.pill_height / 2.0)
                                         .margin(UIRect {
                                             left: theme.spacing_xs,
                                             ..UIRect::default()
@@ -579,13 +582,14 @@ fn sync_tabs(
                                 .add_child((
                                     theme
                                         .button("Step")
-                                        .height(UIValue::Px(PLAY_HEIGHT))
+                                        .height(UIValue::Px(metrics.pill_height))
                                         .padding(UIRect::axes(
-                                            (PLAY_HEIGHT - theme.line_height(theme.font_size_md))
+                                            (metrics.pill_height
+                                                - theme.line_height(theme.font_size_md))
                                                 / 2.0,
                                             PLAY_INSET,
                                         ))
-                                        .radius(PLAY_HEIGHT / 2.0)
+                                        .radius(metrics.pill_height / 2.0)
                                         .margin(UIRect {
                                             left: theme.spacing_xs,
                                             ..UIRect::default()

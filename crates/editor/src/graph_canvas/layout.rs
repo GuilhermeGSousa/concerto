@@ -7,8 +7,6 @@ use glam::Vec2;
 
 use super::{CanvasLink, CanvasMode, CanvasNode, CanvasNodeId, CanvasPart};
 
-/// Width of every node box, in logical pixels.
-pub const NODE_WIDTH: f32 = 224.0;
 /// Height of a node's title row.
 pub const HEADER_HEIGHT: f32 = 24.0;
 /// Height of a node's subtitle row, when it has one.
@@ -341,6 +339,7 @@ fn boxes(
     placements: &[Placement],
     heights: &[f32],
     mode: CanvasMode,
+    node_width: f32,
 ) -> Vec<NodeBox> {
     nodes
         .iter()
@@ -351,7 +350,7 @@ fn boxes(
                 CanvasMode::Flow => COLUMN_GAP,
                 CanvasMode::Diagram => DIAGRAM_COLUMN_GAP,
             };
-            let min = Vec2::new(MARGIN + at.column as f32 * (NODE_WIDTH + gap), at.top);
+            let min = Vec2::new(MARGIN + at.column as f32 * (node_width + gap), at.top);
             let subtitle = if node.subtitle.is_some() {
                 SUBTITLE_HEIGHT
             } else {
@@ -369,12 +368,12 @@ fn boxes(
                 Vec::new()
             };
             let output =
-                (pins && node.output).then(|| min + Vec2::new(NODE_WIDTH, HEADER_HEIGHT / 2.0));
+                (pins && node.output).then(|| min + Vec2::new(node_width, HEADER_HEIGHT / 2.0));
             NodeBox {
                 id: node.id,
                 rect: UIBox {
                     min,
-                    size: Vec2::new(NODE_WIDTH, height),
+                    size: Vec2::new(node_width, height),
                 },
                 inputs,
                 output,
@@ -384,12 +383,12 @@ fn boxes(
 }
 
 impl Edge {
-    fn flow_route(&self, boxes: &[NodeBox]) -> LinkRoute {
+    fn flow_route(&self, boxes: &[NodeBox], node_width: f32) -> LinkRoute {
         let from = &boxes[self.from];
         let to = &boxes[self.to];
         let start = from
             .output
-            .unwrap_or(from.rect.min + Vec2::new(NODE_WIDTH, HEADER_HEIGHT / 2.0));
+            .unwrap_or(from.rect.min + Vec2::new(node_width, HEADER_HEIGHT / 2.0));
         let end = self
             .slot
             .and_then(|slot| to.inputs.get(slot).copied())
@@ -468,18 +467,25 @@ fn lane_under(boxes: &[NodeBox], from: UIBox, to: UIBox) -> Option<f32> {
 }
 
 /// Lays out `nodes` and `links`: a tree per root growing leftward in `Flow`, layers left to right in `Diagram`.
-pub fn layout(nodes: &[CanvasNode], links: &[CanvasLink], mode: CanvasMode) -> CanvasLayout {
+///
+/// Every node box is `node_width` wide, in logical pixels.
+pub fn layout(
+    nodes: &[CanvasNode],
+    links: &[CanvasLink],
+    mode: CanvasMode,
+    node_width: f32,
+) -> CanvasLayout {
     let edges = edges_of(nodes, links);
     let heights: Vec<f32> = nodes.iter().map(|node| node.node_height(mode)).collect();
     let placements = match mode {
         CanvasMode::Flow => place_flow(nodes, &edges, &heights),
         CanvasMode::Diagram => place_diagram(nodes, &edges, &heights),
     };
-    let boxes = boxes(nodes, &placements, &heights, mode);
+    let boxes = boxes(nodes, &placements, &heights, mode, node_width);
     let links: Vec<LinkRoute> = edges
         .iter()
         .map(|edge| match mode {
-            CanvasMode::Flow => edge.flow_route(&boxes),
+            CanvasMode::Flow => edge.flow_route(&boxes, node_width),
             CanvasMode::Diagram => edge.diagram_route(&boxes),
         })
         .collect();

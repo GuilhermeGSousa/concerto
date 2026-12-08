@@ -30,6 +30,7 @@ use crate::hosted::{EditTarget, EditWorld, EditWorldSignals, PlayState};
 use crate::inspector::{
     EditContext, EditError, PropertyCommits, PropertyEditor, PropertyRow, PropertyRowValue,
 };
+use crate::metrics::EditorMetrics;
 use crate::picker_menu::{picker_panel, picker_tree, show_picker_menu};
 use crate::tools::{scene::SceneRoot, selection::Select};
 
@@ -129,7 +130,7 @@ fn toggle_entity_picker(row: Entity) -> Listener<UIClick> {
            names: EditWorld<Query<Option<&Name>>>,
            active: Res<ActiveEditor>,
            states: Query<&PlayState>,
-           theme: Res<UITheme>,
+           (theme, metrics): (Res<UITheme>, Res<EditorMetrics>),
            mut cmd: CommandQueue| {
         if on.signal().button != MouseButton::Left {
             return;
@@ -170,6 +171,7 @@ fn toggle_entity_picker(row: Entity) -> Listener<UIClick> {
             list,
             |field| picker_panel(button, field),
             &theme,
+            &metrics,
             &mut cmd,
         );
     })

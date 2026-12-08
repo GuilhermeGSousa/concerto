@@ -15,6 +15,7 @@ use concerto_editor::{
     asset_editor::{EditorDocument, EditorHosts},
     inspected_asset::InspectedDocument,
     inspector::{InspectedValues, PropertyTarget, WriteValue},
+    metrics::EditorMetrics,
     name_menu::{NameMenu, close_menu, open_name_menu},
     timeline::Timeline,
 };
@@ -196,6 +197,7 @@ fn open_bone_menu(document: Entity, bone: Name) -> Listener<UIItemContextMenu> {
            documents: Query<(&InspectedDocument, &InspectedValues)>,
            mut menus: Query<(Entity, &mut UIAnchoredPanel), With<NameMenu>>,
            theme: Res<UITheme>,
+           metrics: Res<EditorMetrics>,
            mut cmd: CommandQueue| {
         let Some((inspected, values)) = documents.get_entity(document) else {
             return;
@@ -221,6 +223,7 @@ fn open_bone_menu(document: Entity, bone: Name) -> Listener<UIItemContextMenu> {
             },
             &mut menus,
             &theme,
+            &metrics,
             &mut cmd,
         );
     })

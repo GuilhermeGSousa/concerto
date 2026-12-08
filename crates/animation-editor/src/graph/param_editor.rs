@@ -18,6 +18,7 @@ use concerto_editor::{
         EditContext, EditError, InspectorRegistry, PropertyCommits, PropertyEditor, PropertyRow,
         PropertyRowValue,
     },
+    metrics::EditorMetrics,
     name_menu::{NameMenu, close_menu, open_name_menu},
 };
 use concerto_name::Name;
@@ -131,6 +132,7 @@ fn toggle_param_menu<T: Reflect + Default>(row: Entity) -> Listener<UIClick> {
            values: Query<&PropertyRowValue>,
            mut menus: Query<(Entity, &mut UIAnchoredPanel), With<NameMenu>>,
            theme: Res<UITheme>,
+           metrics: Res<EditorMetrics>,
            mut cmd: CommandQueue| {
         if on.signal().button != MouseButton::Left {
             return;
@@ -155,6 +157,7 @@ fn toggle_param_menu<T: Reflect + Default>(row: Entity) -> Listener<UIClick> {
             |name| pick_param::<T>(row, Name::new(name)),
             &mut menus,
             &theme,
+            &metrics,
             &mut cmd,
         );
     })

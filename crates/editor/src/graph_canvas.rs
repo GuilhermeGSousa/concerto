@@ -40,9 +40,9 @@ use glam::Vec2;
 
 use crate::actions::{EditorContextSet, ImportDialogContext, PromptContext};
 use crate::fonts::{ICON_SIZE, glyph, icon};
+use crate::metrics::EditorMetrics;
 use layout::{
-    ArrowDirection, CanvasLayout, HEADER_HEIGHT, LinkRoute, NODE_WIDTH, PIN_ROW_HEIGHT,
-    SUBTITLE_HEIGHT,
+    ArrowDirection, CanvasLayout, HEADER_HEIGHT, LinkRoute, PIN_ROW_HEIGHT, SUBTITLE_HEIGHT,
 };
 
 const TEXT_INSET: f32 = 8.0;
@@ -775,6 +775,7 @@ impl BuiltNode {
         placed: &layout::NodeBox,
         selected: bool,
         theme: &UITheme,
+        node_width: f32,
     ) -> Self {
         let mut material = UIMaterial::with_border(
             theme.surface_raised,
@@ -788,7 +789,7 @@ impl BuiltNode {
         ));
         let line = theme.line_height(theme.font_size_md);
         let small_line = theme.line_height(theme.font_size_sm);
-        let inner = NODE_WIDTH - 2.0 * TEXT_INSET;
+        let inner = node_width - 2.0 * TEXT_INSET;
         let mut header = frame.spawn_child(
             UINode::default()
                 .with_flex_direction(FlexDirection::Row)
@@ -984,11 +985,14 @@ fn sync_canvas(
     mut materials: Query<&mut UIMaterial>,
     mut texts: Query<&mut UIText>,
     theme: Res<UITheme>,
+    metrics: Res<EditorMetrics>,
     mut cmd: CommandQueue,
 ) {
     for (canvas, parts, mut built) in canvases.iter_mut() {
         let Some(shown) = &built.shown else {
-            rebuild(&canvas, parts, &mut built, &mut nodes, &theme, &mut cmd);
+            rebuild(
+                &canvas, parts, &mut built, &mut nodes, &theme, &metrics, &mut cmd,
+            );
             continue;
         };
         if !canvas.is_changed() || *shown == *canvas {
@@ -998,7 +1002,9 @@ fn sync_canvas(
             repaint(&canvas, &built, &mut materials, &mut texts, &theme);
             built.shown = Some(GraphCanvas::clone(&canvas));
         } else {
-            rebuild(&canvas, parts, &mut built, &mut nodes, &theme, &mut cmd);
+            rebuild(
+                &canvas, parts, &mut built, &mut nodes, &theme, &metrics, &mut cmd,
+            );
         }
     }
 }
@@ -1009,9 +1015,15 @@ fn rebuild(
     built: &mut CanvasBuilt,
     nodes: &mut Query<&mut UINode>,
     theme: &UITheme,
+    metrics: &EditorMetrics,
     cmd: &mut CommandQueue,
 ) {
-    let placed = layout::layout(&canvas.nodes, &canvas.links, canvas.mode);
+    let placed = layout::layout(
+        &canvas.nodes,
+        &canvas.links,
+        canvas.mode,
+        metrics.graph_node_width,
+    );
     for entity in [parts.content, parts.items] {
         if let Some(mut node) = nodes.get_entity_mut(entity) {
             let width = UIValue::Px(placed.size.x);
@@ -1054,7 +1066,14 @@ fn rebuild(
         .zip(&placed.nodes)
         .map(|(node, node_box)| {
             let selected = canvas.selection == Some(CanvasTarget::Node(node.id));
-            BuiltNode::build_node(&mut items, node, node_box, selected, theme)
+            BuiltNode::build_node(
+                &mut items,
+                node,
+                node_box,
+                selected,
+                theme,
+                metrics.graph_node_width,
+            )
         })
         .collect();
     built.layout = placed;
@@ -1294,6 +1313,7 @@ mod tests {
             world.register_component::<ChildOf>();
             world.register_component::<Children>();
             world.insert_resource(UITheme::default());
+            world.insert_resource(EditorMetrics::default());
             world.insert_resource(Heard::default());
             world.insert_resource(HoveredNode::default());
             world.insert_resource(FocusedWidget::default());

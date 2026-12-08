@@ -673,6 +673,13 @@ colour and shows `stop` and "Stop". Beside it, while the game plays, stand a
 "Pause" button, which reads "Resume" while the game is paused, and a "Step"
 button, enabled while it is paused.
 
+The sizes of the editor's own elements, which the theme does not hold, are the
+`EditorMetrics` resource (`metrics` module), in logical pixels: `tab_height` 30,
+the tabs and their strip; `pill_height` 24, the Play, Pause and Step pills;
+`picker_menu_width` 240, every picker menu; and `graph_node_width` 224, a graph
+canvas's node box. It also holds `picker_padding` 8 and `picker_gap` 6, a
+picker button's padding and gap.
+
 Four splitters resize the panels: between `Left` and `Centre`, between
 `Centre` and `Right`, above the `Bottom` strip, and, on a tab with a bottom
 host, between the Asset Browser and that host. A splitter is the gap between
@@ -2142,8 +2149,8 @@ inside the edge, and sending `FrameCanvasGraph` shows the whole graph, centred
 along an axis it fits and from its start along one it does not; both wait until
 the canvas has been laid out. There is no zoom.
 
-Where things sit is `graph_canvas::layout::layout(nodes, links, mode)`, a pure
-function that returns a `CanvasLayout`: a `NodeBox` per node with its
+Where things sit is `graph_canvas::layout::layout(nodes, links, mode, node_width)`,
+a pure function that returns a `CanvasLayout`: a `NodeBox` per node with its
 rectangle and pin centres, a `LinkRoute` per link, and the content's size.
 `CanvasLayout::part_at(point)` is the hit test.
 

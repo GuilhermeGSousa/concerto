@@ -27,6 +27,7 @@ use crate::{
         EditContext, EditError, InspectorRegistry, PropertyCommits, PropertyEditor, PropertyRow,
         PropertyRowValue,
     },
+    metrics::EditorMetrics,
     name_menu::{NameMenu, close_menu, open_name_menu},
 };
 
@@ -114,6 +115,7 @@ fn toggle_joint_menu(row: Entity) -> Listener<UIClick> {
            values: Query<&PropertyRowValue>,
            mut menus: Query<(Entity, &mut UIAnchoredPanel), With<NameMenu>>,
            theme: Res<UITheme>,
+           metrics: Res<EditorMetrics>,
            mut cmd: CommandQueue| {
         if on.signal().button != MouseButton::Left {
             return;
@@ -129,6 +131,7 @@ fn toggle_joint_menu(row: Entity) -> Listener<UIClick> {
             |name| pick_joint(row, name.into()),
             &mut menus,
             &theme,
+            &metrics,
             &mut cmd,
         );
     })

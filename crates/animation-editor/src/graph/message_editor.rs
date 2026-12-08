@@ -14,6 +14,7 @@ use concerto_editor::{
     inspector::{
         EditContext, EditError, PropertyCommits, PropertyEditor, PropertyRow, PropertyRowValue,
     },
+    metrics::EditorMetrics,
     name_menu::{NameMenu, close_menu, open_name_menu},
 };
 use concerto_name::Name;
@@ -103,6 +104,7 @@ fn toggle_message_menu(row: Entity) -> Listener<UIClick> {
            values: Query<&PropertyRowValue>,
            mut menus: Query<(Entity, &mut UIAnchoredPanel), With<NameMenu>>,
            theme: Res<UITheme>,
+           metrics: Res<EditorMetrics>,
            mut cmd: CommandQueue| {
         if on.signal().button != MouseButton::Left {
             return;
@@ -130,6 +132,7 @@ fn toggle_message_menu(row: Entity) -> Listener<UIClick> {
             },
             &mut menus,
             &theme,
+            &metrics,
             &mut cmd,
         );
     })
