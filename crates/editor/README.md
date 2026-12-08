@@ -2185,9 +2185,9 @@ unsaved-changes prompt pass it by, and it never holds `EditTarget`, so
 `EditWorld` systems skip while it is in front. It closes as any tab does, and
 opening a project closes it with the rest.
 
-The Tools button at the end of the tab strip opens a dropdown with a row per
-tool, in the order they were registered, and is left out when no tool is
-registered by `Startup`. A row sends `OpenTool`, as MCP's `open_tool` does.
+The Tools button, at the right of the top strip before the window controls,
+opens a dropdown with a row per tool, in the order they were registered, and is
+left out when no tool is registered by `Startup`. A row sends `OpenTool`, as MCP's `open_tool` does.
 
 [`concerto-systems-editor`](../systems-editor/README.md) is the tool editor
 that ships with the engine: its document describes the game's schedules with

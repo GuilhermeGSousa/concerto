@@ -1,11 +1,10 @@
 //! Tool documents: tabs that show a tool of the editor rather than an asset, opened from the
-//! Tools dropdown at the end of the tab strip or by MCP `open_tool`.
+//! Tools dropdown in the top strip or by MCP `open_tool`.
 use anyhow::{Result, bail};
 use concerto_app::{App, Plugin, schedule_groups::Startup};
 use concerto_ecs::{
-    Component, IntoSystemConfig, Query, Res, ResMut, Resource, With,
+    Component, Query, Res, ResMut, Resource, With,
     command::{CommandQueue, EntityCommandQueue},
-    entity::hierarchy::ChildOf,
     signal::{
         On,
         listener::{IntoListener, Listener},
@@ -23,9 +22,9 @@ use concerto_window::input::MouseButton;
 
 use crate::{
     asset_editor::{AssetEditorCommand, AssetEditorCommands, AssetEditorRegistry},
+    dock::{DockedApp, PanelDescriptor, PanelRegistry, Region},
     fonts::{ICON_COLUMN, ICON_SIZE, glyph, icon},
     picker_menu::MENU_WIDTH,
-    tabs::TabStrip,
     window_chrome::WindowChromeControl,
 };
 
@@ -176,8 +175,11 @@ pub struct ToolDocument;
 #[derive(Component)]
 struct ToolsMenu;
 
-/// Installs the [`ToolEditorRegistry`] and the Tools dropdown at the end of the tab strip, which
-/// lists the tools registered before `Startup` and is left out when there are none.
+/// The id the Tools dropdown's button is registered under in the [`PanelRegistry`].
+pub const PANEL_ID: &str = "concerto.tools";
+
+/// Installs the [`ToolEditorRegistry`] and the Tools dropdown in the top strip, after the stats,
+/// which lists the tools registered before `Startup` and is left out when there are none.
 pub struct ToolEditorPlugin;
 
 impl Plugin for ToolEditorPlugin {
@@ -185,23 +187,28 @@ impl Plugin for ToolEditorPlugin {
         if app.get_resource::<ToolEditorRegistry>().is_none() {
             app.insert_resource(ToolEditorRegistry::default());
         }
-        app.add_system(Startup, build_tools_menu.after(crate::shell::build_chrome));
+        app.add_panel(PanelDescriptor {
+            id: PANEL_ID,
+            title: "Tools",
+            region: Region::Stats,
+        });
+        app.add_system(Startup, build_tools_menu);
     }
 }
 
 fn build_tools_menu(
     tools: Res<ToolEditorRegistry>,
-    strips: Query<&ChildOf, With<TabStrip>>,
+    registry: Res<PanelRegistry>,
     theme: Res<UITheme>,
     mut cmd: CommandQueue,
 ) {
     if tools.tools.is_empty() {
         return;
     }
-    let Some(row) = strips.iter().next().map(ChildOf::parent) else {
+    let Some(body) = registry.body(PANEL_ID) else {
         return;
     };
-    let mut row = cmd.entity(row);
+    let mut row = cmd.entity(body);
     let mut button = row.spawn_child((
         theme
             .pressable()
