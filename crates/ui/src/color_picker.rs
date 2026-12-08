@@ -1078,11 +1078,13 @@ mod tests {
         assert_heard(harness.heard(), &[Color::rgba(0.0, 3.0, 0.0, 1.0)]);
         assert_eq!(harness.text(hex), "#00FF00");
 
-        harness.submit(hex, "#12345");
+        for text in ["#12345", "+F0000", "#aééa"] {
+            harness.submit(hex, text);
 
-        assert!(harness.heard().is_empty());
-        assert_eq!(harness.text(hex), "#00FF00");
-        assert_near(harness.color(picker), Color::rgba(0.0, 3.0, 0.0, 1.0));
+            assert!(harness.heard().is_empty(), "{text:?}");
+            assert_eq!(harness.text(hex), "#00FF00", "{text:?}");
+            assert_near(harness.color(picker), Color::rgba(0.0, 3.0, 0.0, 1.0));
+        }
 
         {
             let mut harness = Harness::new();

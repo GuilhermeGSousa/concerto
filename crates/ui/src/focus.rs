@@ -182,7 +182,7 @@ impl RingPlacement {
         };
         let inside = clip
             .is_none_or(|clip| clip.min.cmple(own.min).all() && own.max().cmple(clip.max()).all());
-        (node.visible && layout.is_shown() && inside).then(|| Self {
+        (node.visible && own.intersection(layout.clip_rect).has_area() && inside).then(|| Self {
             rect: clip.map_or(grown, |clip| grown.intersection(clip)),
             radius: material.map_or(0.0, |material| material.corner_radius) + 1.0,
             layer: ((layout.paint_order >> 32) as i32).saturating_add(1),
@@ -545,6 +545,22 @@ mod tests {
             cut.min,
             scene.rect(rows[0]).min,
             "at the list's corner the ring lies on the row's own edge"
+        );
+        let ring_order = scene
+            .world
+            .query::<&UILayout, With<FocusRing>>()
+            .iter(&mut scene.world)
+            .next()
+            .unwrap()
+            .paint_order;
+        assert!(
+            ring_order
+                > scene
+                    .world
+                    .get_component_for_entity::<UILayout>(rows[0])
+                    .unwrap()
+                    .paint_order,
+            "the ring paints over the row's fill"
         );
 
         scene
