@@ -18,7 +18,7 @@ use uuid::Uuid;
 
 use crate::{
     clip::AnimationClip,
-    evaluation::{AnimationGraphContext, RootBone},
+    evaluation::{AnimationGraphContext, DrawnPose, RootBone},
     graph::{AnimationGraph, AnimationGraphState},
     ik::{Hinge, TwoBoneChain},
     node::{AnimationNode, EditorAnimationNode, ReflectAnimationNode},
@@ -886,6 +886,16 @@ impl PoseRetarget {
         Ok(())
     }
 
+    pub(crate) fn retarget_copy(&self, source: &[JointPose], out: &mut Vec<JointPose>) -> bool {
+        out.clear();
+        out.resize(self.target_parents.len(), JointPose::IDENTITY);
+        let retargeted = self.clone().retarget_into(source, out).is_ok();
+        if !retargeted {
+            out.clear();
+        }
+        retargeted
+    }
+
     /// Sets the weight, softness and hinge of the goal `settings` names.
     ///
     /// # Errors
@@ -1166,6 +1176,11 @@ impl RetargetNode {
                 ));
             }
         };
+        let reverse = PoseRetarget::new(&target, target_skeleton, &source, source_skeleton)
+            .inspect_err(|error| {
+                warn!("RetargetNode gives its inner graph no drawn pose: {error}");
+            })
+            .ok();
 
         let source_root = source_skeleton
             .parents
@@ -1175,6 +1190,7 @@ impl RetargetNode {
         let mut running = Running {
             inner: AnimationGraphState::default(),
             retarget,
+            reverse,
             pool: FramePool::new(source_skeleton.bone_count()),
             source_skeleton: source_rig.skeleton.clone(),
             source_root,
@@ -1231,6 +1247,7 @@ enum Stage {
 struct Running {
     inner: AnimationGraphState,
     retarget: PoseRetarget,
+    reverse: Option<PoseRetarget>,
     pool: FramePool,
     source_skeleton: AssetHandle<Skeleton>,
     source_root: usize,
@@ -1259,6 +1276,7 @@ impl Running {
             drive_raised: context.drive_raised,
             raised: Vec::new(),
             entity: context.entity,
+            drawn: None,
         }
     }
 
@@ -1307,6 +1325,18 @@ impl Running {
             }
         }
         self.pool.release(frame);
+    }
+}
+
+struct RetargetedDrawnPose<'a> {
+    outer: &'a dyn DrawnPose,
+    reverse: &'a PoseRetarget,
+}
+
+impl DrawnPose for RetargetedDrawnPose<'_> {
+    fn read(&self, pose: &mut Vec<JointPose>) -> bool {
+        let mut drawn = Vec::new();
+        self.outer.read(&mut drawn) && self.reverse.retarget_copy(&drawn, pose)
     }
 }
 
@@ -1407,7 +1437,12 @@ impl AnimationNode for RetargetNode {
             running.inner.reset(graphs);
             state.reset_pending = false;
         }
+        let retargeted = context
+            .drawn
+            .zip(running.reverse.as_ref())
+            .map(|(outer, reverse)| RetargetedDrawnPose { outer, reverse });
         let mut inner_context = running.inner_context(context, source);
+        inner_context.drawn = retargeted.as_ref().map(|drawn| drawn as &dyn DrawnPose);
         running.inner.update(delta_time, graphs, &mut inner_context);
         for message in inner_context.into_raised() {
             context.pass_up(message);

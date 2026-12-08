@@ -24,6 +24,7 @@ serde = { version = "1", features = ["derive"] }
 uuid = { version = "1.18.1", features = ["v4", "js", "serde"] }
 
 [dev-dependencies]
+concerto-animation = { workspace = true, features = ["test-support"] }
 pollster = "0.4.0"
 proptest.workspace = true
 concerto-scene.workspace = true

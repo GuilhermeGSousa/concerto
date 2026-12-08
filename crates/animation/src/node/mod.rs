@@ -30,6 +30,7 @@ pub mod layer;
 pub mod model_space;
 /// The slot node, which plays authored entries over its base when messages call for them.
 pub mod slot;
+mod standing;
 /// The state machine node, whose states each play a graph and whose transitions blend between
 /// them.
 pub mod state_machine;
@@ -45,6 +46,7 @@ pub use definition::{
 };
 pub use layer::{LayerNode, LayerSpace};
 pub use slot::{PlayInSlot, SlotEntry, SlotNode, SlotState};
+pub use standing::{StandingNode, StandingState};
 pub use two_bone_ik::{IkGoal, IkTarget, TipRotation, TwoBoneIkNode, TwoBoneIkState};
 
 /// What a clip does when it reaches its end.
@@ -377,9 +379,9 @@ impl AnimationNode for AnimationClipNode {
             }
         }
         if state.clock.is_finished {
-            context.raise_boxed(Box::new(ClipEnded {
+            context.raise_in_graph(ClipEnded {
                 clip: self.clip.clone(),
-            }));
+            });
         }
     }
 

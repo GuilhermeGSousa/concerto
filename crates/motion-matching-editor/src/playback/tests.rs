@@ -17,7 +17,8 @@ use concerto_foundation::{
 };
 use concerto_mesh::{Skeleton, SkeletonComponent};
 use concerto_motion_matching::{
-    BonePositions, FeatureChannelData, JointAxis, MotionDatabase, MotionEntry, TimeRange,
+    BonePositions, FeatureChannelData, JointAxis, MotionDatabase, MotionEntry, SimulationFacing,
+    TimeRange,
 };
 use glam::{Quat, Vec3};
 
@@ -88,7 +89,7 @@ fn baked_with(
         ..Default::default()
     };
     definition.simulation.position_joint = "Spine".into();
-    definition.simulation.facing_axis = JointAxis::Z;
+    definition.simulation.facing = SimulationFacing::Along(JointAxis::Z);
     let clips: Vec<AnimationClip> = entries.iter().map(|_| walking()).collect();
     definition.entries = entries;
     let skeleton = skeleton();

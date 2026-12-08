@@ -96,6 +96,10 @@ impl RaisedMessage {
     }
 }
 
+pub(crate) trait DrawnPose {
+    fn read(&self, pose: &mut Vec<JointPose>) -> bool;
+}
+
 /// What every node of one player's graph is walked with: the player's own data and the walk's node inputs.
 pub struct AnimationGraphContext<'a> {
     pub(crate) blackboard: &'a AnimationBlackboard,
@@ -107,6 +111,7 @@ pub struct AnimationGraphContext<'a> {
     pub(crate) drive_raised: &'a [RaisedMessage],
     pub(crate) raised: Vec<RaisedMessage>,
     pub(crate) entity: Entity,
+    pub(crate) drawn: Option<&'a dyn DrawnPose>,
 }
 
 impl<'a> AnimationGraphContext<'a> {
@@ -145,6 +150,12 @@ impl<'a> AnimationGraphContext<'a> {
         });
     }
 
+    /// In `update`, queues `message` for every state machine, slot and retarget this node plays
+    /// in, which can act on it, and never triggers it on the player's entity.
+    pub fn raise_in_graph<M: AnimationMessage>(&mut self, message: M) {
+        self.raise_boxed(Box::new(message));
+    }
+
     pub(crate) fn raise_boxed(&mut self, message: Box<dyn Reflect>) {
         self.pass_up(RaisedMessage {
             message,
@@ -167,6 +178,7 @@ impl<'a> AnimationGraphContext<'a> {
             drive_raised: self.drive_raised,
             raised: Vec::new(),
             entity: self.entity,
+            drawn: self.drawn,
         }
     }
 
@@ -195,6 +207,22 @@ impl<'a> AnimationGraphContext<'a> {
     /// 0's parent, or identity when bone 0 has none.
     pub fn model_to_world(&self) -> Option<Affine3A> {
         self.model_to_world
+    }
+
+    /// Fills `pose` with the local transforms the character's bones were last drawn with, in
+    /// bone order; false, leaving `pose` empty, when there are none to read, and always outside
+    /// `update`.
+    ///
+    /// The pose is the bones' [`Transform`](concerto_foundation::transform::Transform)s as they are
+    /// before this frame's update: the pose the graph wrote last frame, or whatever wrote them
+    /// since, such as a ragdoll. It is in the graph's model space, the space of bone 0's parent.
+    /// Inside a [`RetargetNode`](crate::retarget::RetargetNode)'s inner graph it is the player's
+    /// drawn pose retargeted back onto the source rig's skeleton, and none when the two rigs do not
+    /// retarget that way. It is read when asked for, so a graph that never asks pays nothing. A
+    /// player with no skeleton, or a bone with no entity or no `Transform`, has none.
+    pub fn drawn_pose(&self, pose: &mut Vec<JointPose>) -> bool {
+        pose.clear();
+        self.drawn.is_some_and(|drawn| drawn.read(pose))
     }
 }
 

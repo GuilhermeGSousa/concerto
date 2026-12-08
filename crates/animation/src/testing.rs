@@ -120,7 +120,15 @@ impl Walks {
         let inputs = state
             .get(&self.world)
             .expect("a test walk fetches its inputs");
-        player.update(self.entity, delta_time, self.graphs(), None, None, &inputs);
+        player.update(
+            self.entity,
+            delta_time,
+            self.graphs(),
+            None,
+            None,
+            &inputs,
+            None,
+        );
     }
 
     pub(crate) fn advance_with(
@@ -141,6 +149,7 @@ impl Walks {
             Some(skeleton),
             root,
             &inputs,
+            None,
         );
     }
 
@@ -287,6 +296,7 @@ fn walk<K: 'static, R>(
         drive_raised: &[],
         raised: Vec::new(),
         entity,
+        drawn: None,
     };
     f(&mut context)
 }

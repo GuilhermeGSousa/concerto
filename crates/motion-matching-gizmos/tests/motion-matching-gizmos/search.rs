@@ -31,7 +31,7 @@ use concerto_motion_matching::{
     BonePositions, BoneVelocities, CharacterLink, CharacterSimulation, DesiredMotion,
     FeatureChannelData, FeatureShape, JointAxis, LastQuery, MirrorAxis, MotionDatabase,
     MotionEntry, MotionMatchingNode, MotionMatchingPlugin, SimulationBoneSettings,
-    TrajectoryDirections, TrajectoryPositions, TrajectorySettings,
+    SimulationFacing, TrajectoryDirections, TrajectoryPositions, TrajectorySettings,
 };
 use concerto_motion_matching_gizmos::{
     MotionMatchingGizmos, MotionMatchingGizmosPlugin, matched_shapes, query_shapes,
@@ -156,7 +156,7 @@ fn baked(
         rate: 30.0,
         speed: 1.0,
         simulation: SimulationBoneSettings {
-            facing_axis: JointAxis::Z,
+            facing: SimulationFacing::Along(JointAxis::Z),
             position_window: 5,
             facing_window: 5,
             ..Default::default()

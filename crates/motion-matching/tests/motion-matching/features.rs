@@ -2,9 +2,10 @@ use concerto_animation::clip::{AnimationChanelOutput, AnimationChannel, Animatio
 use concerto_foundation::transform::Transform;
 use concerto_mesh::{JointPose, Skeleton};
 use concerto_motion_matching::{
-    BakeError, BodyMotion, BonePositions, BoneVelocities, FeatureChannel, FeatureChannelData,
-    FeatureQuery, FrameContext, JointAxis, MotionDatabase, MotionEntry, ReflectFeatureChannel,
-    SimulationBoneSettings, TrajectoryDirections, TrajectoryPositions, TrajectorySample,
+    BakeError, BodyMotion, BoneDirections, BonePositions, BoneVelocities, FeatureChannel,
+    FeatureChannelData, FeatureQuery, FrameContext, JointAxis, MotionDatabase, MotionEntry,
+    ReflectFeatureChannel, SimulationBoneSettings, SimulationFacing, TrajectoryDirections,
+    TrajectoryPositions, TrajectorySample,
 };
 use concerto_reflect::Reflect;
 use glam::{Mat4, Quat, Vec3};
@@ -103,7 +104,7 @@ fn definition_of(channels: Vec<FeatureChannelData>) -> MotionDatabase {
         rate: 30.0,
         speed: 1.0,
         simulation: SimulationBoneSettings {
-            facing_axis: JointAxis::Z,
+            facing: SimulationFacing::Along(JointAxis::Z),
             position_window: 5,
             facing_window: 5,
             ..Default::default()
@@ -172,7 +173,10 @@ fn extract_with(channel: &dyn FeatureChannel, trajectory: &[TrajectorySample]) -
     let skeleton = skeleton();
     let models = vec![
         Transform::default(),
-        Transform::from_translation(Vec3::new(4.0, 5.0, 7.0)),
+        Transform::from_translation_rotation(
+            Vec3::new(4.0, 5.0, 7.0),
+            Quat::from_rotation_x(std::f32::consts::FRAC_PI_2),
+        ),
         Transform::default(),
     ];
     let velocities = vec![Vec3::ZERO, Vec3::new(0.0, 0.0, 2.0), Vec3::ZERO];
@@ -222,6 +226,15 @@ fn each_reference_channel_extracts_its_features_in_the_simulation_frame() {
             }),
             trajectory: Vec::new(),
             features: vec![-2.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        },
+        Extracted {
+            channel: Box::new(BoneDirections {
+                bones: vec!["Hips".into(), "Spine2".into()],
+                axis: JointAxis::Y,
+                weight: 2.0,
+            }),
+            trajectory: Vec::new(),
+            features: vec![-1.0, 0.0, 0.0, 0.0, 1.0, 0.0],
         },
         Extracted {
             channel: Box::new(TrajectoryPositions {
@@ -284,7 +297,7 @@ fn query_definition(
         rate: 30.0,
         speed: 1.0,
         simulation: SimulationBoneSettings {
-            facing_axis: JointAxis::Z,
+            facing: SimulationFacing::Along(JointAxis::Z),
             position_window: 5,
             facing_window: 5,
             ..Default::default()

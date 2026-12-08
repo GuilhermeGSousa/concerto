@@ -5,6 +5,9 @@ use glam::{Quat, Vec3};
 use crate::attribute::{PoseAttribute, PoseAttributes};
 
 /// How the root moved this frame, in its parent's space, read from the way it faced last frame.
+///
+/// A node that draws its pose relative to a bone of its own reads it from that bone instead, as
+/// motion matching does from its simulation bone.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct RootMotion {
     /// The translation in the parent's space, rotated into the frame the root faced last frame.
