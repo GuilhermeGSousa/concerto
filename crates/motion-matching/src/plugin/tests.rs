@@ -85,7 +85,7 @@ fn a_float_param_on_the_blackboard_drives_the_nodes_play_rate() {
     };
     let once = moved(plain[0]);
     let twice = moved(fast[0]);
-    assert!(once.z < 0.0, "{once:?}");
+    assert!(once.z > 0.0, "{once:?}");
     assert!(
         twice.distance(once * 2.0) < once.length() * 1e-2,
         "{once:?} vs {twice:?}"

@@ -23,7 +23,8 @@ use crate::{
     drive::drive_from_graph,
     dying::{Settled, forward_death, settle_dead_bodies, wake_when_hit},
     messages::{
-        self, BodyDead, Death, Hit, Recovered, Steadied, Toppled, apply_impulses, route_hits,
+        self, BodyDead, Death, Hit, Recovered, Rested, Steadied, Toppled, apply_impulses,
+        route_hits,
     },
     node::{BalanceNode, DyingNode, FlinchNode, HoldNode, LimpNode, ShotNode, StaggerNode},
     sensing::sense_bodies,
@@ -36,7 +37,7 @@ use crate::{
 /// [`HoldNode`], [`LimpNode`], [`FlinchNode`], [`DyingNode`], [`BalanceNode`],
 /// [`StaggerNode`] and [`ShotNode`] graph nodes and the [`Hit`],
 /// [`messages::Shot`], [`messages::Stagger`], [`Recovered`], [`Death`],
-/// [`BodyDead`], [`Steadied`] and [`Toppled`] messages, and sends a
+/// [`BodyDead`], [`Rested`], [`Steadied`] and [`Toppled`] messages, and sends a
 /// character's hits, gunshots and death to its graph. Register the plugin
 /// after `PhysicsPlugin` and `AnimationPlugin`.
 ///
@@ -63,6 +64,7 @@ impl Plugin for RagdollPlugin {
             .register_animation_message::<Recovered>()
             .register_animation_message::<Death>()
             .register_animation_message::<BodyDead>()
+            .register_animation_message::<Rested>()
             .register_animation_message::<Steadied>()
             .register_animation_message::<Toppled>();
         app.add_listener(route_hits.at_preview_time()).add_system(

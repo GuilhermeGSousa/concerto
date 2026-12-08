@@ -100,13 +100,26 @@ and mirrored. `planned_spans()` is the number of spans the definition asks
 for.
 
 `SimulationBoneSettings`: `position_joint` (`"Spine2"`) and `facing_joint`
-(`"Hips"`) are `JointName`s; `facing_axis` (`JointAxis::Y`) is the facing
-joint's forward in its own space, one of `X`, `NegX`, `Y`, `NegY`, `Z` and
-`NegZ`; `position_window` (31) and `facing_window`
-(61) are Savitzky-Golay windows. The simulation bone is the position joint's
-ground projection smoothed, with the smoothed yaw of the facing joint. A
-window longer than a span is clamped to the largest odd size that
-fits the span; a span too short for a window above 3 is left unsmoothed.
+(`"Hips"`) are `JointName`s; `facing` (`SimulationFacing::Along(JointAxis::Y)`)
+is how the facing joint turns the simulation bone; `position_window` (31) and
+`facing_window` (61) are Savitzky-Golay windows. The simulation bone is the
+position joint's ground projection smoothed, with the smoothed yaw of the
+facing joint. A window of 1 means no smoothing; any other window must be odd
+and greater than 3. A window longer than a span is clamped to the largest odd
+size that fits the span; a span too short for a window above 3 is left
+unsmoothed.
+
+`SimulationFacing` has two rules:
+
+- `Along(axis)` faces along `axis` of the facing joint's model-space rotation,
+  flattened onto the ground; the axis is one of `X`, `NegX`, `Y`, `NegY`, `Z`
+  and `NegZ`, in the joint's own space.
+- `AcrossHips` faces `concerto_animation::heading_across` of the facing joint's
+  model-space rotation times the inverse of its rest model-space rotation, so
+  it reads the body's heading, not the bone's own axes. It holds while the body
+  lies on its back, its front or its side, which `Along` does not. It assumes
+  the skeleton's rest faces `+Z` with `+X` across the hips, as UAL1 and LAFAN1
+  do.
 
 `JointName`, from `concerto-mesh`, is a `Copy` newtype over `Name` (from
 `concerto-name`) that reflects as a leaf, with `Deref<Target = str>`,
@@ -146,10 +159,11 @@ definition that is refused before the first span.
 | `ChannelValue` | the stored value does not apply to the channel, or the channel's `validate` failed |
 | `InvalidWeight` | a channel weight, from `check_weights`, that is not finite and positive |
 | `ChannelCountMismatch` | a `FeatureQuery` was used with a database of a different channel count |
-| `TrajectoryTooShort` | `FeatureQuery::build` was given fewer trajectory samples than the database's `sample_count` |
+| `TrajectoryTooShort` | `FeatureQuery::build` was given fewer trajectory samples than the database's `sample_count`, or `FeatureQuery::from_pose` was asked of a database with trajectory channels |
+| `SmoothedSimulation` | `FeatureQuery::from_pose` was asked of a database whose windows are not both 1 |
 | `RangeTooShort` | a range, or a whole clip, bakes fewer than 2 frames; it names the `entry` and the `range` in it, `None` for a whole clip |
 | `InvalidRange` | a range outside its clip, or with `start >= end`; it names the `entry` and the `range` in it, `None` for a whole clip of no length |
-| `InvalidWindow` | a window that is even or at most 3 |
+| `InvalidWindow` | a window other than 1 that is even or at most 3 |
 | `InvalidRate`, `InvalidSpeed`, `InvalidSampleDt` | `rate`, `speed` or `trajectory.sample_dt` not finite and positive |
 | `Mirror` | a `MirrorError`: the skeleton cannot be mirrored across `mirror_axis`, in `bake` or `pose` |
 | `NotBaked` | `pose` or a `FeatureQuery` was given a database with no baked part, or one whose channels can't normalise |
@@ -180,11 +194,13 @@ joint and its distance. Parentless bones are not checked.
 simulation bone is a Y-up ground projection with a yaw. LAFAN1's BVH skeleton
 needs `MirrorAxis::Z`. A mirrored entry's simulation bone faces the mirror of the
 original's forward only when the facing joint's rest axis, its model-space rest
-rotation times `facing_axis`, lies in the plane; the bake does not check this.
+rotation times the `Along` axis, lies in the plane; the bake does not check this.
 With no mirrored entry no mirror is built.
 
 `MotionDatabase` implements `Asset` by hand and stores its fields by name; see
-"Changing an asset type" in `docs/asset-importing.md`.
+"Changing an asset type" in `docs/asset-importing.md`. A file saved before
+`SimulationBoneSettings` had `facing` loads it as the default,
+`Along(JointAxis::Y)`, and ignores the `facing_axis` it stored.
 
 ### Feature channels
 
@@ -310,6 +326,12 @@ in orangeduck/Motion-Matching.
 | `TrajectoryPositions { samples: [0, 1, 2] }` | 6 (x, z) | 1.0 |
 | `TrajectoryDirections { samples: [0, 1, 2] }` | 6 (x, z) | 1.5 |
 
+`BoneDirections { bones, axis }` is not among them: it stores one axis of each
+bone's own frame (a `JointAxis`), rotated by the bone's model-space rotation into
+the simulation bone's frame, 3 floats per bone. It tells apart poses that put
+the bones in similar places but face differently, such as lying face up and
+face down.
+
 `samples` index the trajectory; 0 is one `sample_dt` ahead. With the default
 `TrajectorySettings` at 60 Hz they sit at +20, +40 and +60 frames. A missing
 bone or an index at or past `sample_count` makes `bake` return `ChannelValue`.
@@ -318,6 +340,7 @@ bone or an index at or past `sample_count` makes `bake` return `ChannelValue`.
 |---|---|
 | `BonePositions` | a `Ring` of radius 0.05 at each stored position |
 | `BoneVelocities` | an `Arrow` from the bone's position in `model_pose` along the stored velocity scaled by 0.1 |
+| `BoneDirections` | an `Arrow` from the bone's position in `model_pose` along the stored direction, 0.3 long |
 | `TrajectoryPositions` | `Line`s from the origin through the stored positions, with a `Ring` of radius 0.12 at each |
 | `TrajectoryDirections` | an `Arrow` 0.3 long from the sample's position in `trajectory` along the stored direction |
 
@@ -381,6 +404,27 @@ from `trajectory` expressed in `simulation` (the character's world transform).
 `build` is `raw` followed by `database.normalise`, the form the search compares.
 Both return `FrameOutOfRange`, `BoneCountMismatch`, `ChannelCountMismatch`,
 `TrajectoryTooShort` or `NotBaked` instead of panicking.
+
+```rust
+let PoseQuery { features, simulation } = query.from_pose(
+    &database,
+    &skeleton,
+    &PoseSample { local_pose: &local_pose, model_velocities: &velocities },
+)?;
+```
+
+`from_pose` builds the normalised vector of a pose that is not a database
+frame, such as a ragdoll's, the way the bake builds a frame's. It runs the
+pose through forward kinematics, places the simulation bone on it with the
+database's `SimulationBoneSettings`, re-expresses the parentless bones under
+that bone, and extracts every channel with no body motion. `simulation` is the
+bone it placed, in model space. `model_velocities` holds one model-space
+velocity per bone; empty reads as a body at rest. A frame's sampled pose and
+baked velocities give back that frame's features and simulation bone. It
+returns `SmoothedSimulation` when a window is not 1, since one pose cannot be
+smoothed as the bake smoothed its frames, `TrajectoryTooShort` when the
+database has trajectory channels, which a pose has no trajectory for, and
+`NotBaked`, `BoneCountMismatch`, `ChannelCountMismatch` or `MissingJoint`.
 
 `new` copies the database's live channels; `channels()` returns them in the
 database's order, which is what `preview_features` takes.
@@ -494,6 +538,7 @@ graph that holds the node.
 | `blend_halflife` | inertialization halflife after a jump | 0.1 s |
 | `play_rate` | how fast the playhead advances, as a multiple of the database `rate` | 1 |
 | `play_rate_param` | the `Name` of a blackboard float param that multiplies `play_rate`; `None` (unset), a missing key or a value that isn't an `f32` leaves `play_rate` alone | `None` |
+| `mode` | a `MatchMode`: `Continuous` searches against the predicted trajectory as the node plays, `FromDrawnPose` matches the drawn pose once and plays one entry to its end | `Continuous` |
 
 `MotionMatchingNode::new(database)` takes the defaults, and every other field
 has a `with_<field>`:
@@ -574,8 +619,8 @@ events to the `AnimationFrame` after copying the state's frame into it.
 `MotionMatchingState` is the node's per-player state. Its fields are
 private: the step that advances it is its own method, which the node's `update`
 calls. Other crates read it
-through `is_initialised()`, `has_failed()`, `frame()`, `pose()`, `query()` and
-`last_query()`.
+through `is_initialised()`, `has_failed()`, `frame()`, `pose()`, `query()`,
+`last_query()`, `drawn_match()` and `is_finished()`.
 
 `MotionMatchingState::last_query()` is a `LastQuery`, kept by each search:
 `features` is the raw query vector, `frame` the database frame it copied its
@@ -591,23 +636,71 @@ is `None` until a search runs and after
 query is not drawn. A frame with no search due keeps the last one.
 
 The state keeps the simulation bone's velocity and angular velocity at the
-playhead, in model space. Each step turns them back by
-the root joint's rotation away from rest, `q = simulation * root * rest⁻¹`, and
-scales them by the frame's animation time into the step's `RootMotion`:
-`translation = q⁻¹ * (velocity * dt * r)` and `rotation =
-from_scaled_angle_axis(q⁻¹ * (angular_velocity * dt * r))`. That is the frame a
-clip's root motion reads in. The node's `root_motion` gives it to the root-motion
-pass once the node is initialised and its pose has a joint per bone of the
-player's skeleton, and `RootMotion::IDENTITY` before, so it reaches
-`AnimationRootBone` the way a clip's does. The root joint is the database skeleton's first without a parent,
-and `rest` is that bone's rest on the skeleton playing it, so a database baked on
-one skeleton plays on another with the same bone ids. A frame with no step, on a
+playhead, in model space. Each step turns them back by the simulation bone's
+rotation at the playhead, `q = simulation`, and scales them by the frame's
+animation time into the step's `RootMotion`: `translation = q⁻¹ * (velocity *
+dt * r)` and `rotation = from_scaled_angle_axis(q⁻¹ * (angular_velocity * dt *
+r))`. That is the frame the pose is drawn in. The simulation bone stands on the
+ground and turns only about Y, so the root motion is a move on the ground and a
+turn about the vertical, also while the root lies on its back and the
+`AcrossHips` bone turns under it. A clip reads its root motion from the root's
+own facing instead, and nets that facing out of the root joint, so both draw the
+root in the frame their root motion reads in. The node's `root_motion` gives it
+to the root-motion pass once the node is initialised and its pose has a joint
+per bone of the player's skeleton, and `RootMotion::IDENTITY` before, so it
+reaches `AnimationRootBone` the way a clip's does. A frame with no step, on a
 missing asset, gives `RootMotion::IDENTITY`, and so does a frame that holds the
 pose at the end of its range.
 
 The root joint is written to the root bone's `Transform` like any other joint,
 relative to the simulation bone. Ground motion and yaw belong to the simulation
 bone, so what shows on the bone is the root's height, lean and offset from it.
+
+### Matching the drawn pose
+
+`MatchMode::FromDrawnPose` plays one match, such as a get-up from however a
+ragdoll lies:
+
+```rust
+let get_up = MotionMatchingNode::new(getup_database).with_mode(MatchMode::FromDrawnPose);
+```
+
+The node sets no `DataFactor`: put a `DataFactorNode` over its state for its
+root motion to move the character.
+
+A fresh state, from `create_state` or `reset`, waits to match. On the first
+update with the database baked and its clips loaded, the node reads
+`AnimationGraphContext::drawn_pose`, the local pose the character was last
+drawn in, takes each database bone from it by bone id, builds the query with
+`FeatureQuery::from_pose` at rest, and runs one `search` with no playhead,
+leaving out the last `ignore_range_end` frames of each range. It starts at the
+frame found, with no inertialization, and that update does not advance it.
+Until the database and clips load it stays waiting and outputs what it does
+before loading, so a transition into it blends toward that pose, and the match
+reads the pose drawn once they arrive; games load the database before the
+first get-up. A player with no `SkeletonComponent` never resolves the node's
+sources, so the node never ends; inside a `RetargetNode` the inner skeleton
+always exists.
+Inside a `RetargetNode` the drawn pose is retargeted onto the source skeleton
+first, so a database on one skeleton matches a character on another.
+
+It then plays that entry at the play rate with no further search, with root
+motion and clip events as in `Continuous`. At the entry's last frame it holds
+the frame and raises `ClipEnded` naming the entry's clip, once, inside the
+graph, so its state leaves on `OnMessage<ClipEnded>` as it does for a one-shot
+clip. With no drawn pose, a pose with a joint count other than the player
+skeleton's bone count, or a `from_pose` error, such as a database with a
+trajectory channel or a window other than 1, it plays the database's first
+frame and logs one warning naming the reason; it still ends with `ClipEnded`.
+A database it cannot play at all stops it, as in `Continuous`, and it raises
+`ClipEnded` naming the first entry's clip. It writes no `LastQuery`, since its
+query is in model space and `LastQuery` is in world space.
+
+`MotionMatchingState::drawn_match()` is a `DrawnMatch`: the `entry` it plays,
+its `clip_time` now and the match's `cost`, `None` when it fell back to the
+first frame; `is_finished()` says it reached the end. `graph_inspect` shows
+them on the node's live line, for example `entry 2 at 0.83 s, matched at cost
+0.412, finished`.
 
 ## Displacement
 
@@ -645,14 +738,14 @@ puts the root bone somewhere the database never saw and moves the character the
 wrong way. UAL's `Armature` has none, and LAFAN1 has no armature.
 
 A BVH scene puts `SkeletonComponent` on the root joint itself, so its space is
-the root's own global, which holds the rotation written to the root. That is on
-purpose. A delta has the root's rotation turned out of it, `q⁻¹` above and the
-same in a clip's root motion, and a space holding that rotation puts back what
-stays in the bone. So a root that stands across Y, as LAFAN1's hips do at about
-90°, moves along the body, where a space without it would read forward motion as
-vertical and drop it. The two cancel exactly only for a clip. In motion matching
-the delta reads this frame's pose and the space holds last frame's blended one,
-so they miss by a little every frame, and by more during an inertialized jump.
+the root's own global, which holds the rotation written to the root. A clip's
+root motion has the root's rotation turned out of it, and a space holding that
+rotation puts it back, so a root that stands across Y, as LAFAN1's hips do at
+about 90°, moves along the body. A `MotionMatchingNode`'s root motion reads in
+the simulation bone's frame, which the root's rotation is drawn relative to, so
+in that space it turns by the root's rotation once too often. Play a database on
+a skeleton whose space has no rotation of its own, as a glTF skinned node or a
+`RetargetNode` gives it.
 
 A `skeleton` with no `SkeletonComponent`, or no root, gives no root motion, and
 the character still gets its method's correction. An unresolved `skeleton` is
@@ -677,7 +770,23 @@ numbers in the old variant.
 | `Adjustment` | The character moves by root motion and is damped towards the capsule. | The capsule stops. The character keeps going on its root motion, pulled back only as far as the ratios allow. |
 | `Clamp` | The character moves by root motion and is kept within reach of the capsule. | The capsule stops, and the character stops within `max_distance` of it. |
 
-`data_factor` is clamped to 0..=1. The average is of positions, taken once a
+`data_factor` is clamped to 0..=1. A graph can raise it: `DataFactor`, a pose
+attribute read on bone 0 of the skeleton's `AnimationPlayer::attributes()`,
+gives `Synchronization` the larger of the two factors, and a missing one reads
+0. A `DataFactorNode` sets it to its `factor` over its input, so one over a
+get-up's state lets the get-up's root motion move a character whose own
+`data_factor` is 0; transitions blend it, and `Adjustment` and `Clamp` ignore it. While the
+capsule is `Carried`, whatever the method, a `DataFactor` above 0 moves the
+character by the root motion's ground translation and yaw, at the capsule's
+height, so a get-up moves it from the start of its fade while the body is still
+carried; at 0 it is put on the capsule, facing the way `Carried` holds. Either
+way the capsule's springs are held facing the character's yaw while it is
+carried, so when the carry ends they restart from it, and the capsule stays
+where it was carried to, and a `Synchronization` at the get-up's factor
+of 1 pulls it to the character; the transition back to the locomotion blends the
+factor to the method's own. A `RetargetNode` drops its inner graph's
+attributes, so the `DataFactorNode` goes over the retarget node, not inside it.
+The average is of positions, taken once a
 frame, so at 0 and at 1 the character moves at the code's speed or the data's,
 and between them its speed depends on the frame rate and is not the same average
 of the two speeds.

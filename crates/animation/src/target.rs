@@ -1,6 +1,7 @@
 use concerto_ecs::{
     Entity,
     command::CommandQueue,
+    component::scene::SceneEntityRef,
     entity::hierarchy::ChildOf,
     query::{
         Query,
@@ -18,13 +19,39 @@ use concerto_mesh::skeleton::{Skeleton, SkeletonComponent};
 
 use crate::{
     clip::{AnimationClip, ClipEventData},
+    evaluation::DrawnPose,
     event::Fired,
     graph::AnimationGraph,
     node::{CreateNodeInputs, EvaluateNodeInputs, UpdateNodeInputs},
     player::{AnimationHandleComponent, AnimationPlayer, root_bone_of},
-    pose::{FiredEvent, RootMotion},
+    pose::{FiredEvent, JointPose, RootMotion},
     root::AnimationRootBone,
 };
+
+struct DrawnBones<'a> {
+    bones: &'a [SceneEntityRef],
+    transforms: &'a Query<'a, 'a, &'static Transform>,
+}
+
+impl DrawnPose for DrawnBones<'_> {
+    fn read(&self, pose: &mut Vec<JointPose>) -> bool {
+        for bone in self.bones {
+            let Some(transform) = bone
+                .entity()
+                .and_then(|bone| self.transforms.get_entity(bone))
+            else {
+                pose.clear();
+                return false;
+            };
+            pose.push(JointPose {
+                translation: transform.translation,
+                rotation: transform.rotation,
+                scale: transform.scale,
+            });
+        }
+        !pose.is_empty()
+    }
+}
 
 pub(crate) fn initialize_skeletons(
     skeletons: Query<(Entity, &SkeletonComponent), Added<SkeletonComponent>>,
@@ -114,7 +141,7 @@ pub fn update_animation_players(
     mut animation_players: Query<(Entity, &mut AnimationPlayer, Option<&SkeletonComponent>)>,
     mut root_bones: Query<&mut AnimationRootBone>,
     parents: Query<&ChildOf>,
-    transforms: Query<&Transform>,
+    transforms: Query<&'static Transform>,
     globals: Query<&GlobalTransform>,
     animation_graphs: Res<AssetStore<AnimationGraph>>,
     skeletons: Res<AssetStore<Skeleton>>,
@@ -136,6 +163,10 @@ pub fn update_animation_players(
                     &globals,
                 )
             });
+            let drawn = component.map(|component| DrawnBones {
+                bones: component.bones(),
+                transforms: &transforms,
+            });
             animation_player.update(
                 entity,
                 delta_time,
@@ -143,6 +174,7 @@ pub fn update_animation_players(
                 skeleton,
                 root,
                 &inputs,
+                drawn.as_ref().map(|drawn| drawn as &dyn DrawnPose),
             );
             if let Some(skeleton) = skeleton {
                 root_motion =

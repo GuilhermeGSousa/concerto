@@ -7,7 +7,7 @@ use crate::{
         ChannelSource, FeatureChannel, FeatureChannelData, FeatureShape, FrameContext,
         ReflectFeatureChannel,
     },
-    definition::TrajectorySettings,
+    definition::{JointAxis, TrajectorySettings},
 };
 
 const BONE_RING: f32 = 0.05;
@@ -166,6 +166,78 @@ impl FeatureChannel for BoneVelocities {
                 out.push(FeatureShape::Arrow {
                     start,
                     end: start + Vec3::from_slice(velocity) * VELOCITY_SCALE,
+                });
+            }
+        }
+    }
+}
+
+/// The direction of one axis of each bone, in the simulation bone's frame; 3 values per bone.
+///
+/// It says which way a body part faces or points, which positions alone
+/// leave open: whether the chest faces up or down, or the spine is curled.
+#[derive(Reflect, Clone, Debug, PartialEq)]
+#[reflect(FeatureChannel)]
+pub struct BoneDirections {
+    /// The bones, by name; a bone the skeleton lacks fails the bake.
+    pub bones: Vec<JointName>,
+    /// The axis of each bone's own frame whose direction is taken.
+    pub axis: JointAxis,
+    /// How strongly the group counts against the others; positive and finite.
+    pub weight: f32,
+}
+
+impl Default for BoneDirections {
+    fn default() -> Self {
+        Self {
+            bones: Vec::new(),
+            axis: JointAxis::Y,
+            weight: 1.0,
+        }
+    }
+}
+
+impl FeatureChannel for BoneDirections {
+    fn dims(&self) -> usize {
+        3 * self.bones.len()
+    }
+
+    fn extract(&self, frame: &FrameContext, out: &mut [f32]) {
+        for (bone, out) in self.bones.iter().zip(out.chunks_mut(3)) {
+            let value = frame
+                .skeleton
+                .bone_index(bone.0)
+                .and_then(|index| frame.model_pose.get(index))
+                .map_or(Vec3::ZERO, |pose| {
+                    local_vector(frame, pose.rotation * self.axis.vector())
+                });
+            out.copy_from_slice(&value.to_array());
+        }
+    }
+
+    fn weight(&self) -> f32 {
+        self.weight
+    }
+
+    fn validate(
+        &self,
+        skeleton: &Skeleton,
+        _trajectory: &TrajectorySettings,
+    ) -> Result<(), String> {
+        check_bones(&self.bones, skeleton)
+    }
+
+    fn preview(&self, frame: &FrameContext, features: &[f32], out: &mut Vec<FeatureShape>) {
+        for (bone, direction) in self.bones.iter().zip(features.as_chunks::<3>().0) {
+            let pose = frame
+                .skeleton
+                .bone_index(bone.0)
+                .and_then(|index| frame.model_pose.get(index));
+            if let Some(pose) = pose {
+                let start = local_point(frame, pose.translation);
+                out.push(FeatureShape::Arrow {
+                    start,
+                    end: start + Vec3::from_slice(direction) * DIRECTION_LENGTH,
                 });
             }
         }

@@ -19,7 +19,7 @@ use glam::{Affine3A, Vec2, Vec3};
 use crate::{
     attribute::PoseAttributes,
     blackboard::AnimationBlackboard,
-    evaluation::{AnimationGraphContext, DriveContext, RaisedMessage, RootBone},
+    evaluation::{AnimationGraphContext, DrawnPose, DriveContext, RaisedMessage, RootBone},
     graph::{AnimationGraph, AnimationGraphState, AnimationNodeIndex, NodeVisit},
     message::{AnimationMessage, is_animation_message},
     node::{AnimationNode, ErasedAnimationNode, NodeState},
@@ -145,6 +145,7 @@ impl AnimationPlayer {
             drive_raised: &[],
             raised: Vec::new(),
             entity,
+            drawn: None,
         };
         let bone_ids = skeleton.map_or(&[][..], |skeleton| &skeleton.bone_ids);
         let mut context = DriveContext {
@@ -278,6 +279,13 @@ impl AnimationPlayer {
         self.graph_state.for_each_node(graphs, f);
     }
 
+    /// The per-bone attributes of the last evaluated frame, to change.
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn attributes_mut(&mut self) -> &mut PoseAttributes {
+        &mut self.attributes
+    }
+
     /// Calls `f` with each live node of type `N` in the player's graph, inner graphs included, its mutable state and the blackboard.
     #[cfg(any(test, feature = "test-support"))]
     #[doc(hidden)]
@@ -307,6 +315,7 @@ impl AnimationPlayer {
             drive_raised: &[],
             raised: Vec::new(),
             entity,
+            drawn: None,
         };
         self.graph_state
             .initialize(animation_graph, graphs, &context);
@@ -322,6 +331,7 @@ impl AnimationPlayer {
         skeleton: Option<&Skeleton>,
         root: Option<RootBone>,
         inputs: &Inputs<'_, '_>,
+        drawn: Option<&dyn DrawnPose>,
     ) {
         self.root = root;
         let mut context = AnimationGraphContext {
@@ -334,6 +344,7 @@ impl AnimationPlayer {
             drive_raised: &self.drive_raised,
             raised: Vec::new(),
             entity,
+            drawn,
         };
         self.graph_state.update(delta_time, graphs, &mut context);
         let mut raised = context.into_raised();
@@ -363,6 +374,7 @@ impl AnimationPlayer {
             drive_raised: &[],
             raised: Vec::new(),
             entity,
+            drawn: None,
         };
         self.graph_state
             .root_motion(graphs, &context, &skeleton.bone_ids)
@@ -403,6 +415,7 @@ impl AnimationPlayer {
             drive_raised: &[],
             raised: Vec::new(),
             entity,
+            drawn: None,
         };
 
         self.frame_pool.set_rest(rest_pose);

@@ -11,7 +11,9 @@ use concerto_mesh::skeleton::SkeletonComponent;
 use concerto_physics::{body::BodyId, carried::Carried, physics_state::PhysicsState};
 
 use crate::{
-    displacement::{yaw_of, CharacterDisplacement, CharacterLink, Placement},
+    displacement::{
+        yaw_of, CharacterDisplacement, CharacterLink, DataFactor, Placement, Synchronization,
+    },
     node::{trajectory_key, MotionMatchingTrajectory},
     simulation::{CharacterSimulation, DesiredMotion},
 };
@@ -67,7 +69,12 @@ pub fn publish_trajectory(
     }
 }
 
-/// Restarts a body's springs from the velocity and facing it was carried at, when it is let go.
+/// Restarts a body's springs from the velocity it was carried at, keeping the way they face, when it is let go.
+///
+/// While the body was carried, [`apply_character_displacement`] held its facing at the yaw of the
+/// character whose [`CharacterLink`] names it. The body stays where it was carried to: a
+/// [`Synchronization`] whose factor the graph holds at 1 pulls it to the character, which root
+/// motion may have moved away from it during the carry.
 pub fn restart_released_simulation(
     on: On<Remove<Carried>>,
     carried: Query<&Carried>,
@@ -80,7 +87,8 @@ pub fn restart_released_simulation(
     ) else {
         return;
     };
-    simulation.restart(carried.velocity.with_y(0.0), carried.facing);
+    let facing = simulation.facing.value;
+    simulation.restart(carried.velocity.with_y(0.0), facing);
 }
 
 fn in_world_space(delta: RootMotion, space: &GlobalTransform) -> RootMotion {
@@ -103,13 +111,17 @@ fn root_motion_of(
 
 /// Places each character by the root motion of its skeleton and its [`CharacterDisplacement`].
 ///
-/// A [`Synchronization`](crate::displacement::Synchronization)'s target is
-/// given to the capsule. A character whose capsule is `Carried` is put on the
-/// capsule, with no root motion.
+/// A [`Synchronization`]'s target is given to the capsule, and its `data_factor`
+/// is raised to the skeleton's [`DataFactor`] when that is larger. While a character's capsule is `Carried`
+/// and its [`DataFactor`] is above 0, the character moves by the root motion's ground translation and
+/// yaw, at the capsule's height, so a get-up moves it from the start of its fade; at 0 it is put on the
+/// capsule, facing the way `Carried` holds. Either way the capsule's springs are held facing the
+/// character's yaw, so they pick it up when the carry ends.
 pub fn apply_character_displacement(
     characters: Query<(Entity, &CharacterDisplacement, &CharacterLink)>,
     skeletons: Query<(&SkeletonComponent, &GlobalTransform)>,
     root_bones: Query<&AnimationRootBone>,
+    players: Query<&AnimationPlayer>,
     mut simulations: Query<&mut CharacterSimulation>,
     mut transforms: Query<&mut Transform>,
     carried: Query<&Carried>,
@@ -121,6 +133,16 @@ pub fn apply_character_displacement(
         let Some(capsule) = link.capsule.entity() else {
             continue;
         };
+        let graph_factor = link
+            .skeleton
+            .entity()
+            .and_then(|skeleton| players.get_entity(skeleton))
+            .map_or(0.0, |player| player.attributes().get::<DataFactor>(0).0);
+        let root_motion = link
+            .skeleton
+            .entity()
+            .and_then(|skeleton| root_motion_of(skeleton, &skeletons, &root_bones))
+            .unwrap_or(RootMotion::IDENTITY);
         if let Some(carried) = carried.get_entity(capsule) {
             let position = transforms
                 .get_entity_mut(capsule)
@@ -128,8 +150,18 @@ pub fn apply_character_displacement(
             if let (Some(position), Some(mut character)) =
                 (position, transforms.get_entity_mut(entity))
             {
-                character.translation = position;
-                character.rotation = carried.facing;
+                if graph_factor > 0.0 {
+                    let moved = character.translation + root_motion.translation.with_y(0.0);
+                    character.translation = moved.with_y(position.y);
+                    character.rotation =
+                        (yaw_of(root_motion.rotation) * character.rotation).normalize();
+                } else {
+                    character.translation = position;
+                    character.rotation = carried.facing;
+                }
+                if let Some(mut simulation) = simulations.get_entity_mut(capsule) {
+                    simulation.hold_facing(yaw_of(character.rotation));
+                }
             }
             continue;
         }
@@ -146,6 +178,14 @@ pub fn apply_character_displacement(
             continue;
         };
         let rotation = simulation.interpolated_facing(alpha);
+        let method = match method {
+            CharacterDisplacement::Synchronization(synchronization) => {
+                CharacterDisplacement::Synchronization(Synchronization {
+                    data_factor: synchronization.data_factor.max(graph_factor),
+                })
+            }
+            other => other.clone(),
+        };
         let displaced = method.displace(
             dt,
             Placement { position, rotation },
@@ -153,10 +193,7 @@ pub fn apply_character_displacement(
                 position: character.translation,
                 rotation: character.rotation,
             },
-            link.skeleton
-                .entity()
-                .and_then(|skeleton| root_motion_of(skeleton, &skeletons, &root_bones))
-                .unwrap_or(RootMotion::IDENTITY),
+            root_motion,
         );
         character.translation = displaced.character.position;
         character.rotation = displaced.character.rotation;
@@ -504,8 +541,53 @@ mod tests {
         assert_yaw(rotation_of(&world, character), 0.8 * alpha);
     }
 
+    fn set_data_factor(world: &mut World, character: Entity, data_factor: f32) {
+        let skeleton = world
+            .get_component_for_entity::<CharacterLink>(character)
+            .unwrap()
+            .skeleton
+            .entity()
+            .unwrap();
+        let mut player = AnimationPlayer::new(1);
+        player.attributes_mut().channel_mut::<DataFactor>(1)[0] = DataFactor(data_factor);
+        world.insert(player, skeleton);
+    }
+
+    fn spawn_carried_capsule(world: &mut World, facing: f32) -> Entity {
+        world.spawn((
+            Carried {
+                velocity: Vec3::ZERO,
+                facing: Quat::from_rotation_y(facing),
+            },
+            CharacterSimulation::default(),
+            Transform::IDENTITY,
+        ))
+    }
+
+    fn spawn_carried_character(
+        world: &mut World,
+        capsule: Entity,
+        method: CharacterDisplacement,
+        root_motion: RootMotion,
+        data_factor: f32,
+    ) -> Entity {
+        let facing = world
+            .get_component_for_entity::<Carried>(capsule)
+            .unwrap()
+            .facing;
+        let character = spawn_moving_character(world, capsule, method, Vec3::ZERO, root_motion);
+        world
+            .get_component_for_entity_mut::<Transform>(character)
+            .unwrap()
+            .rotation = facing;
+        set_data_factor(world, character, data_factor);
+        character
+    }
+
     #[test]
-    fn synchronization_pulls_the_capsule_to_its_target_and_other_methods_do_not() {
+    fn root_motion_pulls_a_synchronized_capsule_and_moves_a_carried_character_while_the_graph_asks()
+    {
+        let frames = 3;
         let mut world = displacement_world();
         let synchronized = spawn_capsule(&mut world, Vec3::ZERO);
         spawn_moving_character(
@@ -522,14 +604,58 @@ mod tests {
             clamp(0.1, 1.0),
             Vec3::new(1.0, 0.0, 0.0),
         );
+        let graph_driven = spawn_capsule(&mut world, Vec3::ZERO);
+        let character = spawn_moving_character(
+            &mut world,
+            graph_driven,
+            synchronization(0.0),
+            Vec3::new(1.0, 0.0, 0.0),
+            forward_by(0.5),
+        );
+        set_data_factor(&mut world, character, 1.0);
+        let turning = RootMotion {
+            translation: Vec3::new(0.0, 0.1, 0.3),
+            rotation: Quat::from_rotation_y(0.2),
+        };
+        let capsule = spawn_carried_capsule(&mut world, 0.7);
+        let carried_getting_up =
+            spawn_carried_character(&mut world, capsule, synchronization(0.0), turning, 1.0);
+        let capsule = spawn_carried_capsule(&mut world, 0.7);
+        let carried_limp =
+            spawn_carried_character(&mut world, capsule, synchronization(0.0), turning, 0.0);
+        let released = spawn_carried_capsule(&mut world, 0.7);
+        spawn_carried_character(&mut world, released, clamp(0.1, 0.0), turning, 1.0);
+        world.add_listener(restart_released_simulation);
 
-        run_once(&mut world, apply_character_displacement);
+        for _ in 0..frames {
+            run_once(&mut world, apply_character_displacement);
+        }
+        world.remove_component::<Carried>(released);
 
+        let reach = 1.0 + 0.5 * frames as f32;
         assert_near(
             simulation_of(&world, synchronized).pull,
-            Vec3::new(1.5, 0.0, 0.0),
+            Vec3::new(reach, 0.0, 0.0),
         );
         assert_eq!(simulation_of(&world, clamped).pull, Vec3::ZERO);
+        assert_near(
+            simulation_of(&world, graph_driven).pull,
+            Vec3::new(reach, 0.0, 0.0),
+        );
+        assert_yaw(
+            rotation_of(&world, carried_getting_up),
+            0.7 + 0.2 * frames as f32,
+        );
+        assert_near(
+            position_of(&world, carried_getting_up),
+            Vec3::new(0.0, 0.0, 0.3 * frames as f32),
+        );
+        assert_yaw(rotation_of(&world, carried_limp), 0.7);
+        assert_near(position_of(&world, carried_limp), Vec3::ZERO);
+        assert_yaw(
+            simulation_of(&world, released).facing.value,
+            0.7 + 0.2 * frames as f32,
+        );
     }
 
     #[test]

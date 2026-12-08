@@ -3,7 +3,8 @@ use concerto_foundation::assets::{handle::AssetHandle, AssetId};
 use concerto_mesh::{JointPose, Skeleton};
 use concerto_motion_matching::{
     FeatureChannel, FeatureChannelData, FrameContext, JointAxis, MirrorAxis, MotionDatabase,
-    MotionEntry, ReflectFeatureChannel, SimulationBoneSettings, TimeRange, TrajectorySettings,
+    MotionEntry, ReflectFeatureChannel, SimulationBoneSettings, SimulationFacing, TimeRange,
+    TrajectorySettings,
 };
 use concerto_reflect::Reflect;
 use glam::{Mat4, Vec3};
@@ -101,7 +102,7 @@ fn encoded_definition() -> MotionDatabase {
         simulation: SimulationBoneSettings {
             position_joint: "Child".into(),
             facing_joint: "Root".into(),
-            facing_axis: JointAxis::Z,
+            facing: SimulationFacing::Along(JointAxis::Z),
             position_window: 5,
             facing_window: 7,
         },

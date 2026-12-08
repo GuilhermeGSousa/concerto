@@ -677,7 +677,7 @@ pub enum BakeError {
         /// The index of the range in the entry; `None` for a whole clip.
         range: Option<usize>,
     },
-    /// A smoothing window is even or not greater than 3.
+    /// A smoothing window other than 1 is even or not greater than 3.
     InvalidWindow {
         /// The setting's name.
         name: &'static str,
@@ -706,6 +706,8 @@ pub enum BakeError {
         /// The samples the trajectory has.
         actual: usize,
     },
+    /// A query was asked of one pose for a database whose simulation bone is smoothed, which no single pose reproduces.
+    SmoothedSimulation,
     /// A mirrored entry's pose cannot be mirrored.
     Mirror(MirrorError),
     /// The database has not been derived yet.
@@ -765,7 +767,10 @@ impl fmt::Display for BakeError {
                 )
             }
             BakeError::InvalidWindow { name, window } => {
-                write!(f, "{name} window {window} must be odd and greater than 3")
+                write!(
+                    f,
+                    "{name} window {window} must be 1, or odd and greater than 3"
+                )
             }
             BakeError::InvalidRate(rate) => write!(f, "rate {rate} must be positive"),
             BakeError::InvalidSpeed(speed) => write!(f, "speed {speed} must be positive"),
@@ -784,6 +789,10 @@ impl fmt::Display for BakeError {
                     "the trajectory has {actual} samples, a channel reads {needed}"
                 )
             }
+            BakeError::SmoothedSimulation => write!(
+                f,
+                "a query from a pose needs a database whose position_window and facing_window are both 1"
+            ),
             BakeError::Mirror(error) => write!(f, "the pose cannot be mirrored: {error}"),
             BakeError::NotBaked => write!(f, "the motion database has not been derived yet"),
         }

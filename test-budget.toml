@@ -1,5 +1,5 @@
 "." = 3
-"crates/animation" = 96
+"crates/animation" = 98
 "crates/animation-editor" = 24
 "crates/app" = 18
 "crates/asset-build" = 4
@@ -18,7 +18,7 @@
 "crates/import" = 24
 "crates/mcp" = 10
 "crates/mesh" = 10
-"crates/motion-matching" = 70
+"crates/motion-matching" = 71
 "crates/motion-matching-editor" = 12
 "crates/motion-matching-gizmos" = 1
 "crates/name" = 3
@@ -32,7 +32,7 @@
 "crates/procedural-animation" = 29
 "crates/procedural-animation-gizmos" = 1
 "crates/project" = 15
-"crates/ragdoll" = 21
+"crates/ragdoll" = 20
 "crates/ragdoll-editor" = 3
 "crates/reflect" = 17
 "crates/render" = 92

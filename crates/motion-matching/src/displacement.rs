@@ -1,16 +1,25 @@
 use std::f32::consts::FRAC_PI_2;
 
-use concerto_animation::pose::{twist_about, RootMotion};
+use concerto_animation::{
+    attribute::PoseAttribute,
+    evaluation::AnimationGraphContext,
+    node::{AnimationNode, EditorAnimationNode, InputSlots, ReflectAnimationNode},
+    pose::{twist_about, AnimationFrame, EvaluatedFrame, FramePool, RootMotion},
+};
 use concerto_ecs::{
     component::scene::SceneEntityRef,
     reflect::{ReflectComponent, ReflectSceneComponent},
+    system::input::SystemInputData,
     Component,
 };
 use concerto_foundation::math::spring_damper::{
     damp_adjustment_exact, from_scaled_angle_axis, quat_abs, to_scaled_angle_axis,
 };
+use concerto_name::name;
 use concerto_reflect::{Reflect, ReflectDefault};
 use glam::{Quat, Vec3};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 const ADJUSTMENT_EPS: f32 = 1.0e-8;
 
@@ -34,10 +43,106 @@ impl Default for CharacterDisplacement {
     }
 }
 
+/// How far root motion places the character this frame, from 0 to 1, read on the root bone of the skeleton's player attributes.
+///
+/// A [`Synchronization`] uses the larger of this and its own `data_factor`, so a graph state such as a
+/// get-up can let root motion move a character whose method would otherwise ignore it. While the
+/// character's capsule is `Carried`, any factor above 0 moves the character by the root motion, in
+/// ground translation and yaw, so a get-up moves it from the start of its fade; at 0 it sits on the
+/// capsule. When the carry ends the capsule catches up with the character, and the transition out of
+/// the get-up blends the factor back to the method's own. A missing attribute reads 0, and
+/// transitions blend it linearly.
+///
+/// `apply_character_displacement` reads the attributes the player evaluated last frame, so the
+/// factor trails the root motion by one frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct DataFactor(pub f32);
+
+impl PoseAttribute for DataFactor {
+    fn neutral() -> Self {
+        Self(0.0)
+    }
+
+    fn blend(&mut self, self_weight: f32, other: &Self, other_weight: f32) {
+        let total = self_weight + other_weight;
+        if total > 0.0 {
+            self.0 = (self.0 * self_weight + other.0 * other_weight) / total;
+        }
+    }
+}
+
+/// Passes its input's pose through and sets its root bone's [`DataFactor`] to `factor`.
+///
+/// Put it over a graph state whose root motion should move the character, such as a get-up,
+/// whatever the character's own [`Synchronization`] factor.
+#[derive(Clone, Debug, PartialEq, Reflect, Serialize, Deserialize)]
+#[reflect(AnimationNode, Default)]
+pub struct DataFactorNode {
+    /// The factor set on the root bone, from 0 to 1.
+    pub factor: f32,
+}
+
+impl Default for DataFactorNode {
+    fn default() -> Self {
+        Self::new(1.0)
+    }
+}
+
+impl DataFactorNode {
+    /// A node that sets the root bone's [`DataFactor`] to `factor`.
+    pub fn new(factor: f32) -> Self {
+        Self { factor }
+    }
+}
+
+impl AnimationNode for DataFactorNode {
+    type State = ();
+    type CreateInput = ();
+    type UpdateInput = ();
+    type EvaluateInput = ();
+    type DriveInput = ();
+
+    fn create_state(&self, _: &(), _: &AnimationGraphContext<'_>) {}
+
+    fn update(&self, _: &mut (), _: f32, _: &(), _: &mut AnimationGraphContext<'_>) {}
+
+    fn evaluate(
+        &self,
+        _: &mut (),
+        _: &SystemInputData<'_, '_, ()>,
+        _: &AnimationGraphContext<'_>,
+        _: &[Uuid],
+        inputs: &[EvaluatedFrame],
+        _: &mut FramePool,
+        output: &mut AnimationFrame,
+    ) {
+        if let Some(input) = inputs.first() {
+            output.copy_from(&input.frame);
+        }
+        let bones = output.len();
+        if let Some(root) = output
+            .attributes_mut()
+            .channel_mut::<DataFactor>(bones)
+            .first_mut()
+        {
+            *root = DataFactor(self.factor);
+        }
+    }
+
+    fn reset(&self, _: &mut ()) {}
+}
+
+impl EditorAnimationNode for DataFactorNode {
+    fn input_slots(&self) -> InputSlots {
+        InputSlots::Fixed(vec![name!("pose")])
+    }
+}
+
 /// Places the character and the capsule at a weighted average of the two each frame.
 ///
 /// `data_factor` is clamped to `0..=1`: 0 is code-driven, 1 is data-driven,
-/// and how fast values in between converge depends on the frame rate.
+/// and how fast values in between converge depends on the frame rate. The
+/// graph's [`DataFactor`], set by a [`DataFactorNode`], raises it for as long as the graph sets it.
 #[derive(Reflect, Clone, Debug, PartialEq)]
 #[reflect(Default)]
 pub struct Synchronization {

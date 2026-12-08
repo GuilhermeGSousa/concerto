@@ -6,7 +6,8 @@ use concerto_motion_matching::bake::{model_pose, model_velocities, reexpress_roo
 use concerto_motion_matching::{
     BakeError, BodyMotion, ChannelSource, ClipTime, FeatureChannel, FeatureChannelData,
     FrameContext, JointAxis, MotionDatabase, MotionEntry, ReflectFeatureChannel,
-    SimulationBoneSettings, SpanSource, TimeRange, TrajectorySample, TrajectorySettings,
+    SimulationBoneSettings, SimulationFacing, SpanSource, TimeRange, TrajectorySample,
+    TrajectorySettings,
 };
 use concerto_reflect::Reflect;
 use glam::{Mat4, Quat, Vec3};
@@ -102,7 +103,7 @@ fn a_straight_walk_faces_its_travel_and_moves_at_walk_speed() {
     let poses = walk_model_poses(&skeleton, 2.0, 60.0);
 
     let settings = SimulationBoneSettings {
-        facing_axis: JointAxis::Z,
+        facing: SimulationFacing::Along(JointAxis::Z),
         ..Default::default()
     };
 
@@ -222,7 +223,7 @@ fn baking_definition(
         rate: 30.0,
         speed: 1.0,
         simulation: SimulationBoneSettings {
-            facing_axis: JointAxis::Z,
+            facing: SimulationFacing::Along(JointAxis::Z),
             position_window: 5,
             facing_window: 5,
             ..Default::default()
