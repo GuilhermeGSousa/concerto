@@ -118,6 +118,35 @@ impl TokenList {
             .any(|token| token.name == of && token.value == value);
         self.add(name, if same { format!("{{{of}}}") } else { value })
     }
+
+    fn spacing(theme: &UITheme, metrics: &EditorMetrics) -> Self {
+        let mut list = Self::default();
+        list.px("space-xs", theme.spacing_xs)
+            .px("space-sm", theme.spacing_sm)
+            .px("space-md", theme.spacing_md)
+            .px("space-lg", theme.spacing_lg)
+            .px("dock-gap", theme.dock_gap)
+            .px("tab-height", metrics.tab_height)
+            .px("pill-height", metrics.pill_height)
+            .px("picker-padding", theme.picker_padding)
+            .px("picker-gap", theme.picker_gap)
+            .px("picker-menu-width", metrics.picker_menu_width)
+            .px("graph-node-width", metrics.graph_node_width)
+            .px("row-height", theme.row_height)
+            .px("control-height", theme.control_height)
+            .px("tree-indent", theme.tree_indent)
+            .px("tree-caret-column", theme.tree_caret_column)
+            .px("icon-column", ICON_COLUMN);
+        list
+    }
+
+    fn radius(theme: &UITheme) -> Self {
+        let mut list = Self::default();
+        list.px("radius-sm", theme.radius_sm)
+            .px("radius-md", theme.radius_md)
+            .px("radius-lg", theme.radius_lg);
+        list
+    }
 }
 
 #[derive(Serialize)]
@@ -300,210 +329,189 @@ fn usage(name: &str) -> String {
     }
 }
 
-fn meta() -> Meta {
-    Meta {
-        source: "github",
-        repo: "GuilhermeGSousa/concerto",
-        package: "crates/ui, crates/editor",
-        paths: Paths {
-            tokens: vec![
-                "crates/ui/src/theme.rs",
-                "crates/editor/src/fonts.rs",
-                "crates/editor/src/dock.rs",
-                "crates/editor/src/tools/gizmo.rs",
-                "crates/editor/src/tools/camera.rs",
-                "crates/debug-gizmos/src/component.rs",
-                "crates/editor/src/timeline.rs",
-                "crates/editor/src/graph_canvas.rs",
-                "crates/editor/src/metrics.rs",
-            ],
+impl Meta {
+    fn new() -> Self {
+        Self {
+            source: "github",
+            repo: "GuilhermeGSousa/concerto",
+            package: "crates/ui, crates/editor",
+            paths: Paths {
+                tokens: vec![
+                    "crates/ui/src/theme.rs",
+                    "crates/editor/src/fonts.rs",
+                    "crates/editor/src/dock.rs",
+                    "crates/editor/src/tools/gizmo.rs",
+                    "crates/editor/src/tools/camera.rs",
+                    "crates/debug-gizmos/src/component.rs",
+                    "crates/editor/src/timeline.rs",
+                    "crates/editor/src/graph_canvas.rs",
+                    "crates/editor/src/metrics.rs",
+                ],
+                fonts: vec![
+                    "crates/editor/fonts/Inter",
+                    "crates/editor/fonts/Phosphor",
+                    "crates/editor/fonts/Concerto",
+                ],
+                assets: vec![
+                    "crates/editor/fonts/Concerto/ConcertoMark.ttf",
+                    "crates/editor/fonts/Phosphor/Phosphor.ttf",
+                ],
+                docs: vec!["crates/editor/README.md"],
+            },
+            components: Components {
+                panel: "crates/ui/src/elements/surface.rs",
+                button: "crates/ui/src/elements/button.rs",
+                play_button: "crates/editor/src/tabs.rs",
+                chip: "crates/ui/src/elements/chip.rs",
+                checkbox: "crates/ui/src/elements/controls.rs",
+                slider: "crates/ui/src/elements/controls.rs",
+                text_field: "crates/ui/src/elements/field.rs",
+                tree: "crates/ui/src/elements/list.rs",
+                tab: "crates/ui/src/theme.rs",
+                popup: "crates/ui/src/elements/popup.rs",
+                splitter: "crates/ui/src/elements/controls.rs",
+                timeline: "crates/editor/src/timeline.rs",
+                graph_canvas: "crates/editor/src/graph_canvas.rs",
+                color_picker: "crates/ui/src/color_picker.rs",
+                asset_picker: "crates/editor/src/asset_picker/mod.rs",
+                entity_picker: "crates/editor/src/entity_picker.rs",
+            },
+        }
+    }
+}
+
+impl ColorSection {
+    fn new(theme: &UITheme) -> Self {
+        let mut list = TokenList::default();
+        list.color("canvas", theme.canvas)
+            .color("surface", theme.surface)
+            .color("surface-raised", theme.surface_raised)
+            .color("surface-overlay", theme.surface_overlay)
+            .color("surface-hovered", theme.surface_hovered)
+            .color("text", theme.text)
+            .color("text-muted", theme.text_muted)
+            .color("border", theme.border)
+            .color("on-accent", theme.on_accent)
+            .color("divider", theme.divider)
+            .color("border-card", theme.border_card)
+            .color("accent", theme.accent)
+            .color("accent-hovered", theme.accent_hovered)
+            .color("accent-secondary", theme.accent_secondary)
+            .color("active", theme.active)
+            .aliased("focus", theme.focus, "accent-hovered")
+            .color("error", theme.error)
+            .color("warning", theme.warning)
+            .color("selection", theme.selection())
+            .color("text-selection", theme.text_selection)
+            .aliased("caret", theme.caret, "text")
+            .color("disabled", theme.disabled)
+            .color("scrim", theme.scrim)
+            .color("gizmo-x", Axis::X.color())
+            .color("gizmo-y", Axis::Y.color())
+            .color("gizmo-z", Axis::Z.color())
+            .color("gizmo-highlight", HIGHLIGHT)
+            .color("gizmo-grid", GRID_LINES)
+            .aliased("gizmo-bounds", BOUNDS_COLOR, "accent")
+            .color("gizmo-light", LIGHT_COLOR)
+            .color("gizmo-camera", CAMERA_COLOR)
+            .color("gizmo-bone", BONE_COLOR);
+        Self {
+            themes: vec![ThemeName {
+                id: "nocturne",
+                name: "Nocturne",
+            }],
+            tokens: list.tokens,
+        }
+    }
+}
+
+impl TypeSection {
+    fn new(theme: &UITheme) -> Self {
+        let sm = theme.font_size_sm;
+        let md = theme.font_size_md;
+        let lg = theme.font_size_lg;
+        let icons: Vec<String> = [
+            glyph::CUBE,
+            glyph::CAMERA,
+            glyph::LIGHTBULB,
+            glyph::STACK,
+            glyph::PLAY,
+        ]
+        .iter()
+        .map(char::to_string)
+        .collect();
+        Self {
             fonts: vec![
-                "crates/editor/fonts/Inter",
-                "crates/editor/fonts/Phosphor",
-                "crates/editor/fonts/Concerto",
+                Font::new(INTER, "fonts/Inter-Regular.ttf", REGULAR),
+                Font::new(INTER, "fonts/Inter-Medium.ttf", MEDIUM),
+                Font::new(INTER, "fonts/Inter-SemiBold.ttf", SEMIBOLD),
+                Font::new(PHOSPHOR, "fonts/Phosphor.ttf", REGULAR),
+                Font::new(BRAND, "fonts/ConcertoMark.ttf", REGULAR),
             ],
-            assets: vec![
-                "crates/editor/fonts/Concerto/ConcertoMark.ttf",
-                "crates/editor/fonts/Phosphor/Phosphor.ttf",
+            families: Families {
+                sans: format!("\"{INTER}\", system-ui, sans-serif"),
+                icon: format!("\"{PHOSPHOR}\""),
+                mark: format!("\"{BRAND}\""),
+                mono: "ui-monospace, \"DejaVu Sans Mono\", monospace",
+            },
+            groups: vec![
+                StyleGroup {
+                    name: "Text",
+                    family: "sans",
+                    styles: vec![
+                        Style::new(theme, "heading", lg, MEDIUM, "Animation Graph"),
+                        Style::new(theme, "body", md, REGULAR, "Transform · Translation · 0.00"),
+                        Style::new(theme, "body-medium", md, MEDIUM, "Concerto"),
+                        Style::new(theme, "body-semibold", md, SEMIBOLD, "Play"),
+                        Style::new(theme, "small", sm, REGULAR, "3 warnings · 60 fps"),
+                        Style::new(theme, "panel-title", sm, MEDIUM, "HIERARCHY"),
+                    ],
+                },
+                StyleGroup {
+                    name: "Glyphs",
+                    family: "icon",
+                    styles: vec![
+                        Style::new(theme, "icon", ICON_SIZE, REGULAR, icons.join(" ")),
+                        Style::new(
+                            theme,
+                            "tree-caret",
+                            theme.tree_caret_font_size,
+                            REGULAR,
+                            format!(
+                                "{} {}",
+                                theme.tree_caret_collapsed, theme.tree_caret_expanded
+                            ),
+                        )
+                        .with_family(family_key(&theme.tree_caret_family)),
+                    ],
+                },
+                StyleGroup {
+                    name: "Readouts",
+                    family: "mono",
+                    styles: vec![
+                        Style::new(theme, "readout", md, REGULAR, "1.25 s · f37 / 72"),
+                        Style::new(theme, "badge", sm, REGULAR, "0.75"),
+                    ],
+                },
             ],
-            docs: vec!["crates/editor/README.md"],
-        },
-        components: Components {
-            panel: "crates/ui/src/elements/surface.rs",
-            button: "crates/ui/src/elements/button.rs",
-            play_button: "crates/editor/src/tabs.rs",
-            chip: "crates/ui/src/elements/chip.rs",
-            checkbox: "crates/ui/src/elements/controls.rs",
-            slider: "crates/ui/src/elements/controls.rs",
-            text_field: "crates/ui/src/elements/field.rs",
-            tree: "crates/ui/src/elements/list.rs",
-            tab: "crates/ui/src/theme.rs",
-            popup: "crates/ui/src/elements/popup.rs",
-            splitter: "crates/ui/src/elements/controls.rs",
-            timeline: "crates/editor/src/timeline.rs",
-            graph_canvas: "crates/editor/src/graph_canvas.rs",
-            color_picker: "crates/ui/src/color_picker.rs",
-            asset_picker: "crates/editor/src/asset_picker/mod.rs",
-            entity_picker: "crates/editor/src/entity_picker.rs",
-        },
+        }
     }
 }
 
-fn colors(theme: &UITheme) -> ColorSection {
-    let mut list = TokenList::default();
-    list.color("canvas", theme.canvas)
-        .color("surface", theme.surface)
-        .color("surface-raised", theme.surface_raised)
-        .color("surface-overlay", theme.surface_overlay)
-        .color("surface-hovered", theme.surface_hovered)
-        .color("text", theme.text)
-        .color("text-muted", theme.text_muted)
-        .color("border", theme.border)
-        .color("on-accent", theme.on_accent)
-        .color("divider", theme.divider)
-        .color("border-card", theme.border_card)
-        .color("accent", theme.accent)
-        .color("accent-hovered", theme.accent_hovered)
-        .color("accent-secondary", theme.accent_secondary)
-        .color("active", theme.active)
-        .aliased("focus", theme.focus, "accent-hovered")
-        .color("error", theme.error)
-        .color("warning", theme.warning)
-        .color("selection", theme.selection())
-        .color("text-selection", theme.text_selection)
-        .aliased("caret", theme.caret, "text")
-        .color("disabled", theme.disabled)
-        .color("scrim", theme.scrim)
-        .color("gizmo-x", Axis::X.color())
-        .color("gizmo-y", Axis::Y.color())
-        .color("gizmo-z", Axis::Z.color())
-        .color("gizmo-highlight", HIGHLIGHT)
-        .color("gizmo-grid", GRID_LINES)
-        .aliased("gizmo-bounds", BOUNDS_COLOR, "accent")
-        .color("gizmo-light", LIGHT_COLOR)
-        .color("gizmo-camera", CAMERA_COLOR)
-        .color("gizmo-bone", BONE_COLOR);
-    ColorSection {
-        themes: vec![ThemeName {
-            id: "nocturne",
-            name: "Nocturne",
-        }],
-        tokens: list.tokens,
-    }
-}
-
-fn typography(theme: &UITheme) -> TypeSection {
-    let sm = theme.font_size_sm;
-    let md = theme.font_size_md;
-    let lg = theme.font_size_lg;
-    let icons: Vec<String> = [
-        glyph::CUBE,
-        glyph::CAMERA,
-        glyph::LIGHTBULB,
-        glyph::STACK,
-        glyph::PLAY,
-    ]
-    .iter()
-    .map(char::to_string)
-    .collect();
-    TypeSection {
-        fonts: vec![
-            Font::new(INTER, "fonts/Inter-Regular.ttf", REGULAR),
-            Font::new(INTER, "fonts/Inter-Medium.ttf", MEDIUM),
-            Font::new(INTER, "fonts/Inter-SemiBold.ttf", SEMIBOLD),
-            Font::new(PHOSPHOR, "fonts/Phosphor.ttf", REGULAR),
-            Font::new(BRAND, "fonts/ConcertoMark.ttf", REGULAR),
-        ],
-        families: Families {
-            sans: format!("\"{INTER}\", system-ui, sans-serif"),
-            icon: format!("\"{PHOSPHOR}\""),
-            mark: format!("\"{BRAND}\""),
-            mono: "ui-monospace, \"DejaVu Sans Mono\", monospace",
-        },
-        groups: vec![
-            StyleGroup {
-                name: "Text",
-                family: "sans",
-                styles: vec![
-                    Style::new(theme, "heading", lg, MEDIUM, "Animation Graph"),
-                    Style::new(theme, "body", md, REGULAR, "Transform · Translation · 0.00"),
-                    Style::new(theme, "body-medium", md, MEDIUM, "Concerto"),
-                    Style::new(theme, "body-semibold", md, SEMIBOLD, "Play"),
-                    Style::new(theme, "small", sm, REGULAR, "3 warnings · 60 fps"),
-                    Style::new(theme, "panel-title", sm, MEDIUM, "HIERARCHY"),
-                ],
-            },
-            StyleGroup {
-                name: "Glyphs",
-                family: "icon",
-                styles: vec![
-                    Style::new(theme, "icon", ICON_SIZE, REGULAR, icons.join(" ")),
-                    Style::new(
-                        theme,
-                        "tree-caret",
-                        theme.tree_caret_font_size,
-                        REGULAR,
-                        format!(
-                            "{} {}",
-                            theme.tree_caret_collapsed, theme.tree_caret_expanded
-                        ),
-                    )
-                    .with_family(family_key(&theme.tree_caret_family)),
-                ],
-            },
-            StyleGroup {
-                name: "Readouts",
-                family: "mono",
-                styles: vec![
-                    Style::new(theme, "readout", md, REGULAR, "1.25 s · f37 / 72"),
-                    Style::new(theme, "badge", sm, REGULAR, "0.75"),
-                ],
-            },
-        ],
-    }
-}
-
-fn spacing(theme: &UITheme, metrics: &EditorMetrics) -> TokenList {
-    let mut list = TokenList::default();
-    list.px("space-xs", theme.spacing_xs)
-        .px("space-sm", theme.spacing_sm)
-        .px("space-md", theme.spacing_md)
-        .px("space-lg", theme.spacing_lg)
-        .px("dock-gap", theme.dock_gap)
-        .px("tab-height", metrics.tab_height)
-        .px("pill-height", metrics.pill_height)
-        .px("picker-padding", theme.picker_padding)
-        .px("picker-gap", theme.picker_gap)
-        .px("picker-menu-width", metrics.picker_menu_width)
-        .px("graph-node-width", metrics.graph_node_width)
-        .px("row-height", theme.row_height)
-        .px("control-height", theme.control_height)
-        .px("tree-indent", theme.tree_indent)
-        .px("tree-caret-column", theme.tree_caret_column)
-        .px("icon-column", ICON_COLUMN);
-    list
-}
-
-fn radius(theme: &UITheme) -> TokenList {
-    let mut list = TokenList::default();
-    list.px("radius-sm", theme.radius_sm)
-        .px("radius-md", theme.radius_md)
-        .px("radius-lg", theme.radius_lg);
-    list
-}
-
-fn layout() -> LayoutSection {
-    let layout = EditorLayout::default();
-    let mut list = TokenList::default();
-    list.px("panel-left", layout.left)
-        .px("panel-right", layout.right)
-        .px("panel-bottom", layout.bottom)
-        .px("panel-browser", layout.browser)
-        .px("centre-min-width", EditorLayout::CENTRE_MIN_WIDTH)
-        .px("centre-min-height", EditorLayout::CENTRE_MIN_HEIGHT);
-    LayoutSection {
-        note: "EditorLayout defaults, in logical pixels; ResizePanel and the set_panel_size MCP tool change them.",
-        tokens: list.tokens,
+impl LayoutSection {
+    fn new() -> Self {
+        let layout = EditorLayout::default();
+        let mut list = TokenList::default();
+        list.px("panel-left", layout.left)
+            .px("panel-right", layout.right)
+            .px("panel-bottom", layout.bottom)
+            .px("panel-browser", layout.browser)
+            .px("centre-min-width", EditorLayout::CENTRE_MIN_WIDTH)
+            .px("centre-min-height", EditorLayout::CENTRE_MIN_HEIGHT);
+        Self {
+            note: "EditorLayout defaults, in logical pixels; ResizePanel and the set_panel_size MCP tool change them.",
+            tokens: list.tokens,
+        }
     }
 }
 
@@ -512,12 +520,12 @@ fn generated() -> String {
     let tokens = DesignTokens {
         name: "Concerto Editor",
         version: 1,
-        meta: meta(),
-        color: colors(&theme),
-        typography: typography(&theme),
-        spacing: spacing(&theme, &EditorMetrics::nocturne()),
-        radius: radius(&theme),
-        layout: layout(),
+        meta: Meta::new(),
+        color: ColorSection::new(&theme),
+        typography: TypeSection::new(&theme),
+        spacing: TokenList::spacing(&theme, &EditorMetrics::nocturne()),
+        radius: TokenList::radius(&theme),
+        layout: LayoutSection::new(),
     };
     let mut json = serde_json::to_string_pretty(&tokens).expect("the tokens serialise");
     json.push('\n');

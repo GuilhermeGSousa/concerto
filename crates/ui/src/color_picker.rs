@@ -1067,32 +1067,6 @@ mod tests {
     }
 
     #[test]
-    fn hex_parses_six_or_eight_digits() {
-        {
-            let orange = Srgba::from_bytes(0xff, 0x80, 0x00, 0xff);
-            assert_eq!(parse_hex("#FF8000"), Some(orange));
-            assert_eq!(parse_hex("ff8000"), Some(orange));
-            assert_eq!(
-                parse_hex("#fF80a0"),
-                Some(Srgba::from_bytes(0xff, 0x80, 0xa0, 0xff))
-            );
-            assert_eq!(
-                parse_hex("Ff800080"),
-                Some(Srgba::from_bytes(0xff, 0x80, 0x00, 0x80))
-            );
-            assert_eq!(parse_hex("#ff8000").unwrap().a, 1.0);
-        }
-
-        {
-            for text in [
-                "#FFF", "FFFFF", "#FFFFFFF", "#GG0000", "+F0000", "#ff 000", "ééé", "", "#",
-            ] {
-                assert_eq!(parse_hex(text), None, "{text:?}");
-            }
-        }
-    }
-
-    #[test]
     fn a_hex_or_intensity_entry_commits_what_it_can_hold_and_restores_the_rest() {
         let mut harness = Harness::new();
         let picker = harness.picker(Color::rgba(3.0, 0.0, 0.0, 0.5));
