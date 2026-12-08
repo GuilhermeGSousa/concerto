@@ -201,18 +201,25 @@ fn build_tools_menu(
     let Some(row) = strips.iter().next().map(ChildOf::parent) else {
         return;
     };
-    let button = cmd
-        .entity(row)
-        .spawn_child((
-            theme
-                .button("Tools")
-                .height(UIValue::Px(26.0))
-                .padding(UIRect::axes(4.0, 10.0))
-                .z_index(70)
-                .on_click(toggle_owned_panels),
-            WindowChromeControl,
-        ))
-        .entity();
+    let mut row = cmd.entity(row);
+    let mut button = row.spawn_child((
+        theme
+            .pressable()
+            .row()
+            .gap(theme.spacing_xs)
+            .radius_md()
+            .height(UIValue::Px(30.0))
+            .padding(UIRect::axes(0.0, theme.spacing_sm))
+            .margin(UIRect::axes(0.0, theme.spacing_sm))
+            .z_index(70)
+            .on_click(toggle_owned_panels),
+        WindowChromeControl,
+    ));
+    button
+        .add_child(icon(&theme, glyph::TOOLBOX, ICON_SIZE).muted())
+        .add_child(theme.label("Tools").single_line().muted())
+        .add_child(icon(&theme, glyph::CARET_DOWN, theme.font_size_sm).muted());
+    let button = button.entity();
     let menu = cmd
         .spawn((
             theme
