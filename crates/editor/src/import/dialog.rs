@@ -606,8 +606,8 @@ fn render_dialog(
         if label.text != value {
             label.text = value.to_owned();
         }
-        if label.color != color {
-            label.color = color;
+        if label.color != Some(color) {
+            label.color = Some(color);
         }
     }
 
@@ -618,8 +618,8 @@ fn render_dialog(
         } else {
             theme.text
         };
-        if label.color != color {
-            label.color = color;
+        if label.color != Some(color) {
+            label.color = Some(color);
         }
         if blocked && disabled.is_none() {
             cmd.insert(UIDisabled, entity);

@@ -169,12 +169,12 @@ fn a_checkbox_toggles_on_left_click_and_reports_the_change() {
     assert!(checked(&world));
     assert_eq!(
         ink(&world),
-        t.on_accent,
+        Some(t.on_accent),
         "the label reads on the accent fill"
     );
     click(&mut world, checkbox, MouseButton::Left);
     assert!(!checked(&world));
-    assert_eq!(ink(&world), t.text);
+    assert_eq!(ink(&world), Some(t.text));
 
     assert_eq!(heard(&world), ["true", "false"]);
 }

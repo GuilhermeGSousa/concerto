@@ -58,7 +58,7 @@ pub fn toggle_checkbox(
     };
     checkbox.checked = !checkbox.checked;
     if let Some(mut label) = label {
-        label.color = checkbox.label_color();
+        label.color = Some(checkbox.label_color());
     }
     cmd.entity(on.entity()).trigger(UICheckboxChanged {
         checked: checkbox.checked,
@@ -81,7 +81,7 @@ pub(crate) fn sync_checkbox_material(
             material.color = color;
         }
         if let Some(mut label) = label {
-            let ink = checkbox.label_color();
+            let ink = Some(checkbox.label_color());
             if label.color != ink {
                 label.color = ink;
             }

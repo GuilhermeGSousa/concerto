@@ -183,8 +183,8 @@ fn refresh_chrome(
                 } else {
                     theme.text_muted
                 };
-                if component.color != color {
-                    component.color = color;
+                if component.color != Some(color) {
+                    component.color = Some(color);
                 }
                 if warning { glyph::WARNING } else { glyph::INFO }.to_string()
             }

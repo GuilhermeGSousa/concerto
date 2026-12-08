@@ -304,8 +304,8 @@ fn sync_pause_buttons(
         } else {
             theme.text_muted
         };
-        if text.color != ink {
-            text.color = ink;
+        if text.color != Some(ink) {
+            text.color = Some(ink);
         }
         match (enabled, disabled.is_some()) {
             (true, true) => cmd.remove::<UIDisabled>(button),
@@ -333,8 +333,8 @@ fn sync_play_buttons(
         if text.text != label {
             text.text = label.into();
         }
-        if text.color != look.ink {
-            text.color = look.ink;
+        if text.color != Some(look.ink) {
+            text.color = Some(look.ink);
         }
         if interaction.normal != look.style.normal {
             **interaction = look.style;
@@ -349,8 +349,8 @@ fn sync_play_buttons(
         if !text.text.chars().eq([look.glyph]) {
             text.text = look.glyph.to_string();
         }
-        if text.color != look.ink {
-            text.color = look.ink;
+        if text.color != Some(look.ink) {
+            text.color = Some(look.ink);
         }
     }
 }
@@ -432,8 +432,8 @@ fn sync_tabs(
             } else {
                 theme.text_muted
             };
-            if label.color != color {
-                label.color = color;
+            if label.color != Some(color) {
+                label.color = Some(color);
             }
         }
         for (tab, mut interaction) in tab_buttons.iter_mut() {

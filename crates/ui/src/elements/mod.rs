@@ -207,7 +207,7 @@ pub trait Typography: Themed + Sized {
 
     /// Sets the text colour.
     fn color(mut self, color: Color) -> Self {
-        self.text_mut().color = color;
+        self.text_mut().color = Some(color);
         self
     }
 

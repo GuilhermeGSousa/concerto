@@ -190,8 +190,8 @@ pub(crate) fn refresh_message_rows(
             (Some(_), None) if path.is_empty() => theme.text_muted,
             (Some(_), None) => theme.warning,
         };
-        if text.color != color {
-            text.color = color;
+        if text.color != Some(color) {
+            text.color = Some(color);
         }
         match (
             listed.is_none(),

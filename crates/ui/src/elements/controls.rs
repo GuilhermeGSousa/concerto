@@ -73,7 +73,7 @@ impl UITheme {
             checkbox,
             text: UIText {
                 wrap: false,
-                color,
+                color: Some(color),
                 ..self.body_text(label)
             },
         }

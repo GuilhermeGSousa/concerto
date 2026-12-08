@@ -472,8 +472,8 @@ pub(crate) fn sync_clip_panels(
             } else {
                 theme.warning
             };
-            if text.color != color {
-                text.color = color;
+            if text.color != Some(color) {
+                text.color = Some(color);
             }
         }
         write_line(&mut texts, &mut nodes, inspector.status, &document.status);

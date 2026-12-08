@@ -971,9 +971,9 @@ fn repaint(
             }
         }
         if let Some(mut text) = shown.arrow.and_then(|entity| texts.get_entity_mut(entity))
-            && text.color != color
+            && text.color != Some(color)
         {
-            text.color = color;
+            text.color = Some(color);
         }
     }
 }

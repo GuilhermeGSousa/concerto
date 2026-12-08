@@ -404,9 +404,9 @@ impl RigFacts {
 
 fn write_color(texts: &mut Query<&mut UIText>, entity: Entity, color: Color) {
     if let Some(mut text) = texts.get_entity_mut(entity)
-        && text.color != color
+        && text.color != Some(color)
     {
-        text.color = color;
+        text.color = Some(color);
     }
 }
 

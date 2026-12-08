@@ -307,9 +307,9 @@ fn show_label(
             node.visible = true;
             node.inset = inset;
         }
-        if text.text != label || text.color != color {
+        if text.text != label || text.color != Some(color) {
             text.text = label.to_owned();
-            text.color = color;
+            text.color = Some(color);
         }
         if material.border_color != border {
             material.border_color = border;

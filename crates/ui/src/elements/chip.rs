@@ -61,7 +61,7 @@ impl IntoBundle for Chip {
             ..self.material
         };
         let text = UIText {
-            color: colors.text,
+            color: Some(colors.text),
             ..self.text
         };
         (self.node, material, text, Interactable)

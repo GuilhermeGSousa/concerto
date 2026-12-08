@@ -178,8 +178,8 @@ pub(crate) fn refresh_joint_rows(
             Some(bones) if bones.contains(&name.0) => theme.text,
             Some(_) => theme.warning,
         };
-        if text.color != color {
-            text.color = color;
+        if text.color != Some(color) {
+            text.color = Some(color);
         }
         match (bones.is_none(), disabled.get_entity(label.button).is_some()) {
             (true, false) => cmd.insert(UIDisabled, label.button),
