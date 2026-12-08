@@ -290,4 +290,6 @@ pub mod glyph {
     pub const CHECK: char = '\u{E182}';
     /// `pencil-simple` — a linked node its link changes.
     pub const PENCIL_SIMPLE: char = '\u{E3B4}';
+    /// `toolbox` — the Tools menu.
+    pub const TOOLBOX: char = '\u{ECA0}';
 }
