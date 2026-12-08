@@ -29,4 +29,5 @@ skip = [
 [advisories]
 ignore = [
     { id = "RUSTSEC-2025-0141", reason = "bincode 1 is the persisted encoding of .gasset files; moving off it is tracked as its own issue" },
+    { id = "RUSTSEC-2026-0192", reason = "ttf-parser is unmaintained with no fixed version; glyphon/cosmic-text/fontdb and winit's sctk-adwaita bring it; tracked in #1218" },
 ]
