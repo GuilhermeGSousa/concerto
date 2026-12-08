@@ -55,6 +55,14 @@ pub struct Splitter {
 impl UITheme {
     /// A [`UICheckbox`] labelled `label`, ticked when `checked`, in the accent colour.
     pub fn checkbox(&self, label: impl Into<String>, checked: bool) -> Checkbox {
+        let checkbox = UICheckbox {
+            checked,
+            checked_color: self.accent,
+            unchecked_color: self.surface_raised,
+            checked_text: self.on_accent,
+            unchecked_text: self.text,
+        };
+        let color = checkbox.label_color();
         Checkbox {
             theme: self.clone(),
             node: UINode::default()
@@ -62,13 +70,10 @@ impl UITheme {
                 .with_flex_shrink(0.0)
                 .with_padding(UIRect::axes(self.spacing_xs, self.spacing_sm)),
             material: UIMaterial::with_border(self.surface_raised, self.border, 1.0),
-            checkbox: UICheckbox {
-                checked,
-                checked_color: self.accent,
-                unchecked_color: self.surface_raised,
-            },
+            checkbox,
             text: UIText {
                 wrap: false,
+                color,
                 ..self.body_text(label)
             },
         }

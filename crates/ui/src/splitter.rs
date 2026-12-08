@@ -38,17 +38,6 @@ pub struct UISplitter {
     pub active_color: Color,
 }
 
-impl UISplitter {
-    /// A splitter along `axis`, invisible at rest and blue while hovered or dragged.
-    pub fn new(axis: UISplitAxis) -> Self {
-        Self {
-            axis,
-            color: Color::TRANSPARENT,
-            active_color: Color::rgba(0.25, 0.55, 0.95, 1.0),
-        }
-    }
-}
-
 /// Marker placed on the line child entity spawned by `setup_splitter_visuals`.
 #[derive(Component)]
 pub(crate) struct UISplitterLine;
