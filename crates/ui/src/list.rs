@@ -172,7 +172,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::{
         anchor::UIPanelStack,
-        focus::{FocusedWidget, UIFocusGained, UIFocusLost, UIFocusable},
+        focus::{FocusVisible, FocusedWidget, UIFocusGained, UIFocusLost, UIFocusable},
         interaction::{
             HoveredNode, Interactable, UIClick, UIDoubleClick, UIInputState, update_ui_interaction,
         },
@@ -237,6 +237,7 @@ pub(crate) mod tests {
             world.insert_resource(HoveredNode::default());
             world.insert_resource(UIInputState::default());
             world.insert_resource(FocusedWidget::default());
+            world.insert_resource(FocusVisible::default());
             world.insert_resource(EventChannel::<ActionFired>::default());
             world.insert_resource(EventChannel::<UIFocusGained>::default());
             world.insert_resource(EventChannel::<UIFocusLost>::default());

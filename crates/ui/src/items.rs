@@ -25,7 +25,7 @@ use concerto_window::{
 use glam::Vec2;
 
 use crate::{
-    focus::{FocusedWidget, UIFocusGained, UIFocusLost, UIFocusable},
+    focus::{FocusVisible, FocusedWidget, UIFocusGained, UIFocusLost, UIFocusable},
     interaction::{HoveredNode, Interactable, UIClick, UIDoubleClick},
     list::UIList,
     material::UIMaterial,
@@ -308,6 +308,7 @@ pub(crate) fn keep_focus_on_shown_items(
 pub(crate) fn navigate_items(
     mut actions: EventReader<ActionFired>,
     mut focused: ResMut<FocusedWidget>,
+    mut visible: ResMut<FocusVisible>,
     items: Query<(Entity, &UIItem)>,
     selected: Query<&UISelected>,
     (mut elements, trees, hidden): (Query<&mut UITreeElement>, Query<&UITree>, Query<&UIHidden>),
@@ -375,6 +376,9 @@ pub(crate) fn navigate_items(
             continue;
         }
         **focused = Some(target);
+        if !**visible {
+            **visible = true;
+        }
         lost.write(UIFocusLost(current));
         gained.write(UIFocusGained(target));
         select(target, &selected, &mut cmd);

@@ -1035,7 +1035,7 @@ mod tests {
     use crate::{
         anchor::UIPanelStack,
         elements::prelude::*,
-        focus::{UIFocusGained, UIFocusLost, update_focus},
+        focus::{FocusVisible, UIFocusGained, UIFocusLost, update_focus},
         interaction::{HoveredNode, Interactable, UIInputState, update_ui_interaction},
         node::{
             AlignItems, FlexDirection, UIBox, UILayout, UILayoutDiagnostics, UILayoutEngine,
@@ -1079,6 +1079,7 @@ mod tests {
             world.insert_resource(UITheme::nocturne());
             world.insert_resource(Input::new());
             world.insert_resource(FocusedWidget::default());
+            world.insert_resource(FocusVisible::default());
             world.insert_resource(UIInputState::default());
             world.insert_resource(WindowClipboard::default());
             world.insert_resource(EventChannel::<UITextInputChanged>::default());
@@ -1668,6 +1669,7 @@ mod tests {
             let mut world = World::new();
             world.insert_resource(Window::new((1200, 900), SCALE as f64));
             world.insert_resource(FocusedWidget::default());
+            world.insert_resource(FocusVisible::default());
             world.insert_resource(HoveredNode::default());
             world.insert_resource(UIInputState::default());
             world.insert_resource(Input::new());
