@@ -171,15 +171,7 @@ impl ImportStaging {
 fn build_dialog(mut cmd: CommandQueue, theme: Res<UITheme>) {
     let raised = theme.surface_raised.to_srgba();
     cmd.spawn((
-        theme
-            .canvas()
-            .fill(Color::srgba(0.0, 0.0, 0.0, 0.55))
-            .size(UIValue::Percent(100.0), UIValue::Percent(100.0))
-            .column()
-            .align_items(taffy::AlignItems::Center)
-            .justify(taffy::AlignContent::Center)
-            .z_index(DIALOG_LAYER)
-            .hidden(),
+        theme.scrim().z_index(DIALOG_LAYER).hidden(),
         Interactable,
         DialogRoot,
     ))
@@ -614,8 +606,8 @@ fn render_dialog(
         if label.text != value {
             label.text = value.to_owned();
         }
-        if label.color != color {
-            label.color = color;
+        if label.color != Some(color) {
+            label.color = Some(color);
         }
     }
 
@@ -626,8 +618,8 @@ fn render_dialog(
         } else {
             theme.text
         };
-        if label.color != color {
-            label.color = color;
+        if label.color != Some(color) {
+            label.color = Some(color);
         }
         if blocked && disabled.is_none() {
             cmd.insert(UIDisabled, entity);

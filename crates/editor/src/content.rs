@@ -1442,8 +1442,8 @@ fn render_tags(
         if material.border_color != border {
             material.border_color = border;
         }
-        if text.color != colors.text {
-            text.color = colors.text;
+        if text.color != Some(colors.text) {
+            text.color = Some(colors.text);
         }
     }
 }

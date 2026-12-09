@@ -30,6 +30,7 @@ use crate::hosted::{EditTarget, EditWorld, EditWorldSignals, PlayState};
 use crate::inspector::{
     EditContext, EditError, PropertyCommits, PropertyEditor, PropertyRow, PropertyRowValue,
 };
+use crate::metrics::EditorMetrics;
 use crate::picker_menu::{picker_panel, picker_tree, show_picker_menu};
 use crate::tools::{scene::SceneRoot, selection::Select};
 
@@ -44,6 +45,9 @@ pub struct EntityPickerPlugin;
 
 impl Plugin for EntityPickerPlugin {
     fn build(&self, app: &mut App) {
+        if app.get_resource::<EditorMetrics>().is_none() {
+            app.insert_resource(EditorMetrics::default());
+        }
         app.add_system(LateUpdate, refresh_entity_picker_labels)
             .add_listener(forget_scene);
     }
@@ -129,7 +133,7 @@ fn toggle_entity_picker(row: Entity) -> Listener<UIClick> {
            names: EditWorld<Query<Option<&Name>>>,
            active: Res<ActiveEditor>,
            states: Query<&PlayState>,
-           theme: Res<UITheme>,
+           (theme, metrics): (Res<UITheme>, Res<EditorMetrics>),
            mut cmd: CommandQueue| {
         if on.signal().button != MouseButton::Left {
             return;
@@ -170,6 +174,7 @@ fn toggle_entity_picker(row: Entity) -> Listener<UIClick> {
             list,
             |field| picker_panel(button, field),
             &theme,
+            &metrics,
             &mut cmd,
         );
     })

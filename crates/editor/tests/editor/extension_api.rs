@@ -9,6 +9,7 @@ use concerto_ecs::{
 use concerto_editor::asset_picker::{
     AssetPickerMenu, asset_name, open_asset_menu, picker_button, picker_caret, picker_label,
 };
+use concerto_editor::metrics::EditorMetrics;
 use concerto_foundation::assets::{AssetId, registry::AssetRegistry};
 use concerto_ui::{anchor::UIAnchoredPanel, items::UIItemActivated, theme::UITheme};
 
@@ -20,12 +21,13 @@ fn open_menu(
     mut menus: Query<(Entity, &mut AssetPickerMenu, &mut UIAnchoredPanel)>,
     registry: Res<AssetRegistry>,
     theme: Res<UITheme>,
+    metrics: Res<EditorMetrics>,
     buttons: Query<Entity>,
     mut cmd: CommandQueue,
 ) {
     let button = buttons.iter().next().unwrap();
     open_asset_menu(
-        button, "Skeleton", None, None, pick, &mut menus, &registry, &theme, &mut cmd,
+        button, "Skeleton", None, None, pick, &mut menus, &registry, &theme, &metrics, &mut cmd,
     );
 }
 
@@ -36,6 +38,7 @@ fn an_extension_crate_opens_the_shared_asset_menu_and_reaches_the_pickers_parts(
     world.register_component::<Children>();
     world.insert_resource(AssetRegistry::default());
     world.insert_resource(UITheme::default());
+    world.insert_resource(EditorMetrics::default());
     let theme = UITheme::default();
     world.spawn(picker_button(&theme));
     let _ = picker_label(&theme);

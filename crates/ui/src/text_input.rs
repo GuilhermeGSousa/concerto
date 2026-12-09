@@ -766,7 +766,7 @@ pub(crate) fn setup_text_inputs(
             selection,
             label,
             caret,
-            text_color: text.color,
+            text_color: text.color.unwrap_or(theme.text),
         });
         cmd.remove::<UIText>(entity);
     }
@@ -824,8 +824,8 @@ pub(crate) fn project_text_inputs(
         } else {
             parts.text_color
         };
-        if text.color != color {
-            text.color = color;
+        if text.color != Some(color) {
+            text.color = Some(color);
         }
 
         if let Some(state) = state
@@ -1035,7 +1035,7 @@ mod tests {
     use crate::{
         anchor::UIPanelStack,
         elements::prelude::*,
-        focus::{UIFocusGained, UIFocusLost, update_focus},
+        focus::{FocusVisible, UIFocusGained, UIFocusLost, update_focus},
         interaction::{HoveredNode, Interactable, UIInputState, update_ui_interaction},
         node::{
             AlignItems, FlexDirection, UIBox, UILayout, UILayoutDiagnostics, UILayoutEngine,
@@ -1079,6 +1079,7 @@ mod tests {
             world.insert_resource(UITheme::nocturne());
             world.insert_resource(Input::new());
             world.insert_resource(FocusedWidget::default());
+            world.insert_resource(FocusVisible::default());
             world.insert_resource(UIInputState::default());
             world.insert_resource(WindowClipboard::default());
             world.insert_resource(EventChannel::<UITextInputChanged>::default());
@@ -1668,6 +1669,7 @@ mod tests {
             let mut world = World::new();
             world.insert_resource(Window::new((1200, 900), SCALE as f64));
             world.insert_resource(FocusedWidget::default());
+            world.insert_resource(FocusVisible::default());
             world.insert_resource(HoveredNode::default());
             world.insert_resource(UIInputState::default());
             world.insert_resource(Input::new());
@@ -1788,7 +1790,7 @@ mod tests {
                     selection,
                     label,
                     caret,
-                    text_color: UIText::default().color,
+                    text_color: UITheme::nocturne().text,
                 },
                 layout(LABEL - Vec2::new(6.0, 4.0), Vec2::new(312.0, 26.0)),
                 Interactable,

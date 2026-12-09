@@ -29,6 +29,7 @@ use concerto_editor::{
     asset_editor::{AssetEditor, AssetEditorAppExt, EditorDocument, PreviewSpec, Unsaved},
     fonts::{AssetIconsAppExt, glyph},
     hosted::{Hosted, HostedEventsAppExt},
+    metrics::EditorMetrics,
     preview::PreviewSignals,
     project::ProjectState,
     scene::load_scene,
@@ -396,6 +397,9 @@ pub struct AnimationClipEditorPlugin;
 
 impl Plugin for AnimationClipEditorPlugin {
     fn build(&self, app: &mut App) {
+        if app.get_resource::<EditorMetrics>().is_none() {
+            app.insert_resource(EditorMetrics::default());
+        }
         app.register_asset_icon(AnimationClip::name(), glyph::WAVEFORM);
         app.register_asset_editor::<AnimationClip, AnimationClipEditor>()
             .expect("the editor's App holds the asset-editor registry")

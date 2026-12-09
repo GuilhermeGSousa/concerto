@@ -37,7 +37,7 @@ impl UITheme {
             text: value.into(),
             font_size: self.font_size_md,
             line_height: self.line_height(self.font_size_md),
-            color: self.text,
+            color: Some(self.text),
             ..Default::default()
         }
     }

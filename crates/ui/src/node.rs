@@ -503,7 +503,8 @@ pub struct UILayout {
     pub rect: UIBox,
     /// The node's box inside its padding.
     pub content_rect: UIBox,
-    /// The part of the node left visible by its clipping ancestors; empty for a culled node.
+    /// The part of the node left visible by its clipping ancestors and by its own overflow
+    /// clipping; empty for a culled node.
     pub clip_rect: UIBox,
     /// The order the node is painted and hit in: higher is on top. The `z_index` layer, inherited
     /// from the parent, is the high 32 bits and the tree order the low ones.

@@ -30,7 +30,8 @@ const LINE_WIDTH: f32 = 3.0;
 const RING_SEGMENTS: usize = 48;
 /// A ring whose plane the pointer's ray meets more shallowly than this cannot be dragged.
 const EDGE_ON: f32 = 0.05;
-const HIGHLIGHT: Color = Color::srgba(1.0, 0.85, 0.2, 1.0);
+/// The colour of the gizmo handle under the pointer or being dragged.
+pub const HIGHLIGHT: Color = Color::srgba(1.0, 0.85, 0.2, 1.0);
 
 /// What the transform gizmo's handles do to the selected entity.
 #[derive(Default, Clone, Copy, PartialEq, Eq, Debug)]

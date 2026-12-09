@@ -664,13 +664,30 @@ exactly the space the panels leave. A panel declares its region in its
 Each panel in `Left`, `Right` and `Bottom` is a card, `dock::card`: the
 theme's panel with its large corner radius and a faint outline, on the opaque
 canvas backdrop. The viewport's picture has the same corners. The cards stand
-8 px apart and 8 px from the window's left and right edges; the top bar and
-the status line have no fill of their own. A tab's hosts are cards too, and
-two cards in one side region stand 8 px apart. The Play button on the Scene
-tab is a pill filled with the accent that shows `play` and "Play"; while the
-game runs it is outlined in the error colour and shows `stop` and "Stop".
-Beside it, while the game plays, stand a "Pause" button, which reads "Resume"
-while the game is paused, and a "Step" button, enabled while it is paused.
+the theme's `dock_gap` (8 px) apart and as far from the window's left and
+right edges; the top bar and the status line have no fill of their own. A
+tab's hosts are cards too, and two cards in one side region stand `dock_gap`
+apart. The Play button on the Scene tab is a pill filled with the accent that
+shows `play` and "Play"; while the game runs it is outlined in the error
+colour and shows `stop` and "Stop". Beside it, while the game plays, stand a
+"Pause" button, which reads "Resume" while the game is paused, and a "Step"
+button, enabled while it is paused.
+
+The sizes of the editor's own elements, which the theme does not hold, are the
+`EditorMetrics` resource (`metrics` module), in logical pixels: `tab_height` 30,
+the tabs and their strip; `pill_height` 24, the Play, Pause and Step pills;
+`picker_menu_width` 240, every picker menu; and `graph_node_width` 224, a graph
+canvas's node box. A picker button's padding and gap are the theme's
+`picker_padding` (8 px) and `picker_gap` (6 px); the inspector's variant picker
+uses the same button.
+Each plugin that reads `EditorMetrics` inserts the default when it is missing,
+so an `App` built from part of the editor gets these sizes too.
+
+The theme's colours and sizes, these metrics, the gizmo colours and the dock's
+sizes are published as the design system's tokens,
+`docs/design-system/tokens.json`, which a test generates from the code;
+[`docs/design-system/README.md`](../../docs/design-system/README.md) says how to
+regenerate and publish it.
 
 Four splitters resize the panels: between `Left` and `Centre`, between
 `Centre` and `Right`, above the `Bottom` strip, and, on a tab with a bottom
@@ -2141,8 +2158,8 @@ inside the edge, and sending `FrameCanvasGraph` shows the whole graph, centred
 along an axis it fits and from its start along one it does not; both wait until
 the canvas has been laid out. There is no zoom.
 
-Where things sit is `graph_canvas::layout::layout(nodes, links, mode)`, a pure
-function that returns a `CanvasLayout`: a `NodeBox` per node with its
+Where things sit is `graph_canvas::layout::layout(nodes, links, mode, node_width)`,
+a pure function that returns a `CanvasLayout`: a `NodeBox` per node with its
 rectangle and pin centres, a `LinkRoute` per link, and the content's size.
 `CanvasLayout::part_at(point)` is the hit test.
 

@@ -22,6 +22,7 @@ use concerto_editor::{
     },
     hosted::HostedApp,
     inspector::WriteValue,
+    metrics::EditorMetrics,
     name_menu::{NameMenu, close_menu, open_name_menu_at},
 };
 use concerto_foundation::assets::{AssetId, handle::ReflectAssetHandle, registry::AssetRegistry};
@@ -502,6 +503,7 @@ fn open_type_menu(
     edit: impl Fn(String) -> GraphEdit,
     menus: &mut Query<(Entity, &mut UIAnchoredPanel), With<NameMenu>>,
     theme: &UITheme,
+    metrics: &EditorMetrics,
     cmd: &mut CommandQueue,
 ) {
     let Some(types) = hosted.type_registry() else {
@@ -521,6 +523,7 @@ fn open_type_menu(
         },
         menus,
         theme,
+        metrics,
         cmd,
     );
 }
@@ -534,6 +537,7 @@ fn open_canvas_menu(document: Entity, name: Entity) -> Listener<CanvasMenuReques
            documents: Query<(&GraphDocument, &HostedApp)>,
            mut menus: Query<(Entity, &mut UIAnchoredPanel), With<NameMenu>>,
            theme: Res<UITheme>,
+           metrics: Res<EditorMetrics>,
            mut cmd: CommandQueue| {
         let Some((state, hosted)) = documents.get_entity(document) else {
             return;
@@ -547,6 +551,7 @@ fn open_canvas_menu(document: Entity, name: Entity) -> Listener<CanvasMenuReques
                 |_| pick_preview(document, "from", from.clone()),
                 &mut menus,
                 &theme,
+                &metrics,
                 &mut cmd,
             );
             return;
@@ -561,6 +566,7 @@ fn open_canvas_menu(document: Entity, name: Entity) -> Listener<CanvasMenuReques
                 |_| focus_field(name),
                 &mut menus,
                 &theme,
+                &metrics,
                 &mut cmd,
             ),
             (Some(machine), CanvasPart::Node(id)) => {
@@ -577,6 +583,7 @@ fn open_canvas_menu(document: Entity, name: Entity) -> Listener<CanvasMenuReques
                     |_| run_edit(document, Some(edit.clone())),
                     &mut menus,
                     &theme,
+                    &metrics,
                     &mut cmd,
                 );
             }
@@ -591,6 +598,7 @@ fn open_canvas_menu(document: Entity, name: Entity) -> Listener<CanvasMenuReques
                 },
                 &mut menus,
                 &theme,
+                &metrics,
                 &mut cmd,
             ),
             _ => {}
@@ -604,6 +612,7 @@ fn add_parent_on_drop(document: Entity) -> Listener<CanvasLinkDropped> {
            documents: Query<(&GraphDocument, &HostedApp)>,
            mut menus: Query<(Entity, &mut UIAnchoredPanel), With<NameMenu>>,
            theme: Res<UITheme>,
+           metrics: Res<EditorMetrics>,
            mut cmd: CommandQueue| {
         let Some((state, hosted)) = documents.get_entity(document) else {
             return;
@@ -622,6 +631,7 @@ fn add_parent_on_drop(document: Entity) -> Listener<CanvasLinkDropped> {
             },
             &mut menus,
             &theme,
+            &metrics,
             &mut cmd,
         );
     })

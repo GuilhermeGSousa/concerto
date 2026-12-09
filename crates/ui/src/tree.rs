@@ -556,7 +556,7 @@ fn sync_connectors(
                         .with_position(Position::Absolute)
                         .with_inset(inset)
                         .with_size(width, height),
-                    UIMaterial::flat(theme.border),
+                    UIMaterial::flat(theme.divider),
                     UIWidgetPart,
                     UITreeConnector,
                 ))
@@ -627,7 +627,7 @@ impl TreeRow {
                     font_size: theme.tree_caret_font_size,
                     line_height: theme.line_height(theme.tree_caret_font_size),
                     font_family: theme.tree_caret_family.clone(),
-                    color: theme.text_muted,
+                    color: Some(theme.text_muted),
                     wrap: false,
                     ..Default::default()
                 },

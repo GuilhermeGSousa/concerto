@@ -3,7 +3,6 @@ use concerto_app::{
     App, Plugin,
     schedule_groups::{LateUpdate, Startup, Update},
 };
-use concerto_color::Color;
 use concerto_ecs::{
     Component, Entity, Query, Res, ResMut, Resource,
     command::CommandQueue,
@@ -269,15 +268,7 @@ const PROMPT_LAYER: i32 = 900;
 
 fn build_prompt(mut cmd: CommandQueue, theme: Res<UITheme>) {
     cmd.spawn((
-        theme
-            .canvas()
-            .fill(Color::srgba(0.0, 0.0, 0.0, 0.55))
-            .size(UIValue::Percent(100.0), UIValue::Percent(100.0))
-            .column()
-            .align_items(taffy::AlignItems::Center)
-            .justify(taffy::AlignContent::Center)
-            .z_index(PROMPT_LAYER)
-            .hidden(),
+        theme.scrim().z_index(PROMPT_LAYER).hidden(),
         Interactable,
         Prompt,
     ))

@@ -29,6 +29,7 @@ fn open_with_no_row(
     mut menus: Query<(Entity, &mut AssetPickerMenu, &mut UIAnchoredPanel)>,
     registry: Res<AssetRegistry>,
     theme: Res<UITheme>,
+    metrics: Res<EditorMetrics>,
     mut cmd: CommandQueue,
 ) {
     open_asset_menu(
@@ -40,6 +41,7 @@ fn open_with_no_row(
         &mut menus,
         &registry,
         &theme,
+        &metrics,
         &mut cmd,
     );
 }
@@ -102,6 +104,7 @@ fn a_menu_with_no_row_lists_the_kind_and_runs_the_pick_it_was_given() {
     world.register_component::<ChildOf>();
     world.register_component::<Children>();
     world.insert_resource(UITheme::default());
+    world.insert_resource(EditorMetrics::default());
     world.insert_resource(Picks::default());
     let sphere = entry("props/sphere", Mesh::name());
     let mut registry = AssetRegistry::default();

@@ -1,6 +1,7 @@
 //! Integration tests of the editor, driven through its signals and MCP tools.
 mod asset_editor;
 mod custom_property;
+mod design_tokens;
 mod document_value;
 mod edit_app_picture;
 #[path = "../../examples/custom_property.rs"]

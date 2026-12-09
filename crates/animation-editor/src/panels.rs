@@ -13,6 +13,7 @@ use concerto_editor::{
         AssetPickerMenu, asset_name, open_asset_menu, picker_button, picker_caret, picker_label,
     },
     fonts::MEDIUM,
+    metrics::EditorMetrics,
     preview::PreviewSignals,
     project::ProjectState,
     timeline::{Timeline, TimelineMarker, TimelineMarkerMoved, TimelineMarkerSelected},
@@ -145,6 +146,7 @@ fn toggle_scene_picker(document: Entity) -> Listener<UIClick> {
            mut menus: Query<(Entity, &mut AssetPickerMenu, &mut UIAnchoredPanel)>,
            assets: Res<AssetRegistry>,
            theme: Res<UITheme>,
+           metrics: Res<EditorMetrics>,
            mut cmd: CommandQueue| {
         if on.signal().button != MouseButton::Left {
             return;
@@ -161,6 +163,7 @@ fn toggle_scene_picker(document: Entity) -> Listener<UIClick> {
             &mut menus,
             &assets,
             &theme,
+            &metrics,
             &mut cmd,
         );
     })
@@ -472,8 +475,8 @@ pub(crate) fn sync_clip_panels(
             } else {
                 theme.warning
             };
-            if text.color != color {
-                text.color = color;
+            if text.color != Some(color) {
+                text.color = Some(color);
             }
         }
         write_line(&mut texts, &mut nodes, inspector.status, &document.status);

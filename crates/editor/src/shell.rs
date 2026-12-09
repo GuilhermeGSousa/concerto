@@ -22,6 +22,7 @@ use taffy::FlexDirection;
 
 use crate::dock::{DockedApp, PanelDescriptor, PanelRegistry, Region};
 use crate::fonts::{ICON_COLUMN, ICON_SIZE, MEDIUM, brand_mark, glyph, icon};
+use crate::metrics::EditorMetrics;
 use crate::project::ProjectState;
 use crate::scene::SceneState;
 use crate::tabs::{TabScroll, TabStrip, TabStripContent};
@@ -38,6 +39,9 @@ pub struct ShellPlugin;
 
 impl Plugin for ShellPlugin {
     fn build(&self, app: &mut App) {
+        if app.get_resource::<EditorMetrics>().is_none() {
+            app.insert_resource(EditorMetrics::default());
+        }
         app.add_panel(PanelDescriptor {
             id: BRAND_ID,
             title: "Concerto",
@@ -59,7 +63,12 @@ enum Label {
     ChatterGlyph,
 }
 
-fn build_chrome(mut cmd: CommandQueue, registry: Res<PanelRegistry>, theme: Res<UITheme>) {
+fn build_chrome(
+    mut cmd: CommandQueue,
+    registry: Res<PanelRegistry>,
+    theme: Res<UITheme>,
+    metrics: Res<EditorMetrics>,
+) {
     if let Some(brand) = registry.body(BRAND_ID) {
         cmd.entity(brand)
             .add_child_with(theme.row().grow(), |mut row| {
@@ -80,7 +89,7 @@ fn build_chrome(mut cmd: CommandQueue, registry: Res<PanelRegistry>, theme: Res<
                             .with_align_items(taffy::AlignItems::Center)
                             .with_gap(glam::Vec2::new(2.0, 0.0))
                             .with_min_width(UIValue::Px(0.0))
-                            .with_height(UIValue::Px(30.0))
+                            .with_height(UIValue::Px(metrics.tab_height))
                             .with_z_index(70)
                             .with_overflow_x(taffy::Overflow::Clip)
                             .with_overflow_y(taffy::Overflow::Clip),
@@ -96,7 +105,7 @@ fn build_chrome(mut cmd: CommandQueue, registry: Res<PanelRegistry>, theme: Res<
                                 .with_align_items(taffy::AlignItems::Center)
                                 .with_gap(glam::Vec2::new(2.0, 0.0))
                                 .with_flex_shrink(0.0)
-                                .with_height(UIValue::Px(30.0))
+                                .with_height(UIValue::Px(metrics.tab_height))
                                 .with_position(taffy::Position::Absolute)
                                 .with_inset(concerto_ui::node::UIInset {
                                     left: UIValue::Px(0.0),
@@ -179,12 +188,12 @@ fn refresh_chrome(
                 let lowered = chatter.to_lowercase();
                 let warning = lowered.contains("fail") || lowered.contains("error");
                 let color = if warning {
-                    theme.accent
+                    theme.warning
                 } else {
                     theme.text_muted
                 };
-                if component.color != color {
-                    component.color = color;
+                if component.color != Some(color) {
+                    component.color = Some(color);
                 }
                 if warning { glyph::WARNING } else { glyph::INFO }.to_string()
             }

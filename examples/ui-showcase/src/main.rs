@@ -234,7 +234,7 @@ fn spawn_showcase(mut cmd: CommandQueue, theme: Res<UITheme>, mut window: ResMut
                             .border(theme.focus, 1.0)
                             .size(UIValue::Px(width), UIValue::Px(theme.control_height))
                             .padding(UIRect::axes(6.0, 8.0)),
-                        theme.text(name).font_size(11.0),
+                        theme.text(name).font_size(11.0).color(theme.on_accent),
                     ));
                 }
             },

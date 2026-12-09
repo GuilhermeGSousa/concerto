@@ -14,7 +14,7 @@ use crate::{
     node::{AlignContent, AlignItems, FlexDirection, UINode, UIRect},
     scroll::UISplitAxis,
     slider::{UISlider, UISliderChanged, drag_slider, press_slider},
-    splitter::{SPLITTER_HIT_SIZE, UISplitter, UISplitterDragged, drag_splitter},
+    splitter::{UISplitter, UISplitterDragged, drag_splitter},
     text::UIText,
     theme::UITheme,
     transform::UIValue,
@@ -55,6 +55,14 @@ pub struct Splitter {
 impl UITheme {
     /// A [`UICheckbox`] labelled `label`, ticked when `checked`, in the accent colour.
     pub fn checkbox(&self, label: impl Into<String>, checked: bool) -> Checkbox {
+        let checkbox = UICheckbox {
+            checked,
+            checked_color: self.accent,
+            unchecked_color: self.surface_raised,
+            checked_text: self.on_accent,
+            unchecked_text: self.text,
+        };
+        let color = checkbox.label_color();
         Checkbox {
             theme: self.clone(),
             node: UINode::default()
@@ -62,13 +70,10 @@ impl UITheme {
                 .with_flex_shrink(0.0)
                 .with_padding(UIRect::axes(self.spacing_xs, self.spacing_sm)),
             material: UIMaterial::with_border(self.surface_raised, self.border, 1.0),
-            checkbox: UICheckbox {
-                checked,
-                checked_color: self.accent,
-                unchecked_color: self.surface_raised,
-            },
+            checkbox,
             text: UIText {
                 wrap: false,
+                color: Some(color),
                 ..self.body_text(label)
             },
         }
@@ -96,16 +101,16 @@ impl UITheme {
         }
     }
 
-    /// A splitter dragged along `axis`.
+    /// A splitter dragged along `axis`, [`dock_gap`](UITheme::dock_gap) across.
     ///
     /// A `Horizontal` splitter stands between columns, a `Vertical` one between rows.
     pub fn splitter(&self, axis: UISplitAxis) -> Splitter {
         let node = match axis {
             UISplitAxis::Horizontal => UINode::default()
-                .with_width(UIValue::Px(SPLITTER_HIT_SIZE))
+                .with_width(UIValue::Px(self.dock_gap))
                 .with_flex_direction(FlexDirection::Row),
             UISplitAxis::Vertical => UINode::default()
-                .with_height(UIValue::Px(SPLITTER_HIT_SIZE))
+                .with_height(UIValue::Px(self.dock_gap))
                 .with_flex_direction(FlexDirection::Column),
         };
         Splitter {

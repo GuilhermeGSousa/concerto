@@ -2,6 +2,7 @@ use concerto_editor::graph_canvas::{
     CanvasLink, CanvasMode, CanvasNode, CanvasNodeId,
     layout::{CanvasLayout, layout},
 };
+use concerto_editor::metrics::EditorMetrics;
 use proptest::prelude::*;
 
 struct Expected {
@@ -114,7 +115,12 @@ fn a_canvas_lays_out_trees_leftward_and_diagrams_in_layers() {
         },
     ];
     for case in cases {
-        let placed = layout(&case.nodes, &case.links, case.mode);
+        let placed = layout(
+            &case.nodes,
+            &case.links,
+            case.mode,
+            EditorMetrics::default().graph_node_width,
+        );
         let found = found(&placed);
         assert_eq!(found.len(), case.expected.len(), "{}", case.name);
         for (found, expected) in found.iter().zip(&case.expected) {
@@ -136,6 +142,7 @@ fn a_canvas_lays_out_trees_leftward_and_diagrams_in_layers() {
         &[node(1), node(2)],
         &[link(1, 2), link(2, 1)],
         CanvasMode::Diagram,
+        EditorMetrics::default().graph_node_width,
     );
     let there = there_and_back.links[0];
     let back = there_and_back.links[1];
@@ -147,6 +154,7 @@ fn a_canvas_lays_out_trees_leftward_and_diagrams_in_layers() {
         &[node(1), node(2), node(3)],
         &[link(1, 2), link(1, 3), link(2, 3), link(3, 2)],
         CanvasMode::Diagram,
+        EditorMetrics::default().graph_node_width,
     );
     let down = beside.links[2];
     let up = beside.links[3];
@@ -158,6 +166,7 @@ fn a_canvas_lays_out_trees_leftward_and_diagrams_in_layers() {
         &[node(1), node(2), node(3)],
         &[link(1, 2), link(2, 3), link(3, 1)],
         CanvasMode::Diagram,
+        EditorMetrics::default().graph_node_width,
     );
     let between = spanning.node(CanvasNodeId(2)).unwrap().rect;
     let round = spanning.links[2];
@@ -210,7 +219,8 @@ proptest! {
             })
             .collect();
 
-        let flow = layout(&nodes, &links, CanvasMode::Flow);
+        let width = EditorMetrics::default().graph_node_width;
+        let flow = layout(&nodes, &links, CanvasMode::Flow, width);
         prop_assert_eq!(overlapping(&flow), None);
         for child in 0..count {
             if let Some(parent) = parent_of(child) {
@@ -223,7 +233,7 @@ proptest! {
         for (from, to) in extra_from.iter().zip(&extra_to) {
             links.push(link((from % count) as u32, (to % count) as u32));
         }
-        prop_assert_eq!(overlapping(&layout(&nodes, &links, CanvasMode::Flow)), None);
-        prop_assert_eq!(overlapping(&layout(&nodes, &links, CanvasMode::Diagram)), None);
+        prop_assert_eq!(overlapping(&layout(&nodes, &links, CanvasMode::Flow, width)), None);
+        prop_assert_eq!(overlapping(&layout(&nodes, &links, CanvasMode::Diagram, width)), None);
     }
 }

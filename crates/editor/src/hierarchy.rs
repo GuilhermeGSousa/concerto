@@ -962,9 +962,9 @@ fn update_row(
         theme.text
     };
     if let Some(mut text) = texts.get_entity_mut(item.label)
-        && text.color != label_color
+        && text.color != Some(label_color)
     {
-        text.color = label_color;
+        text.color = Some(label_color);
     }
     let wanted = selection == Some(scene_entity);
     if let Some(mut text) = texts.get_entity_mut(item.mark) {

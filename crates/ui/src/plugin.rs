@@ -18,8 +18,8 @@ use crate::{
     checkbox::sync_checkbox_material,
     color_picker::{commit_color_picker_fields, setup_color_pickers, sync_color_picker_parts},
     focus::{
-        FocusedWidget, UIFocusGained, UIFocusLost, UIFocusNext, UIFocusPrevious, sync_text_capture,
-        update_focus,
+        FocusRingPlugin, FocusVisible, FocusedWidget, UIFocusGained, UIFocusLost, UIFocusNext,
+        UIFocusPrevious, sync_text_capture, update_focus,
     },
     interaction::{HoveredNode, UIInputState, apply_interaction_styles, update_ui_interaction},
     items::{
@@ -82,6 +82,7 @@ pub struct UIPlugin;
 impl Plugin for UIPlugin {
     fn build(&self, app: &mut concerto_app::App) {
         app.register_plugin(MaterialPlugin::<UIMaterial>::pipeline_only());
+        app.register_plugin(FocusRingPlugin);
 
         bind_default_actions(
             app.get_resource_mut::<ActionMap>()
@@ -91,6 +92,7 @@ impl Plugin for UIPlugin {
         app.insert_resource(HoveredNode::default());
         app.insert_resource(UIInputState::default());
         app.insert_resource(FocusedWidget::default());
+        app.insert_resource(FocusVisible::default());
         app.insert_resource(UITheme::default());
         app.insert_resource(UILayoutEngine::default());
         app.insert_resource(UILayoutDiagnostics::default());
