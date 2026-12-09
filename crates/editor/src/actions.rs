@@ -1,6 +1,10 @@
 //! The editor's named actions and their default bindings.
-use concerto_app::{App, Plugin, schedule_groups::Startup};
-use concerto_ecs::{ResMut, SystemSet};
+use concerto_app::{
+    App, Plugin,
+    schedule_groups::{LateUpdate, Startup},
+};
+use concerto_ecs::{IntoSetConfig, IntoSystemConfig, Res, ResMut, SystemSet};
+use concerto_ui::graph_canvas::{CanvasInputBlocked, CanvasSet};
 use concerto_window::input::KeyCode;
 use concerto_window::input::actions::{ActionMap, Shortcut};
 use concerto_window::{define_action, define_context};
@@ -82,12 +86,27 @@ define_context!(
 pub struct EditorContextSet;
 
 /// Binds the editor's actions to their default shortcuts at startup, such as Ctrl+S to save and
-/// Ctrl+P to play.
+/// Ctrl+P to play, and blocks the keys of every graph canvas while the unsaved-changes prompt or
+/// the import dialog is open.
 pub struct ActionsPlugin;
 
 impl Plugin for ActionsPlugin {
     fn build(&self, app: &mut App) {
-        app.add_system(Startup, install_default_bindings);
+        app.add_system(Startup, install_default_bindings)
+            .configure_sets(LateUpdate, CanvasSet::Context.after(EditorContextSet))
+            .add_system(
+                LateUpdate,
+                block_canvas_input
+                    .after(EditorContextSet)
+                    .before(CanvasSet::Context),
+            );
+    }
+}
+
+fn block_canvas_input(actions: Res<ActionMap>, mut blocked: ResMut<CanvasInputBlocked>) {
+    let modal = actions.is_active(PromptContext) || actions.is_active(ImportDialogContext);
+    if blocked.0 != modal {
+        blocked.0 = modal;
     }
 }
 

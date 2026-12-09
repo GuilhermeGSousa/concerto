@@ -68,6 +68,8 @@ pub struct UITheme {
     pub picker_padding: f32,
     /// Gap between a picker button's label and its caret, in logical pixels.
     pub picker_gap: f32,
+    /// Width of every node box on a graph canvas, in logical pixels.
+    pub graph_node_width: f32,
     /// The small corner radius, in logical pixels.
     pub radius_sm: f32,
     /// The medium corner radius, in logical pixels.
@@ -222,6 +224,7 @@ impl UITheme {
             dock_gap: 8.0,
             picker_padding: 8.0,
             picker_gap: 6.0,
+            graph_node_width: 224.0,
             radius_sm: 4.0,
             radius_md: 8.0,
             radius_lg: 14.0,

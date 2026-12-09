@@ -12,7 +12,6 @@ mod entity_ids;
 pub mod entity_picker;
 pub mod fonts;
 pub mod gizmo_choices;
-pub mod graph_canvas;
 pub mod guard;
 pub mod hierarchy;
 pub mod hosted;
@@ -111,7 +110,8 @@ impl Plugin for EditorPlugin {
         app.register_plugin(placement::AssetPlacementPlugin);
         app.register_plugin(links::LinksPlugin);
         app.register_plugin(timeline::TimelinePlugin);
-        app.register_plugin(graph_canvas::GraphCanvasPlugin);
+        app.register_plugin(concerto_ui::graph_canvas::GraphCanvasPlugin);
+        app.register_plugin(concerto_ui::graph_canvas::navigation::GraphBreadcrumbPlugin);
         app.register_plugin(drag_drop::DragDropPlugin);
         app.add_system(
             concerto_app::schedule_groups::Update,

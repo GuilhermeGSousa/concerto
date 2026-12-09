@@ -19,7 +19,7 @@ struct VertexOutput {
 /// Filled by the engine each frame; users set border_width and corner_radius only.
 @group(0) @binding(2) var<uniform> border_params: vec4<f32>;
 
-/// Shape flags: [has_texture, rotation_radians, gradient_kind, 0].
+/// Shape flags: [has_texture, rotation_radians, gradient_kind, shape_kind].
 @group(0) @binding(3) var<uniform> flags: vec4<f32>;
 
 @group(0) @binding(4) var node_texture: texture_2d<f32>;
@@ -27,6 +27,12 @@ struct VertexOutput {
 
 @group(0) @binding(6) var<uniform> gradient_params: vec4<f32>;
 @group(0) @binding(7) var<uniform> gradient_color: vec4<f32>;
+
+@group(0) @binding(8) var<uniform> shape_a: vec4<f32>;
+@group(0) @binding(9) var<uniform> shape_b: vec4<f32>;
+@group(0) @binding(10) var<uniform> shape_c: vec4<f32>;
+
+const CURVE_STEPS: i32 = 24;
 
 @vertex
 fn vs_main(model: VertexInput) -> VertexOutput {
@@ -70,11 +76,108 @@ fn gradient_fill(uv: vec2<f32>, size: vec2<f32>) -> vec3<f32> {
     return srgb_to_linear(mix(grey, gradient_color.rgb, uv.x));
 }
 
+fn segment_distance(point: vec2<f32>, start: vec2<f32>, end: vec2<f32>) -> f32 {
+    let run = end - start;
+    let along = clamp(dot(point - start, run) / max(dot(run, run), 1e-6), 0.0, 1.0);
+    return length(point - start - run * along);
+}
+
+fn cubic_point(t: f32) -> vec2<f32> {
+    let rest = 1.0 - t;
+    return shape_a.xy * (rest * rest * rest)
+        + shape_a.zw * (3.0 * rest * rest * t)
+        + shape_b.xy * (3.0 * rest * t * t)
+        + shape_b.zw * (t * t * t);
+}
+
+fn end_direction() -> vec2<f32> {
+    let to = shape_b.zw;
+    var run = to - shape_b.xy;
+    if dot(run, run) < 1e-6 {
+        run = to - shape_a.zw;
+    }
+    if dot(run, run) < 1e-6 {
+        run = to - shape_a.xy;
+    }
+    if dot(run, run) < 1e-6 {
+        return vec2<f32>(1.0, 0.0);
+    }
+    return normalize(run);
+}
+
+fn triangle(point: vec2<f32>, a: vec2<f32>, b: vec2<f32>, c: vec2<f32>) -> f32 {
+    let edge = min(min(segment_distance(point, a, b), segment_distance(point, b, c)), segment_distance(point, c, a));
+    let ab = (b.x - a.x) * (point.y - a.y) - (b.y - a.y) * (point.x - a.x);
+    let bc = (c.x - b.x) * (point.y - b.y) - (c.y - b.y) * (point.x - b.x);
+    let ca = (a.x - c.x) * (point.y - c.y) - (a.y - c.y) * (point.x - c.x);
+    let inside = (ab >= 0.0 && bc >= 0.0 && ca >= 0.0) || (ab <= 0.0 && bc <= 0.0 && ca <= 0.0);
+    return select(edge, -edge, inside);
+}
+
+fn curve_coverage(point: vec2<f32>) -> f32 {
+    var nearest = 1e9;
+    var previous = shape_a.xy;
+    for (var step = 1; step <= CURVE_STEPS; step++) {
+        let next = cubic_point(f32(step) / f32(CURVE_STEPS));
+        nearest = min(nearest, segment_distance(point, previous, next));
+        previous = next;
+    }
+    var coverage = 1.0 - smoothstep(-0.5, 0.5, nearest - shape_c.x * 0.5);
+    let arrow = shape_c.y;
+    if arrow > 0.0 {
+        let tip = shape_b.zw;
+        let direction = end_direction();
+        let base = tip - direction * arrow;
+        if dot(point - base, direction) > 0.0 {
+            coverage = 0.0;
+        }
+        let side = vec2<f32>(-direction.y, direction.x) * (arrow * 0.5);
+        let head = triangle(point, tip, base + side, base - side);
+        coverage = max(coverage, 1.0 - smoothstep(-0.5, 0.5, head));
+    }
+    return coverage;
+}
+
+fn grid_lines(point: vec2<f32>, spacing: f32, width: f32) -> f32 {
+    let away = abs(point - spacing * round(point / spacing));
+    return 1.0 - smoothstep(-0.5, 0.5, min(away.x, away.y) - width * 0.5);
+}
+
+fn grid_color(point: vec2<f32>) -> vec4<f32> {
+    let spacing = max(shape_a.x, 1e-3);
+    let local = point - shape_a.yz;
+    let width = shape_b.x;
+    let detail = smoothstep(6.0, 12.0, spacing);
+    let major_color = mix(color, shape_c, detail);
+    let major = major_color.a * grid_lines(local, spacing * shape_a.w, width);
+    let minor = color.a * grid_lines(local, spacing, width) * detail;
+    let alpha = major + minor * (1.0 - major);
+    if alpha <= 0.0 {
+        return vec4<f32>(0.0);
+    }
+    let rgb = (major_color.rgb * major + color.rgb * minor * (1.0 - major)) / alpha;
+    return vec4<f32>(rgb, alpha);
+}
+
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     let border_w = border_params.x;
     let node_w = border_params.y;
     let node_h = border_params.z;
+
+    if flags.w > 1.5 {
+        if node_w <= 0.0 || node_h <= 0.0 {
+            return vec4<f32>(0.0);
+        }
+        return grid_color(in.uv * vec2<f32>(node_w, node_h));
+    }
+    if flags.w > 0.5 {
+        if node_w <= 0.0 || node_h <= 0.0 {
+            return vec4<f32>(0.0);
+        }
+        let coverage = curve_coverage(in.uv * vec2<f32>(node_w, node_h));
+        return vec4<f32>(color.rgb, color.a * coverage);
+    }
 
     var fill = color;
     if flags.z > 0.5 {

@@ -131,7 +131,7 @@ impl TokenList {
             .px("picker-padding", theme.picker_padding)
             .px("picker-gap", theme.picker_gap)
             .px("picker-menu-width", metrics.picker_menu_width)
-            .px("graph-node-width", metrics.graph_node_width)
+            .px("graph-node-width", theme.graph_node_width)
             .px("row-height", theme.row_height)
             .px("control-height", theme.control_height)
             .px("tree-indent", theme.tree_indent)

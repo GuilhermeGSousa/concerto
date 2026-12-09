@@ -38,6 +38,7 @@ running that game from its directory.
 | [docs/required-components.md](docs/required-components.md) | Declaring `#[require(..)]`, or a component that must always come with another |
 | [docs/scheduling.md](docs/scheduling.md) | Ordering systems, sets, chains |
 | [docs/asset-importing.md](docs/asset-importing.md) | Importing sources, `.gasset` files, `asset_id!` |
+| [docs/graph-canvas.md](docs/graph-canvas.md) | Showing nodes and links on a `GraphCanvas`, in the editor or a game |
 | [docs/testing.md](docs/testing.md) | Writing, changing, or reviewing any test |
 | [docs/profiling.md](docs/profiling.md) | Measuring performance |
 | [crates/editor/README.md](crates/editor/README.md) | Anything in the editor |

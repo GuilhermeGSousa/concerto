@@ -10,8 +10,6 @@ pub struct EditorMetrics {
     pub pill_height: f32,
     /// Width of every picker menu.
     pub picker_menu_width: f32,
-    /// Width of every node box on a graph canvas.
-    pub graph_node_width: f32,
 }
 
 impl EditorMetrics {
@@ -21,7 +19,6 @@ impl EditorMetrics {
             tab_height: 30.0,
             pill_height: 24.0,
             picker_menu_width: 240.0,
-            graph_node_width: 224.0,
         }
     }
 }

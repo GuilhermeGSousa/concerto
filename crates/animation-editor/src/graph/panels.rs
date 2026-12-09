@@ -15,11 +15,6 @@ use concerto_ecs::{
 };
 use concerto_editor::{
     asset_editor::{EditorDocument, EditorHosts},
-    graph_canvas::{
-        CanvasActivated, CanvasConnected, CanvasDeleted, CanvasEmphasis, CanvasLink,
-        CanvasLinkDropped, CanvasMenuRequested, CanvasMode, CanvasNode, CanvasNodeId, CanvasPart,
-        CanvasSelected, CanvasTarget, FrameCanvasGraph, FrameCanvasNode, GraphCanvas,
-    },
     hosted::HostedApp,
     inspector::WriteValue,
     metrics::EditorMetrics,
@@ -32,6 +27,12 @@ use concerto_ui::elements::prelude::*;
 use concerto_ui::{
     anchor::UIAnchoredPanel,
     focus::FocusedWidget,
+    graph_canvas::{
+        CanvasActivated, CanvasConnected, CanvasDeleted, CanvasEmphasis, CanvasLink,
+        CanvasLinkDropped, CanvasMenuRequested, CanvasMode, CanvasNode, CanvasNodeId, CanvasPart,
+        CanvasSelected, CanvasTarget, FrameCanvasGraph, FrameCanvasNode, GraphCanvas,
+        navigation::{GraphBreadcrumb, GraphGoTo},
+    },
     interaction::UIClick,
     items::UIItemActivated,
     node::{UINode, UIRect},
@@ -65,7 +66,6 @@ pub(crate) struct GraphPanels {
     canvas: Entity,
     status: Entity,
     scene_error: Entity,
-    crumbs: Vec<String>,
     framed: Vec<GraphLevel>,
     selected: Option<GraphSelection>,
 }
@@ -447,14 +447,20 @@ fn focus_field(field: Entity) -> Listener<UIItemActivated> {
     .into_listener()
 }
 
-fn go_up(document: Entity, levels: usize) -> Listener<UIClick> {
-    (move |on: On<UIClick>, mut cmd: CommandQueue| {
-        if on.signal().button == MouseButton::Left {
-            cmd.trigger(EditGraph {
-                document,
-                edit: GraphEdit::Up(levels),
-            });
-        }
+fn go_to_level(document: Entity) -> Listener<GraphGoTo> {
+    (move |on: On<GraphGoTo>, documents: Query<&GraphDocument>, mut cmd: CommandQueue| {
+        let Some(levels) = documents
+            .get_entity(document)
+            .and_then(GraphDocument::navigation)
+            .map(|navigation| navigation.depth().saturating_sub(on.signal().depth))
+            .filter(|levels| *levels > 0)
+        else {
+            return;
+        };
+        cmd.trigger(EditGraph {
+            document,
+            edit: GraphEdit::Up(levels),
+        });
     })
     .into_listener()
 }
@@ -669,9 +675,9 @@ fn build_bottom(host: &mut EntityCommandQueue, document: Entity, theme: &UITheme
             .padding(UIRect::all(theme.spacing_sm)),
     );
     let mut row = panel.spawn_child(theme.row().gap(theme.spacing_sm).fixed());
-    let breadcrumb = row
-        .spawn_child(theme.row().gap(theme.spacing_xs).fixed())
-        .entity();
+    let mut breadcrumb = row.spawn_child(theme.row().gap(theme.spacing_xs).fixed());
+    breadcrumb.insert(GraphBreadcrumb::new(document));
+    let breadcrumb = breadcrumb.entity();
     let name = row
         .spawn_child(
             theme
@@ -723,18 +729,20 @@ pub(crate) fn build_graph_panels(
         let inspector = build_inspector(&mut cmd.entity(inspector), &theme);
         let bottom = build_bottom(&mut cmd.entity(bottom), document, &theme);
         cmd.insert(
-            GraphPanels {
-                breadcrumb: bottom.breadcrumb,
-                name: bottom.name,
-                target: bottom.target,
-                reset: bottom.reset,
-                canvas: bottom.canvas,
-                status: inspector.status,
-                scene_error: inspector.scene_error,
-                crumbs: Vec::new(),
-                framed: Vec::new(),
-                selected: None,
-            },
+            (
+                GraphPanels {
+                    breadcrumb: bottom.breadcrumb,
+                    name: bottom.name,
+                    target: bottom.target,
+                    reset: bottom.reset,
+                    canvas: bottom.canvas,
+                    status: inspector.status,
+                    scene_error: inspector.scene_error,
+                    framed: Vec::new(),
+                    selected: None,
+                },
+                go_to_level(document),
+            ),
             document,
         );
     }
@@ -768,45 +776,8 @@ pub(crate) fn name_new_states(
     }
 }
 
-fn build_breadcrumb(
-    row: &mut EntityCommandQueue,
-    document: Entity,
-    crumbs: &[String],
-    theme: &UITheme,
-) {
-    for (index, crumb) in crumbs.iter().enumerate() {
-        if index > 0 {
-            row.add_child(theme.label("›").small().muted().no_wrap().fixed());
-        }
-        let above = crumbs.len() - 1 - index;
-        if above == 0 {
-            row.add_child(theme.label(crumb.as_str()).small().no_wrap().fixed());
-            continue;
-        }
-        row.add_child_with(
-            theme
-                .pressable()
-                .radius_sm()
-                .fixed()
-                .padding(UIRect::axes(0.0, theme.spacing_xs))
-                .on_click(go_up(document, above)),
-            |mut entry| {
-                entry.add_child(
-                    theme
-                        .label(crumb.as_str())
-                        .small()
-                        .muted()
-                        .no_wrap()
-                        .fixed(),
-                );
-            },
-        );
-    }
-}
-
 pub(crate) fn sync_graph_panels(
     mut documents: Query<(
-        Entity,
         &EditorDocument,
         &GraphDocument,
         &GraphLive,
@@ -815,10 +786,10 @@ pub(crate) fn sync_graph_panels(
         Option<&HostedApp>,
     )>,
     mut canvases: Query<&mut GraphCanvas>,
+    mut breadcrumbs: Query<&mut GraphBreadcrumb>,
     mut texts: Query<&mut UIText>,
     mut nodes: Query<&mut UINode>,
     assets: Res<AssetRegistry>,
-    theme: Res<UITheme>,
     mut cmd: CommandQueue,
 ) {
     let mut show = |entity: Entity, visible: bool| {
@@ -835,7 +806,7 @@ pub(crate) fn sync_graph_panels(
             text.text = value.to_owned();
         }
     };
-    for (document, editor, state, live, sent, mut panels, hosted) in documents.iter_mut() {
+    for (editor, state, live, sent, mut panels, hosted) in documents.iter_mut() {
         let types = hosted.and_then(HostedApp::type_registry);
         let types = types.as_ref().map(|types| types.read());
         let live = LiveView::latest(live, sent);
@@ -845,11 +816,11 @@ pub(crate) fn sync_graph_panels(
         {
             **canvas = wanted;
         }
-        let crumbs = state.breadcrumb();
-        if panels.crumbs != crumbs {
-            let mut row = cmd.entity(panels.breadcrumb).despawn_children();
-            build_breadcrumb(&mut row, document, &crumbs, &theme);
-            panels.crumbs = crumbs;
+        let labels = state.breadcrumb();
+        if let Some(mut breadcrumb) = breadcrumbs.get_entity_mut(panels.breadcrumb)
+            && breadcrumb.labels != labels
+        {
+            breadcrumb.labels = labels;
         }
         show(panels.name, state.machine().is_some());
         write_text(panels.status, &editor.status);
