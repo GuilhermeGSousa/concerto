@@ -63,7 +63,7 @@ enum Label {
     ChatterGlyph,
 }
 
-fn build_chrome(
+pub(crate) fn build_chrome(
     mut cmd: CommandQueue,
     registry: Res<PanelRegistry>,
     theme: Res<UITheme>,

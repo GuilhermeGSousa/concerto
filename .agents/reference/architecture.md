@@ -11,7 +11,7 @@ Every directory under `crates/` is the package `concerto-<dir>`.
 | Rendering | `render`, `mesh`, `skybox`, `particles`, `world-grid`, `debug-gizmos`, `motion-matching-gizmos`, `procedural-animation-gizmos`, `navigation-gizmos`, `physics-gizmos`, `color`, `terminal-renderer` | wgpu renderer and materials; mesh data and primitives, bounds, ray tests; the sun and the sky (CPU atmosphere tables and lighting, the sky-view and sky passes); particle emitters, simulated in the main world and queued as instanced billboards in each camera's transparent phase; the world grid and debug drawing passes; the debug drawing of motion matching, in the running game and the database preview; the debug drawing of foot locks in the running game; the debug drawing of the nav graph, in the game and at edit time, of each loaded navmesh, in the game and at edit time through its component gizmo while its entity is selected, and of each agent's route; the debug drawing of colliders, ragdolls and contacts, and the component gizmos of the collider components; a renderer that draws to a terminal |
 | Simulation | `physics`, `jolt-ffi`, `ragdoll`, `motion-matching`, `animation`, `procedural-animation`, `navigation`, `scene`, `director`, `gameplay`, `audio` | Jolt and Rapier backends behind one API; the Jolt C++ bindings; the `Ragdoll` asset, a skeleton's physical body, fitted to its skeleton into a physics ragdoll at use, so neither physics nor animation knows the other; the spring character simulation that drives the physics body and predicts its trajectory, and the motion database derived from its clips; animation graphs; procedural animation graph nodes, foot placement, foot locking, look-at, aim and procedural motion, kept out of `animation` so it has no physics dependency; the graph of hand-placed nav points and links, its path queries, the navmesh baked from colliders and its path queries, and agents that route on the navmesh or else the graph and write steering toward a destination; scene spawn and capture; the virtual-camera stack; player and movement helpers, and the copy of nav steering into `DesiredMotion`; sound clips played by `AudioPlayer` through kira on four mixer buses |
 | Interface | `window`, `winit`, `ui` | the window, input, and their events as plain data; the winit host; the engine's own UI, with the [graph canvas](../../docs/graph-canvas.md) widget |
-| Tooling | `editor`, `animation-editor`, `motion-matching-editor`, `navigation-editor`, `physics-editor`, `ragdoll-editor`, `texture-editor`, `reflect`, `project`, `mcp` | the editor, with the timeline widget its tabs share; its extension crates: the clip, rig and graph tabs of `animation-editor`, the graph tab showing an `AnimationGraph` on the canvas and playing it in its preview, the motion database tab of `motion-matching-editor`, and the navmesh gizmo of `navigation-editor`, the physics gizmo kinds of `physics-editor`, the ragdoll generator of `ragdoll-editor`, and the `Texture` asset editor of `texture-editor`; structural, path-addressed access to a value's fields and the `TypeRegistry` of what each type supports, which the ECS holds per world as `AppTypeRegistry`, a shared `Arc<RwLock<TypeRegistry>>` that the inspector, scenes and the `AssetServer`'s asset loads read; `cargo concerto`, which creates game projects and their editor crates; an MCP server whose tools are systems answering `McpCall` events |
+| Tooling | `editor`, `animation-editor`, `motion-matching-editor`, `navigation-editor`, `physics-editor`, `ragdoll-editor`, `systems-editor`, `texture-editor`, `reflect`, `project`, `mcp` | the editor, with the timeline widget its tabs share; its extension crates: the clip, rig and graph tabs of `animation-editor`, the graph tab showing an `AnimationGraph` on the canvas and playing it in its preview, the motion database tab of `motion-matching-editor`, and the navmesh gizmo of `navigation-editor`, the physics gizmo kinds of `physics-editor`, the ragdoll generator of `ragdoll-editor`, the read-only system graph tool tab of `systems-editor`, which describes the game's schedules from its recipe, and the `Texture` asset editor of `texture-editor`; structural, path-addressed access to a value's fields and the `TypeRegistry` of what each type supports, which the ECS holds per world as `AppTypeRegistry`, a shared `Arc<RwLock<TypeRegistry>>` that the inspector, scenes and the `AssetServer`'s asset loads read; `cargo concerto`, which creates game projects and their editor crates; an MCP server whose tools are systems answering `McpCall` events |
 
 The areas group crates by subject. Dependencies follow separate layers:
 engine crates (every package not named below, the root `concerto` included)
@@ -52,6 +52,10 @@ One `App` holds two worlds, `main` and `render`, as fixed sub-apps
 `Startup` runs once in each world after every plugin has finished. Rendering is
 not on its own thread: `RenderThreadPlugin` is empty.
 
+`App::describe_schedules()` consumes an `App` and returns what the schedules of
+both worlds hold, in this order, without running any; see
+[docs/scheduling.md](../../docs/scheduling.md).
+
 Draw work in the render world is ordered with `RenderSet`
 ([crates/render/src/sets.rs](../../crates/render/src/sets.rs)).
 
@@ -69,6 +73,10 @@ An `App` does not run itself. A host builds it, feeds it, and steps it:
    A host may run `finish_plugin_build()` on another thread, as the editor
    does; it then gives the `App` a `MainThreadExecutor` for that thread while
    it runs, so non-`Send` `Startup` systems run there, and puts its own back.
+   A host that only wants to know what the schedules hold calls
+   `describe_schedules()` instead, which finishes the plugins, compiles both
+   worlds, consumes the `App` and runs no `Startup`; the editor's describe
+   `App` (see Editor) does it.
 4. Each frame, push `WindowEvent`s into the main world, call `update()`, and
    read `Window` for what the game asked for.
 
@@ -292,7 +300,7 @@ cargo run -p tech-demo-editor -- --project <scratch copy of the tech demo>
 `--project <dir>` opens that project's `content/` tree instead of the game's
 own.
 
-The editor is a host as well as a hosted program. Four kinds of `App` exist
+The editor is a host as well as a hosted program. Five kinds of `App` exist
 while it runs:
 
 - **The editor `App`,** driven by the winit host, or by the MCP host under
@@ -338,6 +346,13 @@ while it runs:
   game's unmarked systems stay out. It has no scene file and no scene tools.
   The asset editor drives it with signals through `PreviewSignals` and reads
   its events as `Hosted<E>`.
+- **A describe `App`,** built by `hosted::describe` to show the game's
+  schedules. It has the edit role, `App::for_editing()`, and the recipe alone,
+  held as a `PendingDescription` on a document until its plugins are ready.
+  Then `App::describe_schedules` finishes the plugins and compiles both
+  worlds without running `Startup`, and the `App` is dropped; the document
+  keeps only the `Described` result, or `DescriptionFailed`. It is never
+  served the project, stepped, or made the edit target.
 
 `crates/editor/src/hosted/` is the host. Each frame, in `First`, it steps the
 document's `HostedApp` on the active tab, the edit `App`, the play `App` while

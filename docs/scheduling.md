@@ -244,6 +244,55 @@ same way.
 - `AnimationPlugin`'s systems are marked `.at_preview_time()`: animation plays in
   games and previews, never while a scene is edited.
 
+## Describing a schedule
+
+A compiled schedule keeps a `ScheduleDescription` of what it holds, read with
+`CompiledSchedule::description()`; `CompiledSchedules::descriptions()` gives the
+label and description of every schedule of a world. It is plain data, taken once
+at compile, for tools that show the system graph. The types are in
+`concerto_ecs::system::description`.
+
+- `systems`: one `SystemDescription` per registered system, in registration
+  order, sync points left out. An index into it names the system everywhere
+  else. Each has its `name`, the `sets` it is in, its `tags`, its `access`
+  (the type names it reads and writes, sorted, and whether it reads or writes
+  the whole world), whether the compile's `TagFilter` `admitted` it, and its
+  `position`, its rank in the order compile resolved. That order is one valid
+  order, not the order a multi-threaded run takes.
+- `sets`: each set with at least one member, with its `Debug` text as `name`
+  and its `members`. A system can be in several.
+- `constraints`: the declared orderings, before any reduction. Each has an
+  `earlier` and a `later` end, a system or a set, and `declared_on`, the end it
+  was written on: `.before` is declared on the earlier end, `.after` on the
+  later. The description records what the configs hold, so a `.chain()` or a
+  constraint on a tuple gives one entry per system or set, and a system target
+  registered several times gives one entry per copy. A constraint whose target
+  is not in the schedule is left out.
+- `conflicts`: every pair of systems whose access is not disjoint, in the
+  direction they are ordered. `constrained` says whether the declared
+  constraints alone order the pair; when it is false, only registration order
+  does.
+
+A system the filter rejects is a stand-in, so `compile_filtered` describes it
+with empty access, and with no conflict but those with systems that take the
+whole world. `Schedule::compile_described` and
+`Schedules::compile_described` keep such systems as they are and describe their
+real access, with `admitted` false. A schedule compiled that way is for reading
+its description and must never be run, since it would run the systems the filter
+rejected.
+
+`App::describe_schedules()` gives the description of every schedule of an
+`App`. It finishes the plugins, compiles both worlds with `compile_described`
+and the filter of the `App`'s mode, and returns an `AppDescription`: one
+`WorldDescription` for the main world and one for the render world, named
+`"Main"` and `"Render"`, each with its schedules as `NamedScheduleDescription`,
+the `Debug` text of the label and the `ScheduleDescription`. The schedules a
+frame runs come first, in the order `schedule_groups::main_frame_order()` and
+`schedule_groups::render_frame_order()` give, then the rest by name; a schedule
+with no system is not listed. It consumes the `App`, so `Startup` never runs
+and the `App` cannot be used afterwards: build a second `App` from the same
+recipe to describe a game.
+
 ## Change detection
 
 `Changed<T>`, `Added<T>` and `is_changed()` mean "since this system last ran",
