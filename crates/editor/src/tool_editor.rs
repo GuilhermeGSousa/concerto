@@ -24,7 +24,7 @@ use crate::{
     asset_editor::{AssetEditorCommand, AssetEditorCommands, AssetEditorRegistry},
     dock::{DockedApp, PanelDescriptor, PanelRegistry, Region},
     fonts::{ICON_COLUMN, ICON_SIZE, glyph, icon},
-    picker_menu::MENU_WIDTH,
+    metrics::EditorMetrics,
     window_chrome::WindowChromeControl,
 };
 
@@ -187,6 +187,9 @@ impl Plugin for ToolEditorPlugin {
         if app.get_resource::<ToolEditorRegistry>().is_none() {
             app.insert_resource(ToolEditorRegistry::default());
         }
+        if app.get_resource::<EditorMetrics>().is_none() {
+            app.insert_resource(EditorMetrics::default());
+        }
         app.add_panel(PanelDescriptor {
             id: PANEL_ID,
             title: "Tools",
@@ -200,6 +203,7 @@ fn build_tools_menu(
     tools: Res<ToolEditorRegistry>,
     registry: Res<PanelRegistry>,
     theme: Res<UITheme>,
+    metrics: Res<EditorMetrics>,
     mut cmd: CommandQueue,
 ) {
     if tools.tools.is_empty() {
@@ -232,7 +236,7 @@ fn build_tools_menu(
             theme
                 .dropdown(button)
                 .anchor_align(UIAnchorAlign::End)
-                .width(UIValue::Px(MENU_WIDTH))
+                .width(UIValue::Px(metrics.picker_menu_width))
                 .padding(theme.spacing_xs),
             ToolsMenu,
         ))

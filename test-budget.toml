@@ -11,7 +11,7 @@
 "crates/debug-gizmos" = 1
 "crates/director" = 4
 "crates/ecs" = 94
-"crates/editor" = 176
+"crates/editor" = 177
 "crates/foundation" = 67
 "crates/gameplay" = 11
 "crates/gltf" = 7
@@ -43,6 +43,6 @@
 "crates/tasks" = 2
 "crates/terminal-renderer" = 2
 "crates/texture-editor" = 1
-"crates/ui" = 118
+"crates/ui" = 117
 "crates/window" = 31
 "crates/winit" = 8

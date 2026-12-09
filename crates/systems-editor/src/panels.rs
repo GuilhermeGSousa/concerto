@@ -230,7 +230,7 @@ pub(crate) fn sync_system_graph_panels(
         }
         let view = shown.level(level.set).focused(selection);
         let target = selection.and_then(|item| view.canvas_target(item));
-        let mut wanted = shown.canvas(level.set, &view);
+        let mut wanted = shown.canvas(level.set, &view, theme.graph_node_width);
         wanted.selection = target;
         if let Some(mut canvas) = canvases.get_entity_mut(panels.canvas)
             && **canvas != wanted

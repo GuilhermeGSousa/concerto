@@ -12,6 +12,7 @@ use concerto_ui::{
     scroll::UISplitAxis,
     slider::{UISlider, UISliderChanged},
     splitter::UISplitterDragged,
+    text::UIText,
     text_input::UITextInput,
     theme::{ButtonVariant, UITheme},
     transform::UIValue,
@@ -157,10 +158,23 @@ fn a_checkbox_toggles_on_left_click_and_reports_the_change() {
     click(&mut world, checkbox, MouseButton::Right);
     assert!(!checked(&world), "only the left button toggles");
 
+    let ink = |world: &World| {
+        world
+            .get_component_for_entity::<UIText>(checkbox)
+            .unwrap()
+            .color
+    };
+
     click(&mut world, checkbox, MouseButton::Left);
     assert!(checked(&world));
+    assert_eq!(
+        ink(&world),
+        Some(t.on_accent),
+        "the label reads on the accent fill"
+    );
     click(&mut world, checkbox, MouseButton::Left);
     assert!(!checked(&world));
+    assert_eq!(ink(&world), Some(t.text));
 
     assert_eq!(heard(&world), ["true", "false"]);
 }

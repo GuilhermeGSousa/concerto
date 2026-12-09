@@ -42,9 +42,7 @@ use concerto_window::plugin::Window;
 use concerto_window::{define_action, define_context};
 use glam::Vec2;
 
-use layout::{
-    CanvasLayout, HEADER_HEIGHT, LinkRoute, NODE_WIDTH, NodeBox, PIN_ROW_HEIGHT, SUBTITLE_HEIGHT,
-};
+use layout::{CanvasLayout, HEADER_HEIGHT, LinkRoute, NodeBox, PIN_ROW_HEIGHT, SUBTITLE_HEIGHT};
 
 const TEXT_INSET: f32 = 8.0;
 const BADGE_WIDTH: f32 = 48.0;
@@ -1064,7 +1062,7 @@ impl BuiltNode {
         let line = theme.line_height(title_size);
         let small_line = theme.line_height(small_size);
         let inset = TEXT_INSET * zoom;
-        let inner = (NODE_WIDTH - 2.0 * TEXT_INSET) * zoom;
+        let inner = (theme.graph_node_width - 2.0 * TEXT_INSET) * zoom;
         let badge_width = if readouts { BADGE_WIDTH * zoom } else { 0.0 };
         let mut header = frame.spawn_child(
             UINode::default()
@@ -1234,9 +1232,9 @@ fn repaint(
             material.color = paint.line.to_linear();
         }
         if let Some(mut text) = shown.label.and_then(|entity| texts.get_entity_mut(entity))
-            && text.color != paint.label
+            && text.color != Some(paint.label)
         {
-            text.color = paint.label;
+            text.color = Some(paint.label);
         }
     }
 }
@@ -1267,8 +1265,13 @@ fn sync_canvas(
             None => true,
         };
         if stale {
-            built.layout =
-                layout::layout(&canvas.nodes, &canvas.links, canvas.mode, canvas.placement);
+            built.layout = layout::layout(
+                &canvas.nodes,
+                &canvas.links,
+                canvas.mode,
+                canvas.placement,
+                theme.graph_node_width,
+            );
         }
         let visible = layouts
             .get_entity(parts.surface)

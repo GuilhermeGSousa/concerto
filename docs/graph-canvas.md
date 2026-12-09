@@ -8,7 +8,7 @@ owner sizes it and writes its `nodes`, `links`, `mode`, `placement`,
 `selection`, `read_only` and `zooms`; the widget never writes them. Every gesture is a signal sent to the `GraphCanvas`
 entity, and a canvas nobody answers changes nothing.
 
-- A `CanvasNode::new(id, title)` is a box, 224 px wide, with its title on the
+- A `CanvasNode::new(id, title)` is a box as wide as the theme's `graph_node_width`, 224 px in Nocturne, with its title on the
   first row. `with_subtitle` adds a muted second row, `with_input(label)` adds
   one input pin with its label, `with_output()` gives it an output pin,
   `with_badge` puts a short readout at the right of the title row, and

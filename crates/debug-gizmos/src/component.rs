@@ -49,10 +49,14 @@ pub struct LightGizmo;
 /// Draws a camera's frustum, cut at [`REACH`].
 pub struct CameraGizmo;
 
-const BOUNDS_COLOR: Color = Color::srgba(0.569, 0.518, 0.851, 1.0);
-const LIGHT_COLOR: Color = Color::srgba(1.0, 0.9, 0.4, 1.0);
-const CAMERA_COLOR: Color = Color::srgba(0.85, 0.85, 0.85, 1.0);
-const BONE_COLOR: Color = Color::srgba(1.0, 0.8, 0.2, 1.0);
+/// The colour [`BoundsGizmo`] draws in.
+pub const BOUNDS_COLOR: Color = Color::srgba(0.569, 0.518, 0.851, 1.0);
+/// The colour [`LightGizmo`] draws in.
+pub const LIGHT_COLOR: Color = Color::srgba(1.0, 0.9, 0.4, 1.0);
+/// The colour [`CameraGizmo`] draws in.
+pub const CAMERA_COLOR: Color = Color::srgba(0.85, 0.85, 0.85, 1.0);
+/// The colour [`SkeletonGizmo`] draws bones in.
+pub const BONE_COLOR: Color = Color::srgba(1.0, 0.8, 0.2, 1.0);
 const JOINT_SIZE: f32 = 0.02;
 const WIDEST_CONE: f32 = 89.0 * std::f32::consts::PI / 180.0;
 

@@ -60,6 +60,36 @@ impl Srgba {
         }
     }
 
+    /// Formats the color as an uppercase CSS-style hex string, `#RRGGBB` when
+    /// alpha is 1.0 and `#RRGGBBAA` when it is below.
+    ///
+    /// Each channel is clamped to 0.0 to 1.0 and rounded to the nearest byte, so
+    /// an alpha just below 1.0 still writes its `AA` digits, as `FF`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use concerto_color::Srgba;
+    ///
+    /// assert_eq!(Srgba::new(1.0, 0.5, 0.0, 1.0).to_hex(), "#FF8000");
+    /// assert_eq!(Srgba::new(1.0, 0.5, 0.0, 0.5).to_hex(), "#FF800080");
+    /// assert_eq!(Srgba::new(1.0, 0.5, 0.0, 0.999).to_hex(), "#FF8000FF");
+    /// ```
+    pub fn to_hex(&self) -> String {
+        let byte = |channel: f32| (channel.clamp(0.0, 1.0) * 255.0).round() as u8;
+        let rgb = format!(
+            "#{:02X}{:02X}{:02X}",
+            byte(self.r),
+            byte(self.g),
+            byte(self.b)
+        );
+        if self.a == 1.0 {
+            rgb
+        } else {
+            format!("{rgb}{:02X}", byte(self.a))
+        }
+    }
+
     /// Relative luminance computed after converting to linear light.
     #[inline]
     pub fn luminance(&self) -> f32 {

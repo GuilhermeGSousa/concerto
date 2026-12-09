@@ -26,6 +26,7 @@ use super::{
     EditContext, EditError, ErasedEditor, PropertyCommit, PropertyCommits, PropertyRow,
     PropertyRowValue,
 };
+use crate::asset_picker::picker_button;
 use crate::fonts::{glyph, icon};
 use crate::hosted::EditTarget;
 
@@ -105,18 +106,7 @@ impl ErasedEditor for VariantPicker {
             .downcast::<&'static str>()
             .ok_or(EditError::TypeMismatch)?;
         cmd.entity(row).add_child_with(
-            theme
-                .pressable()
-                .bordered()
-                .radius_sm()
-                .row()
-                .gap(6.0)
-                .height(UIValue::Px(theme.control_height))
-                .padding(UIRect::axes(0.0, 8.0))
-                .grow()
-                .shrink(1.0)
-                .min_width(UIValue::Px(0.0))
-                .on_click(toggle_variant_menu(row, self.variants)),
+            picker_button(theme).on_click(toggle_variant_menu(row, self.variants)),
             |mut button| {
                 button
                     .add_child((

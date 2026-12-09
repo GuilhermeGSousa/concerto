@@ -55,6 +55,7 @@ use crate::{
     guard::UnsavedGuard,
     hierarchy::{HierarchyState, RowLooks},
     inspector::{ComponentEdits, InspectorData, PropertyCommits},
+    metrics::EditorMetrics,
     preview::PreviewSignalQueue,
     project::{Project, ProjectState},
     scene::{
@@ -461,6 +462,7 @@ impl SceneFixture {
         world.register_component::<ChildOf>();
         world.register_component::<Children>();
         world.insert_resource(UITheme::default());
+        world.insert_resource(EditorMetrics::default());
         world.insert_resource(FocusedWidget::default());
         super::install_listeners(&mut world);
         crate::scene::install_listeners(&mut world);

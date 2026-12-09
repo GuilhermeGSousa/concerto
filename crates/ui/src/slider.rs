@@ -1,4 +1,3 @@
-use concerto_color::Color;
 use concerto_ecs::{
     command::CommandQueue,
     component::Component,
@@ -7,6 +6,7 @@ use concerto_ecs::{
         Query,
         filter::{Added, With},
     },
+    resource::Res,
     signal::{EntitySignal, On, Signal},
 };
 use concerto_window::input::MouseButton;
@@ -16,6 +16,7 @@ use crate::{
     interaction::{UIDrag, UIPointerDown},
     material::UIMaterial,
     node::{UILayout, UINode},
+    theme::UITheme,
     transform::UIValue,
 };
 
@@ -57,6 +58,7 @@ impl EntitySignal for UISliderChanged {}
 /// Spawns a fill child entity for each newly added [`UISlider`].
 pub(crate) fn setup_slider_visuals(
     new_sliders: Query<(Entity, &UISlider), Added<UISlider>>,
+    theme: Res<UITheme>,
     mut cmd: CommandQueue,
 ) {
     for (entity, slider) in new_sliders.iter() {
@@ -67,7 +69,7 @@ pub(crate) fn setup_slider_visuals(
                     UIValue::Percent(slider.normalized() * 100.0),
                     UIValue::Percent(100.0),
                 ),
-                UIMaterial::flat(Color::rgba(0.25, 0.55, 0.95, 1.0)),
+                UIMaterial::flat(theme.accent),
             ))
             .entity();
         cmd.add_child(entity, fill);

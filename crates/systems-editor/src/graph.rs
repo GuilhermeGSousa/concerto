@@ -329,7 +329,12 @@ impl<'a> ShownSchedule<'a> {
         view
     }
 
-    pub(crate) fn canvas(&self, set: Option<usize>, view: &LevelView) -> GraphCanvas {
+    pub(crate) fn canvas(
+        &self,
+        set: Option<usize>,
+        view: &LevelView,
+        node_width: f32,
+    ) -> GraphCanvas {
         let description = self.description();
         let mut canvas = GraphCanvas::new(CanvasMode::Diagram)
             .with_read_only()
@@ -398,7 +403,7 @@ impl<'a> ShownSchedule<'a> {
             }
             canvas.links.push(shown);
         }
-        let placed = layered(&canvas.nodes, &ordering, CanvasMode::Diagram);
+        let placed = layered(&canvas.nodes, &ordering, CanvasMode::Diagram, node_width);
         for (node, placement) in canvas.nodes.iter_mut().zip(placed) {
             node.position = Some(placement.position);
         }

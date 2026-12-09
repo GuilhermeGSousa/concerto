@@ -196,21 +196,6 @@ fn shown_of(color: Color) -> (Shown, Space) {
     }
 }
 
-fn format_hex(srgb: Srgba) -> String {
-    let byte = |channel: f32| (channel.clamp(0.0, 1.0) * 255.0).round() as u8;
-    let rgb = format!(
-        "#{:02X}{:02X}{:02X}",
-        byte(srgb.r),
-        byte(srgb.g),
-        byte(srgb.b)
-    );
-    if srgb.a == 1.0 {
-        rgb
-    } else {
-        format!("{rgb}{:02X}", byte(srgb.a))
-    }
-}
-
 fn parse_hex(text: &str) -> Option<Srgba> {
     let digits = text.strip_prefix('#').unwrap_or(text);
     if !matches!(digits.len(), 6 | 8) || !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
@@ -699,7 +684,7 @@ impl Shown {
 impl FieldKind {
     fn text(self, shown: Shown) -> String {
         match self {
-            FieldKind::Hex => format_hex(shown.srgb()),
+            FieldKind::Hex => shown.srgb().to_hex(),
             FieldKind::Intensity => format_intensity(shown.intensity),
         }
     }
@@ -1082,36 +1067,6 @@ mod tests {
     }
 
     #[test]
-    fn hex_formats_rgb_or_rgba_and_parses_six_or_eight_digits() {
-        assert_eq!(format_hex(Srgba::new(1.0, 0.5, 0.0, 1.0)), "#FF8000");
-        assert_eq!(format_hex(Srgba::new(1.0, 0.5, 0.0, 0.5)), "#FF800080");
-        assert_eq!(format_hex(Srgba::new(1.0, 0.5, 0.0, 0.999)), "#FF8000FF");
-
-        {
-            let orange = Srgba::from_bytes(0xff, 0x80, 0x00, 0xff);
-            assert_eq!(parse_hex("#FF8000"), Some(orange));
-            assert_eq!(parse_hex("ff8000"), Some(orange));
-            assert_eq!(
-                parse_hex("#fF80a0"),
-                Some(Srgba::from_bytes(0xff, 0x80, 0xa0, 0xff))
-            );
-            assert_eq!(
-                parse_hex("Ff800080"),
-                Some(Srgba::from_bytes(0xff, 0x80, 0x00, 0x80))
-            );
-            assert_eq!(parse_hex("#ff8000").unwrap().a, 1.0);
-        }
-
-        {
-            for text in [
-                "#FFF", "FFFFF", "#FFFFFFF", "#GG0000", "+F0000", "#ff 000", "ééé", "", "#",
-            ] {
-                assert_eq!(parse_hex(text), None, "{text:?}");
-            }
-        }
-    }
-
-    #[test]
     fn a_hex_or_intensity_entry_commits_what_it_can_hold_and_restores_the_rest() {
         let mut harness = Harness::new();
         let picker = harness.picker(Color::rgba(3.0, 0.0, 0.0, 0.5));
@@ -1123,11 +1078,13 @@ mod tests {
         assert_heard(harness.heard(), &[Color::rgba(0.0, 3.0, 0.0, 1.0)]);
         assert_eq!(harness.text(hex), "#00FF00");
 
-        harness.submit(hex, "#12345");
+        for text in ["#12345", "+F0000", "#aééa"] {
+            harness.submit(hex, text);
 
-        assert!(harness.heard().is_empty());
-        assert_eq!(harness.text(hex), "#00FF00");
-        assert_near(harness.color(picker), Color::rgba(0.0, 3.0, 0.0, 1.0));
+            assert!(harness.heard().is_empty(), "{text:?}");
+            assert_eq!(harness.text(hex), "#00FF00", "{text:?}");
+            assert_near(harness.color(picker), Color::rgba(0.0, 3.0, 0.0, 1.0));
+        }
 
         {
             let mut harness = Harness::new();

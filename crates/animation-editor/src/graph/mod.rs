@@ -17,6 +17,7 @@ use concerto_app::{App, plugins::Plugin, schedule_groups::Update};
 use concerto_ecs::IntoSystemConfig;
 use concerto_editor::{
     asset_editor::AssetEditorAppExt, hosted::HostedEventsAppExt, inspector::InspectorRegistry,
+    metrics::EditorMetrics,
 };
 use concerto_foundation::assets::asset_server::AssetServer;
 use concerto_procedural_animation::IgnoredBody;
@@ -59,6 +60,9 @@ pub struct AnimationGraphEditorPlugin;
 
 impl Plugin for AnimationGraphEditorPlugin {
     fn build(&self, app: &mut App) {
+        if app.get_resource::<EditorMetrics>().is_none() {
+            app.insert_resource(EditorMetrics::default());
+        }
         app.register_asset::<BoneMask>();
         app.register_param_editor::<bool>()
             .register_param_editor::<f32>()

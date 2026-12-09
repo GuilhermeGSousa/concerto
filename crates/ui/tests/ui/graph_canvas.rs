@@ -3,6 +3,7 @@ use concerto_ui::graph_canvas::{
     layout::{CanvasLayout, layered, layout},
 };
 use concerto_ui::node::UIBox;
+use concerto_ui::theme::UITheme;
 use glam::Vec2;
 use proptest::prelude::*;
 
@@ -12,12 +13,16 @@ enum Arrange {
     Layered,
 }
 
+fn node_width() -> f32 {
+    UITheme::default().graph_node_width
+}
+
 impl Arrange {
     fn layout(self, nodes: &[CanvasNode], links: &[CanvasLink], mode: CanvasMode) -> CanvasLayout {
         match self {
-            Self::Auto => layout(nodes, links, mode, CanvasPlacement::Auto),
+            Self::Auto => layout(nodes, links, mode, CanvasPlacement::Auto, node_width()),
             Self::Layered => {
-                let placements = layered(nodes, links, mode);
+                let placements = layered(nodes, links, mode, node_width());
                 assert_eq!(placements.len(), nodes.len());
                 let nodes: Vec<CanvasNode> = nodes
                     .iter()
@@ -27,7 +32,7 @@ impl Arrange {
                         node.clone().with_position(placement.position)
                     })
                     .collect();
-                layout(&nodes, links, mode, CanvasPlacement::Manual)
+                layout(&nodes, links, mode, CanvasPlacement::Manual, node_width())
             }
         }
     }
@@ -201,6 +206,7 @@ fn a_canvas_lays_out_trees_leftward_and_diagrams_in_layers() {
         &[link(1, 2), link(2, 1)],
         CanvasMode::Diagram,
         CanvasPlacement::Auto,
+        node_width(),
     );
     let one = there_and_back.node(CanvasNodeId(1)).unwrap().rect;
     let two = there_and_back.node(CanvasNodeId(2)).unwrap().rect;
@@ -223,6 +229,7 @@ fn a_canvas_lays_out_trees_leftward_and_diagrams_in_layers() {
         &[link(1, 2), link(1, 3), link(2, 3), link(3, 2)],
         CanvasMode::Diagram,
         CanvasPlacement::Auto,
+        node_width(),
     );
     let down = beside.links[2].curve;
     let up = beside.links[3].curve;

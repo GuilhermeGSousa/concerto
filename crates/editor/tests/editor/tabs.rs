@@ -9,6 +9,7 @@ use concerto_editor::{
         EditorDocument,
     },
     hosted::{PlayState, StopPlay},
+    metrics::EditorMetrics,
     scene::{Play, SceneEditor},
     tabs::{
         EditorTab, EditorTabClose, EditorTabPlay, TabScroll, TabStrip, TabStripContent, TabsPlugin,
@@ -64,6 +65,7 @@ fn setup() -> Strip {
     app.insert_resource(ActiveEditor::default());
     app.insert_resource(AssetEditorCommands::default());
     app.insert_resource(UITheme::default());
+    app.insert_resource(EditorMetrics::default());
     app.insert_resource(HoveredNode::default());
     app.register_event::<WindowEvent>();
     app.register_plugin(TabsPlugin);

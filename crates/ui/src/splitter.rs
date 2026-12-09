@@ -20,9 +20,6 @@ use crate::{
     transform::UIValue,
 };
 
-/// The width of a [`UISplitter`]'s hit area across its axis, in logical pixels.
-pub const SPLITTER_HIT_SIZE: f32 = 8.0;
-
 /// A draggable gap between two siblings that reports drags along its axis.
 ///
 /// It moves nothing itself: its owner listens for [`UISplitterDragged`] and decides
@@ -36,17 +33,6 @@ pub struct UISplitter {
     pub color: Color,
     /// Colour of the line while hovered or dragged.
     pub active_color: Color,
-}
-
-impl UISplitter {
-    /// A splitter along `axis`, invisible at rest and blue while hovered or dragged.
-    pub fn new(axis: UISplitAxis) -> Self {
-        Self {
-            axis,
-            color: Color::TRANSPARENT,
-            active_color: Color::rgba(0.25, 0.55, 0.95, 1.0),
-        }
-    }
 }
 
 /// Marker placed on the line child entity spawned by `setup_splitter_visuals`.

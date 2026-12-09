@@ -16,6 +16,7 @@ use concerto_editor::{
     fonts::{self, MEDIUM, button_icon, glyph},
     hosted::HostedApp,
     inspector::{InspectedValues, ShownValue, WriteValue},
+    metrics::EditorMetrics,
     name_menu::{NameMenu, close_menu, open_name_menu},
     timeline::{FrameSpan, Timeline, TimelineSelected, frame_at, time_of_frame},
 };
@@ -277,6 +278,7 @@ fn toggle_channel_menu(document: Entity) -> Listener<UIClick> {
            previews: Query<&HostedApp>,
            mut menus: Query<(Entity, &mut UIAnchoredPanel), With<NameMenu>>,
            theme: Res<UITheme>,
+           metrics: Res<EditorMetrics>,
            mut cmd: CommandQueue| {
         if on.signal().button != MouseButton::Left {
             return;
@@ -292,6 +294,7 @@ fn toggle_channel_menu(document: Entity) -> Listener<UIClick> {
             |name| pick_channel(document, name.to_owned()),
             &mut menus,
             &theme,
+            &metrics,
             &mut cmd,
         );
     })
@@ -744,9 +747,9 @@ fn write_text(texts: &mut Query<&mut UIText>, entity: Entity, value: &str) {
 
 fn write_color(texts: &mut Query<&mut UIText>, entity: Entity, color: Color) {
     if let Some(mut text) = texts.get_entity_mut(entity)
-        && text.color != color
+        && text.color != Some(color)
     {
-        text.color = color;
+        text.color = Some(color);
     }
 }
 

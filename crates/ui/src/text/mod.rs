@@ -6,6 +6,7 @@ use concerto_ecs::{
     component::Component,
     query::{
         Query,
+        change_detection::DetectChanges,
         filter::{Added, Changed, Or},
     },
     resource::{Res, ResMut},
@@ -21,6 +22,7 @@ use crate::{
     node::{UILayout, UINode},
     resources::UIRenderDiagnostics,
     text::resources::TextFontSystem,
+    theme::UITheme,
 };
 
 /// [`UIFonts`](fonts::UIFonts), the font faces the UI shapes text with.
@@ -69,8 +71,9 @@ pub struct UIText {
     pub font_weight: u16,
     /// Font style. Defaults to [`FontStyle::Normal`].
     pub font_style: FontStyle,
-    /// Semantic foreground color.
-    pub color: Color,
+    /// The foreground colour; `None` draws in the theme's
+    /// [`text`](crate::theme::UITheme::text).
+    pub color: Option<Color>,
     /// Whether text may wrap at word boundaries inside the content rectangle.
     pub wrap: bool,
     /// Whether text too long for its box is cut short with an ellipsis.
@@ -86,7 +89,7 @@ impl Default for UIText {
             font_family: FontFamily::default(),
             font_weight: 400,
             font_style: FontStyle::default(),
-            color: Color::srgba(0.945, 0.925, 0.885, 1.0),
+            color: None,
             wrap: true,
             ellipsis: false,
         }
@@ -184,6 +187,7 @@ pub(crate) fn extract_text_nodes(
     >,
     all_text_nodes: Extracted<Query<(&UIText, &UILayout, &RenderEntity)>>,
     window: Extracted<Res<Window>>,
+    theme: Extracted<Option<Res<UITheme>>>,
     mut font_system: ResMut<TextFontSystem>,
     mut render_text_nodes: Query<&mut RenderTextComponent>,
     diagnostics: Res<UIRenderDiagnostics>,
@@ -192,6 +196,10 @@ pub(crate) fn extract_text_nodes(
 ) {
     let scale = window.scale_factor() as f32;
     let rescaled = extracted.scale.replace(scale.to_bits()) != Some(scale.to_bits());
+    let rethemed = theme.as_ref().is_some_and(|theme| theme.is_changed());
+    let theme_text = theme
+        .as_ref()
+        .map_or_else(|| UITheme::default().text, |theme| theme.text);
 
     let mut extract = |text_component: &UIText, layout: &UILayout, render_entity: &RenderEntity| {
         let clip = layout.clip_rect.intersection(layout.content_rect);
@@ -204,7 +212,7 @@ pub(crate) fn extract_text_nodes(
         let location = layout.content_rect.min * scale;
         let clip_min = clip.min * scale;
         let clip_max = clip.max() * scale;
-        let rgba = text_component.color.to_srgba();
+        let rgba = text_component.color.unwrap_or(theme_text).to_srgba();
         let color = glyphon::Color::rgba(
             (rgba.r * 255.0).round() as u8,
             (rgba.g * 255.0).round() as u8,
@@ -253,7 +261,7 @@ pub(crate) fn extract_text_nodes(
         );
     };
 
-    if rescaled {
+    if rescaled || rethemed {
         for (text_component, layout, render_entity) in all_text_nodes.iter() {
             extract(text_component, layout, render_entity);
         }

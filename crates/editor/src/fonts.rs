@@ -129,8 +129,8 @@ pub fn draw_row_icon(text: &mut Mut<UIText>, theme: &UITheme, glyph: char, lit: 
     if !text.text.chars().eq([glyph]) {
         text.text = glyph.to_string();
     }
-    if text.color != color {
-        text.color = color;
+    if text.color != Some(color) {
+        text.color = Some(color);
     }
 }
 
@@ -177,9 +177,9 @@ fn light_hovered_row_icon(
         let color = row_icon_color(&theme, lit || selected.is_some());
         for child in children.iter() {
             if let Some(mut text) = icons.get_entity_mut(*child)
-                && text.color != color
+                && text.color != Some(color)
             {
-                text.color = color;
+                text.color = Some(color);
             }
         }
     };

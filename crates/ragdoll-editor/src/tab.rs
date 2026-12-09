@@ -21,6 +21,7 @@ use concerto_editor::{
     fonts::{AssetIconsAppExt, glyph},
     inspected_asset::{InspectedAssetEditor, InspectedAssetSystems, InspectedDocument},
     inspector::{DocumentValue, InspectedValues, PropertyTarget, RefreshInspector, TargetWorld},
+    metrics::EditorMetrics,
     name_menu::{NameMenu, close_menu, open_name_menu},
     preview::PreviewSignals,
     project::{AssetsWritten, ProjectState},
@@ -531,6 +532,7 @@ fn add_part_menu(document: Entity) -> Listener<UIClick> {
            documents: Query<(&InspectedDocument, &RagdollDocument)>,
            mut menus: Query<(Entity, &mut UIAnchoredPanel), With<NameMenu>>,
            theme: Res<UITheme>,
+           metrics: Res<EditorMetrics>,
            mut cmd: CommandQueue| {
         if on.signal().button != MouseButton::Left {
             return;
@@ -558,6 +560,7 @@ fn add_part_menu(document: Entity) -> Listener<UIClick> {
             |bone| add_part(document, bone.to_owned()),
             &mut menus,
             &theme,
+            &metrics,
             &mut cmd,
         );
     })
@@ -1087,6 +1090,9 @@ pub(crate) struct RagdollTabPlugin;
 
 impl Plugin for RagdollTabPlugin {
     fn build(&self, app: &mut App) {
+        if app.get_resource::<EditorMetrics>().is_none() {
+            app.insert_resource(EditorMetrics::default());
+        }
         app.register_asset_icon(Ragdoll::name(), glyph::BONE);
         app.register_creatable_asset_editor::<Ragdoll, RagdollEditor>()
             .expect("the editor's App holds the asset-editor registry")

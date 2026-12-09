@@ -2,7 +2,6 @@ use concerto_app::{
     plugins::Plugin,
     schedule_groups::{Startup, Update},
 };
-use concerto_color::Color;
 use concerto_ecs::{
     command::CommandQueue,
     component::Component,
@@ -15,6 +14,7 @@ use crate::{
     material::UIMaterial,
     node::{UINode, UIRect},
     text::{FontFamily, UIText},
+    theme::UITheme,
     transform::UIValue,
 };
 
@@ -22,6 +22,8 @@ use crate::{
 struct FrameStatsText;
 
 const REFRESH_INTERVAL: f32 = 0.25;
+
+const PADDING_Y: f32 = 6.0;
 
 #[derive(Resource)]
 struct OverlayRefreshTimer(f32);
@@ -37,21 +39,26 @@ impl Plugin for FrameStatsOverlayPlugin {
     }
 }
 
-fn spawn_overlay(mut cmd: CommandQueue) {
+fn spawn_overlay(theme: Res<UITheme>, mut cmd: CommandQueue) {
+    let line_height = theme.line_height(theme.font_size_sm);
     cmd.spawn((
         UINode::default()
-            .with_size(UIValue::Px(230.0), UIValue::Px(46.0))
-            .with_padding(UIRect::axes(6.0, 10.0))
+            .with_size(
+                UIValue::Px(230.0),
+                UIValue::Px(2.0 * line_height + 2.0 * PADDING_Y),
+            )
+            .with_padding(UIRect::axes(PADDING_Y, 10.0))
             .with_margin(UIRect::all(8.0)),
-        UIMaterial::flat(Color::rgba(0.0, 0.0, 0.0, 0.6)),
+        UIMaterial::flat(theme.surface_overlay),
     ))
     .add_child((
         UINode::default().with_flex_grow(1.0),
         UIText {
             text: "-- FPS".to_string(),
-            font_size: 12.0,
-            line_height: 16.0,
+            font_size: theme.font_size_sm,
+            line_height,
             font_family: FontFamily::Monospace,
+            color: None,
             ..Default::default()
         },
         FrameStatsText,
