@@ -4,7 +4,7 @@ use concerto_ecs::{
     system::input::StaticSystemInput, system::input::SystemInputData,
 };
 use concerto_mcp::{AppMcpExt, McpTool, PendingCall, ToolCalls, ToolError};
-use concerto_ui::node::UILayout;
+use concerto_ui::{node::UILayout, theme::UITheme};
 use concerto_window::plugin::Window;
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -57,6 +57,7 @@ pub(super) type LayoutInputs = (
     Res<'static, PanelStates>,
     Res<'static, Window>,
     Res<'static, ViewportShown>,
+    Res<'static, UITheme>,
 );
 
 const PANELS: [LayoutPanel; 4] = [
@@ -77,8 +78,10 @@ impl LayoutPanel {
     }
 }
 
-pub(super) fn layout_line((layout, states, window, _): &SystemInputData<LayoutInputs>) -> String {
-    let shown = layout.shown(states, window.logical_size());
+pub(super) fn layout_line(
+    (layout, states, window, _, theme): &SystemInputData<LayoutInputs>,
+) -> String {
+    let shown = layout.shown(states, window.logical_size(), theme.dock_gap);
     let panels: Vec<String> = PANELS
         .into_iter()
         .map(|panel| match states.of(panel) {
@@ -90,7 +93,7 @@ pub(super) fn layout_line((layout, states, window, _): &SystemInputData<LayoutIn
     format!("layout: {}", panels.join(" · "))
 }
 
-pub(super) fn viewport_line((_, _, _, viewport): &SystemInputData<LayoutInputs>) -> String {
+pub(super) fn viewport_line((_, _, _, viewport, _): &SystemInputData<LayoutInputs>) -> String {
     match viewport.0 {
         Some(view) => format!("viewport: {}x{}", view.size.0, view.size.1),
         None => "viewport: not shown".to_owned(),
@@ -160,8 +163,8 @@ fn answer_resized(
     parts: Query<(&LayoutPart, &UILayout)>,
     mut cmd: CommandQueue,
 ) {
-    let (layout, states, window, _) = &*inputs;
-    let shown = layout.shown(states, window.logical_size());
+    let (layout, states, window, _, theme) = &*inputs;
+    let shown = layout.shown(states, window.logical_size(), theme.dock_gap);
     for (entity, pending, awaiting) in waiting.iter() {
         let panel = awaiting.0;
         let laid_out = states.of(panel) != PanelState::Sized

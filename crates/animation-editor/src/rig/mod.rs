@@ -24,6 +24,7 @@ use concerto_editor::{
     hosted::Hosted,
     inspected_asset::{InspectedAssetEditor, InspectedAssetSystems, InspectedDocument},
     inspector::{DocumentValue, InspectedValues, PropertyTarget, RefreshInspector, TargetWorld},
+    metrics::EditorMetrics,
     preview::PreviewSignals,
     project::{AssetsWritten, ProjectState},
     scene::load_scene,
@@ -1104,6 +1105,9 @@ pub struct RetargetRigEditorPlugin;
 
 impl Plugin for RetargetRigEditorPlugin {
     fn build(&self, app: &mut App) {
+        if app.get_resource::<EditorMetrics>().is_none() {
+            app.insert_resource(EditorMetrics::default());
+        }
         app.register_asset_icon(RetargetRig::name(), glyph::PERSON_ARMS_SPREAD);
         app.register_creatable_asset_editor::<RetargetRig, RetargetRigEditor>()
             .expect("the editor's App holds the asset-editor registry")

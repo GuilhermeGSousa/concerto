@@ -7,8 +7,6 @@ use glam::Vec2;
 
 use super::{CanvasLink, CanvasMode, CanvasNode, CanvasNodeId, CanvasPart, CanvasPlacement};
 
-/// Width of every node box, in logical pixels.
-pub const NODE_WIDTH: f32 = 224.0;
 /// Height of a node's title row.
 pub const HEADER_HEIGHT: f32 = 24.0;
 /// Height of a node's subtitle row, when it has one.
@@ -311,12 +309,12 @@ fn place_diagram(nodes: &[CanvasNode], edges: &[Edge], heights: &[f32]) -> Vec<P
 }
 
 impl CanvasMode {
-    fn column_left(self, column: usize) -> f32 {
+    fn column_left(self, column: usize, node_width: f32) -> f32 {
         let gap = match self {
             Self::Flow => COLUMN_GAP,
             Self::Diagram => DIAGRAM_COLUMN_GAP,
         };
-        MARGIN + column as f32 * (NODE_WIDTH + gap)
+        MARGIN + column as f32 * (node_width + gap)
     }
 }
 
@@ -326,13 +324,14 @@ fn boxes(
     heights: &[f32],
     mode: CanvasMode,
     placement: CanvasPlacement,
+    node_width: f32,
 ) -> Vec<NodeBox> {
     nodes
         .iter()
         .zip(placements)
         .zip(heights)
         .map(|((node, at), &height)| {
-            let laid_out = Vec2::new(mode.column_left(at.column), at.top);
+            let laid_out = Vec2::new(mode.column_left(at.column, node_width), at.top);
             let min = match placement {
                 CanvasPlacement::Auto => laid_out,
                 CanvasPlacement::Manual => node.position.unwrap_or(laid_out),
@@ -354,12 +353,12 @@ fn boxes(
                 Vec::new()
             };
             let output =
-                (pins && node.output).then(|| min + Vec2::new(NODE_WIDTH, HEADER_HEIGHT / 2.0));
+                (pins && node.output).then(|| min + Vec2::new(node_width, HEADER_HEIGHT / 2.0));
             NodeBox {
                 id: node.id,
                 rect: UIBox {
                     min,
-                    size: Vec2::new(NODE_WIDTH, height),
+                    size: Vec2::new(node_width, height),
                 },
                 inputs,
                 output,
@@ -374,7 +373,7 @@ impl Edge {
         let to = &boxes[self.to];
         let start = from
             .output
-            .unwrap_or(from.rect.min + Vec2::new(NODE_WIDTH, HEADER_HEIGHT / 2.0));
+            .unwrap_or(from.rect.min + Vec2::new(from.rect.size.x, HEADER_HEIGHT / 2.0));
         let end = self
             .slot
             .and_then(|slot| to.inputs.get(slot).copied())
@@ -493,12 +492,14 @@ fn diagram_routes(edges: &[Edge], boxes: &[NodeBox]) -> Vec<LinkRoute> {
 /// Lays out `nodes` and `links`: a tree per root growing leftward in `Flow`, layers left to right in `Diagram`.
 ///
 /// With [`CanvasPlacement::Manual`] a node that has a [`CanvasNode::position`] sits there
-/// instead, and the links run between the boxes as placed.
+/// instead, and the links run between the boxes as placed. Every node box is `node_width` wide, in
+/// logical pixels.
 pub fn layout(
     nodes: &[CanvasNode],
     links: &[CanvasLink],
     mode: CanvasMode,
     placement: CanvasPlacement,
+    node_width: f32,
 ) -> CanvasLayout {
     let edges = edges_of(nodes, links);
     let heights: Vec<f32> = nodes.iter().map(|node| node.node_height(mode)).collect();
@@ -506,7 +507,7 @@ pub fn layout(
         CanvasMode::Flow => place_flow(nodes, &edges, &heights),
         CanvasMode::Diagram => place_diagram(nodes, &edges, &heights),
     };
-    let boxes = boxes(nodes, &placements, &heights, mode, placement);
+    let boxes = boxes(nodes, &placements, &heights, mode, placement, node_width);
     let links: Vec<LinkRoute> = match mode {
         CanvasMode::Flow => edges.iter().map(|edge| edge.flow_route(&boxes)).collect(),
         CanvasMode::Diagram => diagram_routes(&edges, &boxes),
@@ -686,9 +687,14 @@ const LAYER_SWEEPS: usize = 4;
 /// link runs into, so every link runs left to right, except the link that closes a cycle, which
 /// counts for no column. The nodes of a column are ordered by the median row of their neighbours
 /// in the columns beside it, which keeps links from crossing, and stack top to bottom. `mode`
-/// gives each node's height and the space between columns, as in [`layout`]. A link whose ends
-/// name no node, or one node at both ends, places nothing.
-pub fn layered(nodes: &[CanvasNode], links: &[CanvasLink], mode: CanvasMode) -> Vec<NodePlacement> {
+/// gives each node's height and the space between columns, and `node_width` each node's width,
+/// as in [`layout`]. A link whose ends name no node, or one node at both ends, places nothing.
+pub fn layered(
+    nodes: &[CanvasNode],
+    links: &[CanvasLink],
+    mode: CanvasMode,
+    node_width: f32,
+) -> Vec<NodePlacement> {
     let edges = edges_of(nodes, links);
     let mut layers = Layers::ranked(nodes.len(), &edges);
     for _ in 0..LAYER_SWEEPS {
@@ -698,7 +704,7 @@ pub fn layered(nodes: &[CanvasNode], links: &[CanvasLink], mode: CanvasMode) -> 
     for (column, stacked) in layers.columns.iter().enumerate() {
         let mut top = MARGIN;
         for &node in stacked {
-            positions[node] = Vec2::new(mode.column_left(column), top);
+            positions[node] = Vec2::new(mode.column_left(column, node_width), top);
             top += nodes[node].node_height(mode) + ROW_GAP;
         }
     }

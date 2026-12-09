@@ -37,6 +37,7 @@ use crate::inspector::{
     EditContext, EditError, ErasedEditor, PropertyCommit, PropertyCommits, PropertyRow,
     PropertyRowValue,
 };
+use crate::metrics::EditorMetrics;
 use crate::picker_menu::{picker_list, picker_panel, show_picker_menu};
 
 /// Picks the asset a reflected asset handle names from the project's assets of its kind.
@@ -56,6 +57,9 @@ pub struct AssetPickerPlugin;
 
 impl Plugin for AssetPickerPlugin {
     fn build(&self, app: &mut App) {
+        if app.get_resource::<EditorMetrics>().is_none() {
+            app.insert_resource(EditorMetrics::default());
+        }
         app.add_system(LateUpdate, refresh_asset_picker_labels)
             .add_listener(forget_scene);
     }
@@ -160,9 +164,9 @@ pub fn picker_button(theme: &UITheme) -> Pressable {
         .bordered()
         .radius_sm()
         .row()
-        .gap(6.0)
+        .gap(theme.picker_gap)
         .height(UIValue::Px(theme.control_height))
-        .padding(UIRect::axes(0.0, 8.0))
+        .padding(UIRect::axes(0.0, theme.picker_padding))
         .grow()
         .shrink(1.0)
         .min_width(UIValue::Px(0.0))
@@ -194,6 +198,7 @@ fn toggle_asset_picker(row: Entity, kind: &'static str) -> Listener<UIClick> {
            mut menus: Query<(Entity, &mut AssetPickerMenu, &mut UIAnchoredPanel)>,
            registry: Res<AssetRegistry>,
            theme: Res<UITheme>,
+           metrics: Res<EditorMetrics>,
            mut cmd: CommandQueue| {
         if on.signal().button != MouseButton::Left {
             return;
@@ -207,6 +212,7 @@ fn toggle_asset_picker(row: Entity, kind: &'static str) -> Listener<UIClick> {
             &mut menus,
             &registry,
             &theme,
+            &metrics,
             &mut cmd,
         );
     })
@@ -226,6 +232,7 @@ pub fn open_asset_menu(
     menus: &mut Query<(Entity, &mut AssetPickerMenu, &mut UIAnchoredPanel)>,
     registry: &AssetRegistry,
     theme: &UITheme,
+    metrics: &EditorMetrics,
     cmd: &mut CommandQueue,
 ) {
     let mut menu = None;
@@ -252,6 +259,7 @@ pub fn open_asset_menu(
         list,
         |field| picker_panel(button, field),
         theme,
+        metrics,
         cmd,
     );
 }

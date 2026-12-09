@@ -1009,7 +1009,7 @@ fn sync_timeline_ticks(
                         ..across_the_band()
                     })
                     .with_width(UIValue::Px(TICK_WIDTH)),
-                UIMaterial::flat(theme.border),
+                UIMaterial::flat(theme.divider),
             ));
             ruler.add_child(
                 theme

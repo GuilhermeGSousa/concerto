@@ -8,8 +8,8 @@ use concerto_ui::{
     transform::UIValue,
 };
 
-/// The width of every picker menu.
-pub const MENU_WIDTH: f32 = 240.0;
+use crate::metrics::EditorMetrics;
+
 /// The height of a picker menu's row.
 pub const ITEM_HEIGHT: f32 = 26.0;
 /// The height a picker menu's list grows to before it scrolls.
@@ -52,6 +52,7 @@ pub fn show_picker_menu<M: Component>(
     list: ListBuilder,
     place: impl FnOnce(Option<Entity>) -> UIAnchoredPanel,
     theme: &UITheme,
+    metrics: &EditorMetrics,
     cmd: &mut CommandQueue,
 ) -> Entity {
     let menu = match menu {
@@ -64,7 +65,7 @@ pub fn show_picker_menu<M: Component>(
             .spawn((
                 theme
                     .popup()
-                    .width(UIValue::Px(MENU_WIDTH))
+                    .width(UIValue::Px(metrics.picker_menu_width))
                     .padding(theme.spacing_xs)
                     .gap(theme.spacing_xs),
                 marker,

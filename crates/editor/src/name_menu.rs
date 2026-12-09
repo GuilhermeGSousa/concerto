@@ -13,6 +13,7 @@ use concerto_ui::{
 use glam::Vec2;
 
 use crate::asset_editor::ActiveEditor;
+use crate::metrics::EditorMetrics;
 use crate::picker_menu::{picker_list, picker_panel, show_picker_menu};
 
 /// The popup listing names to pick from, shared by every name picker.
@@ -27,6 +28,7 @@ pub fn open_name_menu(
     pick: impl Fn(&str) -> Listener<UIItemActivated>,
     menus: &mut Query<(Entity, &mut UIAnchoredPanel), With<NameMenu>>,
     theme: &UITheme,
+    metrics: &EditorMetrics,
     cmd: &mut CommandQueue,
 ) {
     let mut menu = None;
@@ -47,6 +49,7 @@ pub fn open_name_menu(
         list,
         |field| picker_panel(button, field),
         theme,
+        metrics,
         cmd,
     );
 }
@@ -58,6 +61,7 @@ pub fn open_name_menu_at(
     pick: impl Fn(&str) -> Listener<UIItemActivated>,
     menus: &mut Query<(Entity, &mut UIAnchoredPanel), With<NameMenu>>,
     theme: &UITheme,
+    metrics: &EditorMetrics,
     cmd: &mut CommandQueue,
 ) {
     let panel = UIAnchoredPanel::new(UIAnchorTarget::from_point(position))
@@ -68,7 +72,7 @@ pub fn open_name_menu_at(
         .empty_text("None")
         .items(items(names, None, pick, theme));
     let menu = menus.iter_mut().next().map(|(entity, _)| entity);
-    show_picker_menu(menu, NameMenu, list, |_| panel, theme, cmd);
+    show_picker_menu(menu, NameMenu, list, |_| panel, theme, metrics, cmd);
 }
 
 fn items<'a>(

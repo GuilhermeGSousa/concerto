@@ -26,6 +26,7 @@ use concerto_editor::{
         EditContext, EditError, EditableApp, InspectorPlugin, PropertyCommits, PropertyEditor,
         PropertyRow, PropertyRowValue, spawn_panel,
     },
+    metrics::EditorMetrics,
     tools::{EditToolsPlugin, selection::Select},
 };
 use concerto_reflect::{Reflect, ReflectDefault};
@@ -233,6 +234,7 @@ pub fn headless_editor(
         .register_plugin(WindowPlugin)
         .insert_resource(PanelRegistry::default())
         .insert_resource(UITheme::default())
+        .insert_resource(EditorMetrics::default())
         .insert_resource(FocusedWidget::default())
         .insert_resource(ActiveEditor::default())
         .register_event::<UIFocusGained>()

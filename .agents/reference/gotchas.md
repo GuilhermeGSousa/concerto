@@ -308,6 +308,10 @@ fix the entry in the same commit as the change that made it false.
   too: the field's text colour, captured at setup, or half its alpha while the
   placeholder shows, so a colour written on the label directly is overwritten.
   The label carries 1 px (`CARET`) of right padding.
+- **`Color::rgba` takes linear channels; sRGB hex is `Color::srgba`.** A
+  colour picked from a design, a hex code or a screenshot is sRGB-encoded.
+  Written with `Color::rgba`, it draws noticeably lighter than intended. Write
+  theme and widget colours with `Color::srgba`, or read them from `UITheme`.
 
 ## Scenes and assets
 

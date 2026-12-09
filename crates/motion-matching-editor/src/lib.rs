@@ -17,6 +17,7 @@ use concerto_app::{
 use concerto_ecs::IntoSystemConfig;
 use concerto_editor::asset_editor::AssetEditorAppExt;
 use concerto_editor::fonts::{AssetIconsAppExt, glyph};
+use concerto_editor::metrics::EditorMetrics;
 use concerto_foundation::assets::{Asset, asset_server::AssetServer};
 use concerto_motion_matching::MotionDatabase;
 
@@ -47,6 +48,9 @@ use save::save_definitions;
 /// Panics if `app` lacks the editor's asset-editor registry, as an `App`
 /// the editor did not build does.
 pub fn install(app: &mut App) {
+    if app.get_resource::<EditorMetrics>().is_none() {
+        app.insert_resource(EditorMetrics::default());
+    }
     app.register_derived_asset::<AnimationClip>();
     if let Some(server) = app.get_resource::<AssetServer>()
         && !server.is_registered::<MotionDatabase>()

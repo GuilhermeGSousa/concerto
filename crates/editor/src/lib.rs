@@ -22,6 +22,7 @@ pub mod inspector;
 pub mod joint_picker;
 pub mod links;
 pub mod mcp;
+pub mod metrics;
 pub mod name_menu;
 pub mod picker_menu;
 pub mod placement;
@@ -66,6 +67,9 @@ pub struct EditorPlugin {
 impl Plugin for EditorPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(dock::PanelRegistry::default());
+        if app.get_resource::<metrics::EditorMetrics>().is_none() {
+            app.insert_resource(metrics::EditorMetrics::default());
+        }
         app.register_plugin(fonts::FontsPlugin);
         app.register_plugin(dock::DockPlugin);
         app.register_plugin(actions::ActionsPlugin);

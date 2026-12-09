@@ -29,6 +29,7 @@ use taffy::{AlignItems, FlexDirection};
 use crate::dock::{DockedApp, PanelDescriptor, PanelRegistry, Region};
 use crate::hosted::{EditTarget, EditWorld, EditWorldSignals, HostedEventsAppExt};
 use crate::joint_picker::refresh_joint_rows;
+use crate::metrics::EditorMetrics;
 use crate::name_menu::close_name_menu;
 use crate::tools::{edits::PropertyCommitted, scene::SceneRoot, selection::Selection};
 
@@ -160,6 +161,9 @@ pub struct InspectorPlugin;
 
 impl Plugin for InspectorPlugin {
     fn build(&self, app: &mut App) {
+        if app.get_resource::<EditorMetrics>().is_none() {
+            app.insert_resource(EditorMetrics::default());
+        }
         app.insert_resource(InspectorData::default());
         app.insert_resource(InspectorRegistry::default());
         app.insert_resource(PropertyCommits::default());
