@@ -1,0 +1,58 @@
+name: Game editor
+
+on:
+  workflow_call:
+    inputs:
+      editor-package:
+        description: The editor package to build, `<game>-editor`.
+        type: string
+        required: true
+      engine-path:
+        description: The engine checkout's path relative to the game's root, such as `../concerto`.
+        type: string
+        required: true
+      release:
+        description: Publish the build as release `editor-<sha>` and keep the newest 20 such releases.
+        type: boolean
+        default: false
+
+jobs:
+  editor:
+    name: Build ${{ inputs.editor-package }} for Windows
+    runs-on: windows-latest
+    steps:
+      - name: Build the editor
+        id: build
+        uses: GuilhermeGSousa/concerto/.github/actions/build-game-editor@master
+        with:
+          editor-package: ${{ inputs.editor-package }}
+          engine-path: ${{ inputs.engine-path }}
+      - name: Publish the release
+        if: inputs.release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          ZIP: ${{ steps.build.outputs.zip }}
+        run: |
+          tag="editor-$GITHUB_SHA"
+          if gh release view "$tag" > /dev/null 2>&1; then
+            gh release upload "$tag" "$ZIP" --clobber
+          else
+            gh release create "$tag" "$ZIP" --target "$GITHUB_SHA" --prerelease --latest=false \
+              --title "Editor ${GITHUB_SHA:0:7}" \
+              --notes "The editor built from $GITHUB_SHA."
+          fi
+      - name: Delete all but the newest 20 editor releases
+        if: inputs.release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release list --limit 200 --json tagName,createdAt \
+            --jq '[.[] | select(.tagName | startswith("editor-"))] | sort_by(.createdAt) | reverse | .[20:] | .[].tagName' \
+            | tr -d '\r' \
+            | while read -r tag; do
+                gh release delete "$tag" --cleanup-tag --yes
+              done

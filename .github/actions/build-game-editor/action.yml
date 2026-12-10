@@ -1,0 +1,132 @@
+name: Build a game's editor for Windows
+description: Checks out a game and the engine commit it pins, builds the game's editor in release, and zips the executable.
+inputs:
+  editor-package:
+    description: The editor package to build, `<game>-editor`.
+    required: true
+  engine-path:
+    description: The engine checkout's path relative to the game's root, as its manifests name it, such as `../concerto`.
+    required: true
+  engine-rev:
+    description: The engine commit to build against. Empty reads the game's `engine-rev` file and builds with `--locked`.
+    required: false
+    default: ""
+outputs:
+  zip:
+    description: The path of `<editor-package>-windows.zip`, relative to the workspace.
+    value: ${{ steps.zip.outputs.zip }}
+  log:
+    description: The path of the build log, relative to the workspace. It is set when the build fails too.
+    value: ${{ steps.paths.outputs.log }}
+runs:
+  using: composite
+  steps:
+    - name: Place the game and the engine
+      id: paths
+      shell: bash
+      env:
+        ENGINE_PATH: ${{ inputs.engine-path }}
+      run: |
+        rest="${ENGINE_PATH%/}"
+        up=0
+        while [[ "$rest" == ../* ]]; do
+          rest="${rest#../}"
+          up=$((up + 1))
+        done
+        if [[ -z "$rest" || "$rest" == /* || "$rest" == *:* || "$rest" == *\\* || "/$rest/" == */../* || "/$rest/" == */./* ]]; then
+          echo "::error::engine-path must be a relative path such as ../concerto, got '$ENGINE_PATH'"
+          exit 1
+        fi
+        game=w
+        for ((i = 0; i < up; i++)); do
+          game="$game/g"
+        done
+        game="$game/game"
+        engine="$game"
+        for ((i = 0; i < up; i++)); do
+          engine="${engine%/*}"
+        done
+        engine="$engine/$rest"
+        {
+          echo "game=$game"
+          echo "engine=$engine"
+          echo "log=$game/build.log"
+        } >> "$GITHUB_OUTPUT"
+    - name: Check out the game
+      uses: actions/checkout@v4
+      with:
+        path: ${{ steps.paths.outputs.game }}
+        lfs: true
+    - name: Read the engine commit
+      id: rev
+      shell: bash
+      env:
+        GAME: ${{ steps.paths.outputs.game }}
+        REQUESTED_REV: ${{ inputs.engine-rev }}
+      run: |
+        if [[ -n "$REQUESTED_REV" ]]; then
+          rev="$REQUESTED_REV"
+          locked=false
+        elif [[ -f "$GAME/engine-rev" ]]; then
+          rev="$(tr -d '[:space:]' < "$GAME/engine-rev")"
+          locked=true
+        else
+          echo "::error::The game has no engine-rev file at its root: run cargo concerto editor --update on it and commit engine-rev"
+          exit 1
+        fi
+        if [[ ! "$rev" =~ ^[0-9a-f]{40}$ ]]; then
+          echo "::error::engine-rev must hold a full 40-character engine commit SHA, got '$rev'"
+          exit 1
+        fi
+        game_sha="$(git -C "$GAME" rev-parse HEAD)"
+        {
+          echo "rev=$rev"
+          echo "locked=$locked"
+          echo "version=${game_sha:0:7}, engine ${rev:0:7}"
+        } >> "$GITHUB_OUTPUT"
+    - name: Check out the engine
+      uses: actions/checkout@v4
+      with:
+        repository: GuilhermeGSousa/concerto
+        ref: ${{ steps.rev.outputs.rev }}
+        path: ${{ steps.paths.outputs.engine }}
+        submodules: true
+    - name: Install stable Rust toolchain
+      uses: dtolnay/rust-toolchain@stable
+    - uses: Swatinem/rust-cache@v2
+      with:
+        workspaces: ${{ steps.paths.outputs.game }}
+    - name: Build the editor
+      shell: bash
+      working-directory: ${{ steps.paths.outputs.game }}
+      env:
+        CONCERTO_EDITOR_VERSION: ${{ steps.rev.outputs.version }}
+        EDITOR_PACKAGE: ${{ inputs.editor-package }}
+        LOCKED: ${{ steps.rev.outputs.locked }}
+        REV: ${{ steps.rev.outputs.rev }}
+      run: |
+        args=(build --release -p "$EDITOR_PACKAGE")
+        if [[ "$LOCKED" == true ]]; then
+          args+=(--locked)
+        fi
+        set +e
+        cargo "${args[@]}" 2>&1 | tee build.log
+        status="${PIPESTATUS[0]}"
+        set -e
+        if [[ "$status" != 0 && "$LOCKED" == true ]] && grep -q -- '--locked' build.log && grep -q 'needs to be updated' build.log; then
+          message="Cargo.lock does not match engine \`${REV:0:7}\`: check out the engine at engine-rev, run \`cargo metadata --format-version 1\`, and commit Cargo.lock"
+          echo "$message" >> build.log
+          echo "::error::$message"
+        fi
+        exit "$status"
+    - name: Zip the editor
+      id: zip
+      shell: pwsh
+      working-directory: ${{ steps.paths.outputs.game }}
+      env:
+        EDITOR_PACKAGE: ${{ inputs.editor-package }}
+        GAME: ${{ steps.paths.outputs.game }}
+      run: |
+        $zip = "${env:EDITOR_PACKAGE}-windows.zip"
+        Compress-Archive -Path "target/release/${env:EDITOR_PACKAGE}.exe" -DestinationPath $zip -Force
+        Add-Content -Path $env:GITHUB_OUTPUT -Value "zip=${env:GAME}/$zip"

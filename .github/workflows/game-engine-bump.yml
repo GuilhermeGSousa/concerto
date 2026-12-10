@@ -1,0 +1,135 @@
+name: Game engine bump
+
+on:
+  workflow_call:
+    inputs:
+      editor-package:
+        description: The editor package to build, `<game>-editor`.
+        type: string
+        required: true
+      engine-path:
+        description: The engine checkout's path relative to the game's root, such as `../concerto`.
+        type: string
+        required: true
+
+jobs:
+  bump:
+    name: Move ${{ inputs.editor-package }} to the engine's master
+    runs-on: windows-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      BUMP_BRANCH: concerto/engine-bump
+      ENGINE_URL: https://github.com/GuilhermeGSousa/concerto
+      EDITOR_PACKAGE: ${{ inputs.editor-package }}
+    steps:
+      - name: Find the engine head
+        id: head
+        shell: bash
+        run: |
+          default="$(gh repo view "$GITHUB_REPOSITORY" --json defaultBranchRef --jq .defaultBranchRef.name)"
+          if [[ "$GITHUB_REF_NAME" != "$default" ]]; then
+            echo "::notice::The engine bump runs on $default, not on $GITHUB_REF_NAME"
+            echo "build=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          head="$(git ls-remote "$ENGINE_URL" refs/heads/master | cut -f 1)"
+          if [[ ! "$head" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Could not read the head of the engine's master from $ENGINE_URL"
+            exit 1
+          fi
+          if ! pinned="$(gh api -H 'Accept: application/vnd.github.raw' "repos/$GITHUB_REPOSITORY/contents/engine-rev?ref=$GITHUB_SHA")"; then
+            echo "::error::The game has no engine-rev file at its root: run cargo concerto editor --update on it and commit engine-rev"
+            exit 1
+          fi
+          pinned="$(printf '%s' "$pinned" | tr -d '[:space:]')"
+          pr_found="$(gh pr list --head "$BUMP_BRANCH" --state open --json number,body \
+            --jq '.[0] // empty | "\(.number)\n\(.body)"')"
+          issue_found="$(gh issue list --search 'in:title "The game does not build on engine"' --state open --json number,title,body \
+            --jq '[.[] | select(.title | startswith("The game does not build on engine "))][0] // empty | "\(.number)\n\(.body)"')"
+          pr="${pr_found%%$'\n'*}"
+          issue="${issue_found%%$'\n'*}"
+          {
+            echo "default=$default"
+            echo "head=$head"
+            echo "pinned=$pinned"
+            echo "pr=$pr"
+            echo "issue=$issue"
+          } >> "$GITHUB_OUTPUT"
+          if [[ "$head" == "$pinned" ]]; then
+            echo "::notice::The game already pins engine ${head:0:7}"
+          elif [[ -n "$pr" && "$pr_found" == *"$head"* ]]; then
+            echo "::notice::Pull request #$pr already moves the game to engine ${head:0:7}"
+          elif [[ -n "$issue" && "$issue_found" == *"$head"* ]]; then
+            echo "::notice::Issue #$issue already reports that the game does not build on engine ${head:0:7}"
+          else
+            echo "build=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "build=false" >> "$GITHUB_OUTPUT"
+      - name: Build the editor against the engine head
+        id: build
+        if: steps.head.outputs.build == 'true'
+        continue-on-error: true
+        uses: GuilhermeGSousa/concerto/.github/actions/build-game-editor@master
+        with:
+          editor-package: ${{ inputs.editor-package }}
+          engine-path: ${{ inputs.engine-path }}
+          engine-rev: ${{ steps.head.outputs.head }}
+      - name: Open or update the bump pull request
+        if: steps.build.outcome == 'success'
+        shell: bash
+        env:
+          LOG: ${{ steps.build.outputs.log }}
+          DEFAULT_BRANCH: ${{ steps.head.outputs.default }}
+          HEAD_REV: ${{ steps.head.outputs.head }}
+          PINNED: ${{ steps.head.outputs.pinned }}
+          PR: ${{ steps.head.outputs.pr }}
+          ISSUE: ${{ steps.head.outputs.issue }}
+        run: |
+          cd "$(dirname "$LOG")"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git checkout -B "$BUMP_BRANCH"
+          printf '%s\n' "$HEAD_REV" > engine-rev
+          git add engine-rev Cargo.lock
+          title="Move to engine ${HEAD_REV:0:7}"
+          git commit -m "$title"
+          git push --force origin "$BUMP_BRANCH"
+          body="$(printf "Moves \`engine-rev\` from %s to %s. \`%s\` builds against it.\n\nEngine changes: %s/compare/%s...%s\n" \
+            "$PINNED" "$HEAD_REV" "$EDITOR_PACKAGE" "$ENGINE_URL" "$PINNED" "$HEAD_REV")"
+          if [[ -n "$PR" ]]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/pulls/$PR" -f title="$title" -f body="$body" > /dev/null
+          else
+            gh pr create --base "$DEFAULT_BRANCH" --head "$BUMP_BRANCH" --title "$title" --body "$body"
+          fi
+          if [[ -n "$ISSUE" ]]; then
+            gh issue close "$ISSUE" --comment "The game builds on engine \`${HEAD_REV:0:7}\`; the bump pull request moves it there."
+          fi
+      - name: Open or update the bump issue
+        if: steps.build.outcome == 'failure'
+        shell: bash
+        env:
+          LOG: ${{ steps.build.outputs.log }}
+          HEAD_REV: ${{ steps.head.outputs.head }}
+          PINNED: ${{ steps.head.outputs.pinned }}
+          ISSUE: ${{ steps.head.outputs.issue }}
+        run: |
+          title="The game does not build on engine \`${HEAD_REV:0:7}\`"
+          {
+            printf "\`%s\` does not build against engine %s.\n\n" "$EDITOR_PACKAGE" "$HEAD_REV"
+            printf 'Engine changes: %s/compare/%s...%s\n\n' "$ENGINE_URL" "$PINNED" "$HEAD_REV"
+            printf 'Run: %s/%s/actions/runs/%s\n\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"
+            if [[ -n "$LOG" && -f "$LOG" ]]; then
+              printf '```\n'
+              tail -n 60 "$LOG"
+              printf '```\n'
+            else
+              printf 'The build did not start; the run shows why.\n'
+            fi
+          } > issue.md
+          if [[ -n "$ISSUE" ]]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/$ISSUE" -f title="$title" -F body=@issue.md > /dev/null
+          else
+            gh issue create --title "$title" --body-file issue.md
+          fi
