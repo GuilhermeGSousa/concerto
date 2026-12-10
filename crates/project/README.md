@@ -64,10 +64,15 @@ lists editor plugins gets a `run_with` call instead; see Editor plugins. The
 editor crate has a `tracy` feature that turns on `concerto-editor/tracy`; see
 [profiling.md](../../docs/profiling.md).
 
-If `editor` fails after writing `editor/`, it removes that directory, so the
-command can be run again once the cause is fixed. If `new` fails after writing,
-for example because the enclosing workspace's `members` is not an array, it
-removes the project directory it created, or empties the one it was given.
+`editor` also writes the release files when the game qualifies for them; see
+Release files.
+
+If `editor` fails after writing `editor/`, it removes that directory and the
+release files it created in that run, with any directory that leaves empty,
+such as `.github/`, so the command can be run again once the cause is fixed. If
+`new` fails after writing, for example because the enclosing workspace's
+`members` is not an array, it removes the project directory it created, or
+empties the one it was given.
 
 ## Editor plugins
 
@@ -124,8 +129,10 @@ dependencies. Any other package must give `version` or `path`.
 ## `editor --update`
 
 Rewrites `editor/Cargo.toml` and `editor/src/main.rs` from the game's list, and
-nothing else, so run it after changing the list. Anything written by hand in
-those two files is lost. It refuses a missing `editor/`.
+the release files when the game qualifies for them, and nothing else, so run it
+after changing the list. Anything written by hand in those files is lost, except
+in `engine-rev`, which it writes only when it is missing; see Release files. It
+refuses a missing `editor/`.
 
 Its engine is the one `editor/Cargo.toml` already names, so it never swaps a
 path dependency for the published crate; `--engine` replaces it. It refuses an
@@ -136,6 +143,46 @@ end in `crates/editor`.
 
 `editor` and `editor --update` validate the whole list before writing anything.
 A malformed entry is quoted in the error.
+
+## Release files
+
+`editor`, and so `new`, writes the files that let GitHub build the game's
+editor for Windows and keep the game on a recent engine:
+
+- `engine-rev`: the engine checkout's `HEAD`, a full commit SHA on one line.
+  It is the engine commit CI builds the game against.
+- `.github/workflows/editor.yml`: builds the editor on each pull request, and
+  on each push to the default branch, and on a manual run, publishes it as a
+  release tagged `editor-<sha>`. Pushes and pull requests run it only when
+  `src/**`, `editor/**`, `build.rs`, `Cargo.toml`, `Cargo.lock`, `engine-rev`
+  or the workflow itself changed. It calls the reusable workflow
+  `GuilhermeGSousa/concerto/.github/workflows/game-editor.yml@master`.
+- `.github/workflows/engine-bump.yml`: daily at 03:17 UTC, and on a manual
+  run, calls `GuilhermeGSousa/concerto/.github/workflows/game-engine-bump.yml@master`,
+  which opens a pull request moving `engine-rev` to the engine's latest
+  `master` when the game still builds against it.
+
+Both workflows pass `editor-package`, the `<game>-editor` package, and
+`engine-path`, the engine checkout's path relative to the game's directory, as
+the manifests name it.
+
+The files are written only when all of these hold, and otherwise the report
+has a note naming the first that does not:
+
+1. the engine is a checkout, not the published crate;
+2. the game's `Cargo.toml` is its own workspace root, and the game is not
+   inside the engine checkout, because GitHub reads `.github/` only at a
+   repository's root;
+3. the engine path is relative; see Engine dependencies;
+4. `git -C <checkout> rev-parse HEAD` succeeds.
+
+When it writes `engine-rev`, the tool warns if the checkout has uncommitted
+changes, or if `HEAD` is not on its `origin/master`, which a checkout with no
+`origin` never is: CI could not build that commit.
+
+`editor --update` rewrites the two workflows, and writes `engine-rev` only when
+it is missing: after that, the engine bump job owns it. A game that did not
+qualify gets the files from `editor --update` once it does.
 
 ## `build`
 
