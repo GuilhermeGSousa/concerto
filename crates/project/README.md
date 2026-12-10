@@ -57,7 +57,8 @@ fn main() {
 ```
 
 So the editor opens its own game's project by default; `--project <dir>`
-overrides that. `editor` requires `<dir>/Cargo.toml` and `<dir>/src/lib.rs`,
+overrides that. A binary moved to a machine where that built-in path does not
+exist opens no project. `editor` requires `<dir>/Cargo.toml` and `<dir>/src/lib.rs`,
 refuses if `<dir>/editor` exists, and says that it assumes the recipe is
 `<crate>::game`. Run the editor with `cargo run -p <game>-editor`. A game that
 lists editor plugins gets a `run_with` call instead; see Editor plugins. The
@@ -186,7 +187,12 @@ has a note naming the first that does not:
    inside the engine checkout, because GitHub reads `.github/` only at a
    repository's root;
 3. the engine path is relative; see Engine dependencies;
-4. `git -C <checkout> rev-parse HEAD` succeeds.
+4. the game's `Cargo.toml` names its `concerto` dependency by that path, as
+   `new` writes it, so CI builds the game against the checkout it puts there.
+   A game that names the engine by version or by absolute path gets a note
+   quoting its dependency and the `path` to give it; `editor --update` never
+   rewrites the game's `Cargo.toml`;
+5. `git -C <checkout> rev-parse HEAD` succeeds.
 
 When it writes `engine-rev`, the tool warns if the checkout has uncommitted
 changes, or if `HEAD` is not on its `origin/master`, which a checkout with no

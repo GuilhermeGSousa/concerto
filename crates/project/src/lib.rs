@@ -228,8 +228,8 @@ impl Engine {
     /// Adds the generated `editor/` crate to the game in `dir` and makes it a workspace member.
     ///
     /// It also writes the release files, the CI workflows, the Windows launcher and `engine-rev`,
-    /// when the game is its own workspace beside a git checkout of the engine; the report says
-    /// why when it does not.
+    /// when the game is its own workspace beside a git checkout of the engine and its `Cargo.toml`
+    /// names that checkout by its relative path; the report says why when it does not.
     /// On failure it removes the `editor/` directory and the release files it created.
     ///
     /// # Errors
@@ -1054,12 +1054,38 @@ impl Game {
         if !shares_root(&self.dir, checkout) {
             return Err("the engine path is absolute, so CI cannot find the engine".to_string());
         }
+        self.names_engine_at(&relative(&self.dir, checkout))?;
         git(checkout, &["rev-parse", "HEAD"]).ok_or_else(|| {
             format!(
                 "`git -C {} rev-parse HEAD` failed, so there is no engine commit to pin; commit in the checkout and run `editor --update`",
                 slashed(checkout)
             )
         })
+    }
+
+    fn names_engine_at(&self, engine_path: &str) -> Result<(), String> {
+        let document = read_manifest(&self.dir.join("Cargo.toml"))
+            .map_err(|error| format!("{error:#}"))?
+            .unwrap_or_default();
+        let named = document
+            .get("dependencies")
+            .and_then(|dependencies| dependencies.get("concerto"));
+        let path = named
+            .and_then(|item| item.get("path"))
+            .and_then(Item::as_str);
+        if path.is_some_and(|path| parts(path) == parts(engine_path)) {
+            return Ok(());
+        }
+        let found = match named {
+            Some(item) => format!(
+                "names the engine as `concerto = {}`",
+                item.to_string().trim()
+            ),
+            None => "has no `concerto` dependency".to_string(),
+        };
+        Err(format!(
+            "the game's Cargo.toml {found}, but CI builds the game against the checkout at the engine path, \"{engine_path}\"; change the dependency to `concerto = {{ version = \"{VERSION}\", path = \"{engine_path}\" }}` and run `editor --update`"
+        ))
     }
 
     fn absent_release_files(&self) -> Vec<PathBuf> {
@@ -1934,7 +1960,8 @@ mod tests {
     struct Refusal {
         name: &'static str,
         workspace: &'static str,
-        plugins: String,
+        manifest: String,
+        checkout: bool,
         editor_notes: bool,
         library: bool,
     }
@@ -1945,35 +1972,50 @@ mod tests {
             Refusal {
                 name: "an editor directory in use",
                 workspace: "[workspace]\nmembers = [\"g\"]\n",
-                plugins: String::new(),
+                manifest: String::new(),
+                checkout: false,
                 editor_notes: true,
                 library: true,
             },
             Refusal {
                 name: "a game without a library",
                 workspace: "[workspace]\nmembers = [\"g\"]\n",
-                plugins: String::new(),
+                manifest: String::new(),
+                checkout: false,
                 editor_notes: false,
                 library: false,
             },
             Refusal {
                 name: "a workspace that cannot be read",
                 workspace: "name = {{bad}}\n",
-                plugins: String::new(),
+                manifest: String::new(),
+                checkout: false,
                 editor_notes: false,
                 library: true,
             },
             Refusal {
                 name: "a workspace that cannot take the member",
                 workspace: "[workspace]\nmembers = \"g\"\n",
-                plugins: String::new(),
+                manifest: String::new(),
+                checkout: false,
                 editor_notes: false,
                 library: true,
             },
             Refusal {
                 name: "a plugin install that is not a path",
                 workspace: "[workspace]\nmembers = [\"g\"]\n",
-                plugins: plugin_list("{ package = \"concerto-a\", install = \"a::b(); evil()\" }"),
+                manifest: plugin_list("{ package = \"concerto-a\", install = \"a::b(); evil()\" }"),
+                checkout: false,
+                editor_notes: false,
+                library: true,
+            },
+            Refusal {
+                name: "a game workspace that cannot take the member, after the release files",
+                workspace: "[workspace]\nmembers = [\"g\"]\n",
+                manifest:
+                    "concerto = { path = \"../../engine\" }\n\n[workspace]\nmembers = \"g\"\n"
+                        .to_string(),
+                checkout: true,
                 editor_notes: false,
                 library: true,
             },
@@ -1983,20 +2025,24 @@ mod tests {
             let ws = tmp.path().join("ws");
             write(ws.join("Cargo.toml"), refusal.workspace);
             let game = ws.join("g");
-            let manifest = format!("{GAME_MANIFEST}{}", refusal.plugins);
+            let manifest = format!("{GAME_MANIFEST}{}", refusal.manifest);
             write(game.join("Cargo.toml"), &manifest);
+            write(game.join(".github/CODEOWNERS"), "* @g\n");
             if refusal.library {
                 write(game.join("src/lib.rs"), "pub fn game() {}\n");
             }
             if refusal.editor_notes {
                 write(game.join("editor/notes.txt"), "mine");
             }
+            let engine = if refusal.checkout {
+                let checkout = tmp.path().join("engine");
+                git_checkout(&checkout);
+                Engine::Checkout(checkout)
+            } else {
+                Engine::Published
+            };
 
-            assert!(
-                Engine::Published.add_editor(&game).is_err(),
-                "{}",
-                refusal.name
-            );
+            assert!(engine.add_editor(&game).is_err(), "{}", refusal.name);
 
             assert_eq!(read(game.join("Cargo.toml")), manifest, "{}", refusal.name);
             assert_eq!(
@@ -2008,6 +2054,10 @@ mod tests {
             assert!(!game.join("editor/Cargo.toml").exists(), "{}", refusal.name);
             if refusal.editor_notes {
                 assert_eq!(read(game.join("editor/notes.txt")), "mine");
+            }
+            assert_eq!(read(game.join(".github/CODEOWNERS")), "* @g\n");
+            for created in [".github/workflows", "tools", "engine-rev"] {
+                assert!(!game.join(created).exists(), "{}: {created}", refusal.name);
             }
         }
     }
@@ -2090,23 +2140,45 @@ mod tests {
         assert_eq!(read(dir.join("editor/src/main.rs")), MOTION_MAIN);
         assert!(!report.warnings.is_empty());
 
-        write_game(&dir);
-        Engine::update_editor(&dir, Some(Engine::Checkout(checkout.clone()))).unwrap();
+        let by_version = format!("concerto = \"{VERSION}\"");
+        write(
+            dir.join("Cargo.toml"),
+            &format!("{GAME_MANIFEST}{by_version}\n"),
+        );
+        let report = Engine::update_editor(&dir, Some(Engine::Checkout(checkout.clone()))).unwrap();
 
         assert_eq!(read(dir.join("editor/src/main.rs")), PLAIN_MAIN);
         let taken = read(dir.join("editor/Cargo.toml"));
         assert!(taken.contains(&format!(
             "concerto-editor = {{ version = \"{VERSION}\", path = \"../../../engine/crates/editor\" }}"
         )));
+        assert!(!dir.join("engine-rev").exists());
+        assert!(!dir.join(".github").exists());
+        assert!(
+            report
+                .notes
+                .iter()
+                .any(|note| note.contains(&by_version) && note.contains("\"../../engine\"")),
+            "{:?}",
+            report.notes
+        );
 
+        write(
+            dir.join("Cargo.toml"),
+            &format!("{GAME_MANIFEST}concerto = {{ path = \"../../engine\" }}\n"),
+        );
+        Engine::update_editor(&dir, None).unwrap();
         let workflow = read(dir.join(WORKFLOWS[0]));
+        let launcher = read(dir.join("tools/editor.ps1"));
         write(dir.join(WORKFLOWS[0]), "edited");
+        write(dir.join("tools/editor.ps1"), "edited");
         write(dir.join("engine-rev"), "pinned\n");
 
         let report = Engine::update_editor(&dir, None).unwrap();
 
         assert_eq!(read(dir.join("editor/Cargo.toml")), taken);
         assert_eq!(read(dir.join(WORKFLOWS[0])), workflow);
+        assert_eq!(read(dir.join("tools/editor.ps1")), launcher);
         assert_eq!(read(dir.join("engine-rev")), "pinned\n");
         assert!(report.warnings.is_empty());
     }
