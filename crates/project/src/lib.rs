@@ -159,10 +159,10 @@ impl Engine {
         let vars = [
             ("name", name.as_str()),
             ("crate", crate_name.as_str()),
-            ("concerto", &dependency(checkout.as_deref(), "", &dir, &dir)),
+            ("concerto", &dependency(checkout.as_deref(), "", &dir)),
             (
                 "concerto_asset_build",
-                &dependency(checkout.as_deref(), "crates/asset-build", &dir, &dir),
+                &dependency(checkout.as_deref(), "crates/asset-build", &dir),
             ),
             ("workspace", own_workspace),
         ];
@@ -934,7 +934,7 @@ impl Game {
 
     fn write_editor(&self, checkout: Option<&Path>, report: &mut Report) -> Result<()> {
         let dir = &self.dir;
-        let editor = dependency(checkout, "crates/editor", &dir.join("editor"), dir);
+        let editor = dependency(checkout, "crates/editor", &dir.join("editor"));
         let mut plugin_dependencies = String::new();
         for plugin in &self.plugins {
             let dependency = plugin.dependency(dir, checkout)?;
@@ -959,6 +959,7 @@ impl Game {
         ] {
             write_file(&dir.join(path), &render(template, &vars), report)?;
         }
+        warn_if_absolute(checkout, dir, report);
         Ok(())
     }
 }
@@ -1048,7 +1049,7 @@ impl EditorPlugin {
         if let (None, None, Some(crate_dir)) =
             (&self.version, &self.path, engine_crate(&self.package))
         {
-            return Ok(dependency(checkout, &crate_dir, &editor, game));
+            return Ok(dependency(checkout, &crate_dir, &editor));
         }
         let mut table = InlineTable::new();
         if let Some(version) = &self.version {
@@ -1105,6 +1106,16 @@ fn plugin_list(plugins: &[EditorPlugin]) -> String {
     }
 }
 
+fn warn_if_absolute(checkout: Option<&Path>, game: &Path, report: &mut Report) {
+    if let Some(checkout) = checkout.filter(|checkout| !shares_root(game, checkout)) {
+        report.warnings.push(format!(
+            "the engine dependencies name the checkout {} by absolute path, because no relative path leads to it from {}; CI cannot build the game that way, so put the game and the checkout on one drive",
+            slashed(checkout),
+            slashed(game)
+        ));
+    }
+}
+
 fn warn_if_published(checkout: Option<&Path>, report: &mut Report) {
     if checkout.is_none() {
         report.warnings.push(format!(
@@ -1150,12 +1161,7 @@ fn write_file(path: &Path, contents: &str, report: &mut Report) -> Result<()> {
     Ok(())
 }
 
-fn dependency(
-    checkout: Option<&Path>,
-    crate_dir: &str,
-    manifest_dir: &Path,
-    project: &Path,
-) -> String {
+fn dependency(checkout: Option<&Path>, crate_dir: &str, manifest_dir: &Path) -> String {
     let Some(checkout) = checkout else {
         return Value::from(VERSION).to_string();
     };
@@ -1164,12 +1170,16 @@ fn dependency(
     } else {
         checkout.join(crate_dir)
     };
-    let path = if project.starts_with(checkout) {
+    let path = if shares_root(manifest_dir, &target) {
         relative(manifest_dir, &target)
     } else {
         slashed(&target)
     };
     dependency_value(&path)
+}
+
+fn shares_root(from: &Path, to: &Path) -> bool {
+    from.components().next() == to.components().next()
 }
 
 fn dependency_value(path: &str) -> String {
@@ -1477,10 +1487,6 @@ mod tests {
         )
     }
 
-    fn canonical(path: &Path) -> PathBuf {
-        simplified(path.canonicalize().unwrap())
-    }
-
     #[test]
     fn new_writes_a_buildable_project_that_names_its_engine_by_version_or_checkout_path() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1535,15 +1541,14 @@ mod tests {
         );
         assert!(!published_report.warnings.is_empty());
 
-        let absolute = slashed(&canonical(&checkout));
         assert!(read(outside.join("Cargo.toml")).contains(&format!(
-            "concerto = {{ version = \"{VERSION}\", path = \"{absolute}\" }}"
+            "concerto = {{ version = \"{VERSION}\", path = \"../../engine\" }}"
         )));
         assert!(read(outside.join("editor/Cargo.toml")).contains(&format!(
-            "concerto-animation-editor = {{ version = \"{VERSION}\", path = \"{absolute}/crates/animation-editor\" }}"
+            "concerto-animation-editor = {{ version = \"{VERSION}\", path = \"../../../engine/crates/animation-editor\" }}"
         )));
         assert!(read(outside.join("editor/Cargo.toml")).contains(&format!(
-            "concerto-texture-editor = {{ version = \"{VERSION}\", path = \"{absolute}/crates/texture-editor\" }}"
+            "concerto-texture-editor = {{ version = \"{VERSION}\", path = \"../../../engine/crates/texture-editor\" }}"
         )));
         assert!(outside_report.warnings.is_empty());
         assert!(read(inside.join("Cargo.toml")).contains(&format!(
@@ -1873,9 +1878,8 @@ mod tests {
 
         assert_eq!(read(dir.join("editor/src/main.rs")), PLAIN_MAIN);
         let taken = read(dir.join("editor/Cargo.toml"));
-        let absolute = slashed(&canonical(&checkout));
         assert!(taken.contains(&format!(
-            "concerto-editor = {{ version = \"{VERSION}\", path = \"{absolute}/crates/editor\" }}"
+            "concerto-editor = {{ version = \"{VERSION}\", path = \"../../../engine/crates/editor\" }}"
         )));
 
         let report = Engine::update_editor(&dir, None).unwrap();

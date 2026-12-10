@@ -225,9 +225,12 @@ directory, each dependency also names its own crate in that checkout: `.` for
 concerto = { version = "0.1.0", path = "../.." }
 ```
 
-The path is relative to the manifest it is written into when the project lies
-inside the checkout, and absolute otherwise. Cargo uses the path to build and
-the version to publish.
+The path is relative to the manifest it is written into, so a game at
+`concerto-dev/<game>` beside a checkout at `concerto-dev/concerto` names
+`../concerto`. It is absolute only when no relative path exists, which on
+Windows means the game and the checkout are on different drives; the tool then
+warns that CI cannot build the game. Cargo uses the path to build and the
+version to publish.
 
 ## Workspace edits
 
