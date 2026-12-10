@@ -246,6 +246,7 @@ fn describe(
 ) -> String {
     let (project, registry, active, layout, documents, busy, values) = editor;
     let mut lines = vec![
+        format!("build: {}", crate::run::BUILD.unwrap_or("dev")),
         match &project.project {
             Some(open) => format!("project: {}", open.root.display()),
             None => "project: none".to_owned(),

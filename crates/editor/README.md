@@ -19,10 +19,21 @@ Add `--decorated` to use the window manager's title bar.
 A game's `editor/` crate starts the editor with
 `concerto_editor::run(recipe, project_root)`. `recipe` is the game's
 `fn(&mut App)`, which builds the `App` of each scene being edited. `project_root`
-is the project the editor opens; `--project <directory>` on the command line
-overrides it. `--decorated` and `--help`/`-h` work as above, and a bad argument
-prints the usage and exits with status 2. `run` sets up logging with
-`env_logger`, ignoring a logger that is already installed.
+is the project the editor opens. The editor opens, in order, the directory
+`--project <directory>` names on the command line, `project_root` if that
+directory exists, and otherwise no project, leaving the person to open one; an
+editor run on a machine other than the one that built it, where the built-in
+path is missing, starts that way. `--decorated` and `--help`/`-h` work as
+above, and a bad argument prints the usage and exits with status 2. `run` sets
+up logging with `env_logger`, ignoring a logger that is already installed.
+
+The build stamps the editor with the compile-time environment variable
+`CONCERTO_EDITOR_VERSION`, which the release workflow sets to the game's and
+the engine's short SHAs. `--version` prints it, the window title reads
+`Concerto — <version>`, and the MCP `status` reply has a `build:` line with
+it. Without the variable, `--version` and the `build:` line say `dev` and the
+title is `Concerto`. Rustc records the variable, so cargo rebuilds an editor
+built from an engine checkout when it changes.
 
 ### Extension crates
 
@@ -149,7 +160,9 @@ edits keeps them by saving first, with `save`.
 
 ### Tools
 
-`status` reports the project and its status line, the open documents, the
+`status` reports the editor's build (`build: <version>`, or `build: dev`
+for an editor built without `CONCERTO_EDITOR_VERSION`), the project and its
+status line, the open documents, the
 active one, the selection in the edited scene, the panels' sizes, the
 viewport's size, whether the editor is busy, and under `values:` the names of
 the front document's inspected values, or `none`. The `layout:` line reads
