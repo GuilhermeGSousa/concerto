@@ -95,7 +95,19 @@ jobs:
           git add engine-rev Cargo.lock
           title="Move to engine ${HEAD_REV:0:7}"
           git commit -m "$title"
-          git push --force origin "$BUMP_BRANCH"
+          push_fresh() {
+            if git ls-remote --exit-code --heads origin "$BUMP_BRANCH" > /dev/null; then
+              git push origin --delete "$BUMP_BRANCH"
+            fi
+            git push origin "$BUMP_BRANCH"
+          }
+          if [[ -z "$PR" ]]; then
+            push_fresh
+          elif ! git push --force origin "$BUMP_BRANCH"; then
+            gh pr close "$PR" --comment "The workflow's token could not update this branch to engine \`${HEAD_REV:0:7}\`, so a new pull request replaces this one."
+            PR=""
+            push_fresh
+          fi
           body="$(printf "Moves \`engine-rev\` from %s to %s. \`%s\` builds against it.\n\nEngine changes: %s/compare/%s...%s\n" \
             "$PINNED" "$HEAD_REV" "$EDITOR_PACKAGE" "$ENGINE_URL" "$PINNED" "$HEAD_REV")"
           if [[ -n "$PR" ]]; then

@@ -113,8 +113,15 @@ runs:
         cargo "${args[@]}" 2>&1 | tee build.log
         status="${PIPESTATUS[0]}"
         set -e
-        if [[ "$status" != 0 && "$LOCKED" == true ]] && grep -q -- '--locked' build.log && grep -q 'needs to be updated' build.log; then
-          message="Cargo.lock does not match engine \`${REV:0:7}\`: check out the engine at engine-rev, run \`cargo metadata --format-version 1\`, and commit Cargo.lock"
+        message=""
+        if [[ "$status" != 0 && "$LOCKED" == true ]] && grep -q -- '--locked' build.log; then
+          if grep -q 'cannot create the lock file' build.log; then
+            message="The game has no Cargo.lock: check out the engine at engine-rev, run \`cargo metadata --format-version 1\` in the game, and commit the Cargo.lock it writes"
+          elif grep -q 'needs to be updated' build.log; then
+            message="Cargo.lock does not match engine \`${REV:0:7}\`: check out the engine at engine-rev, run \`cargo metadata --format-version 1\`, and commit Cargo.lock"
+          fi
+        fi
+        if [[ -n "$message" ]]; then
           echo "$message" >> build.log
           echo "::error::$message"
         fi

@@ -52,7 +52,7 @@ use crate::{
     tools::{camera::FlyCamera, links::OpenLinks, scene::SceneRoot, selection::Selection},
 };
 
-/// What the editor has open: the project, its documents, the active one and its values, the selection, the panels' sizes, the viewport's size, and whether it is busy.
+/// The editor's build, as a `build:` line with the game's and engine's short SHAs or `dev`, and what it has open: the project, its documents, the active one and its values, the selection, the panels' sizes, the viewport's size, and whether it is busy.
 #[derive(Deserialize, JsonSchema)]
 pub struct Status {}
 

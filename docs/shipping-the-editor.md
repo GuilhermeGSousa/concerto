@@ -11,7 +11,7 @@ The pieces:
 | Where | File | What it does |
 |---|---|---|
 | Game | `engine-rev` | The engine commit CI builds the game against, a full SHA on one line. |
-| Game | `.github/workflows/editor.yml` | Builds the editor on each pull request; on each push to the default branch and on a manual run, publishes it as release `editor-<sha>`. |
+| Game | `.github/workflows/editor.yml` | Builds the editor on each pull request that changes a path it builds on, listed under setting up a game; on each such push to the default branch and on a manual run, publishes it as release `editor-<sha>`. |
 | Game | `.github/workflows/engine-bump.yml` | Daily at 03:17 UTC and on a manual run, moves `engine-rev` to the engine's latest `master` when the game still builds there. |
 | Game | `tools/editor.cmd`, `tools/editor.ps1` | The launcher the artist double-clicks. |
 | Engine | `.github/actions/build-game-editor` | The composite action that checks out the game and its engine and builds the editor. |
@@ -34,26 +34,35 @@ are written. Only Windows is built.
    - a note that starts `skipped the release files` names the condition that
      failed: the engine is the published crate, the game is not its own
      workspace or sits inside the engine checkout, the engine path is
-     absolute, or the checkout is not a git repository;
+     absolute, the game's `Cargo.toml` does not name `concerto` by that
+     relative path (the note quotes what it names and the `path` to give it;
+     change it and run `cargo concerto editor <dir> --update` again), or the
+     checkout is not a git repository;
    - a warning that `engine-rev` pins a commit with uncommitted changes, or
      one that is not on the checkout's `origin/master` (a checkout with no
      `origin` gets it too), means CI cannot build that commit. Push the engine
      commit, or check out one that is pushed, delete `engine-rev`, and run
      `cargo concerto editor <dir> --update` again.
-3. Commit `engine-rev`, `.github/`, `tools/` and `Cargo.lock`, and push the
+3. Make sure the game has a `Cargo.lock`: CI builds with `--locked`, and
+   `cargo concerto new` writes none, so the first push would fail with
+   "cannot create the lock file … because --locked was passed". With the
+   engine checkout at the commit in `engine-rev`, run
+   `cargo metadata --format-version 1 > /dev/null` in the game's directory,
+   which writes the lockfile without compiling.
+4. Commit `engine-rev`, `.github/`, `tools/` and `Cargo.lock`, and push the
    game to its GitHub repository. The repository may be private: the engine
    repository is public, so a private game can call its workflows.
-4. In the game repository's Settings → Actions → General:
+5. In the game repository's Settings → Actions → General:
    - under Actions permissions, allow actions and reusable workflows from
      other repositories, at least `GuilhermeGSousa/concerto`,
      `actions/checkout`, `dtolnay/rust-toolchain` and `Swatinem/rust-cache`;
    - under Workflow permissions, tick "Allow GitHub Actions to create and
      approve pull requests", which the engine bump needs to open its pull
      request.
-5. Run the Editor workflow once from the Actions tab (Run workflow, on the
+6. Run the Editor workflow once from the Actions tab (Run workflow, on the
    default branch), or push a code change. When it finishes, the repository
    has a release `editor-<sha>` holding `<game>-editor-windows.zip`.
-6. Give each artist read access to the repository.
+7. Give each artist read access to the repository.
 
 Windows runners count double against a private repository's Actions minutes,
 and a cold build, Jolt included, is long. The editor workflow runs only when
@@ -143,7 +152,9 @@ head:
 - If the build passes, it writes `engine-rev` and the `Cargo.lock` the build
   produced to branch `concerto/engine-bump`, reset from the default branch, and
   opens or updates the pull request "Move to engine <short sha>", whose body links
-  the engine changes. It closes an open bump issue. The pull request shows no
+  the engine changes. When the push to an open bump pull request's branch is
+  refused, it closes that pull request with a comment, pushes the branch
+  afresh and opens a new one. It closes an open bump issue. The pull request shows no
   checks, because GitHub runs no workflow for a pull request that the
   workflow's token opened; the bump's own build is the check. If a branch rule
   requires the Editor check, merge it with the rule bypassed. Merging it
