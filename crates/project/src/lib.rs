@@ -41,10 +41,18 @@ const RELEASE_FILES: &[(&str, &str)] = &[
         ".github/workflows/engine-bump.yml",
         include_str!("../templates/release/engine-bump.yml"),
     ),
+    (
+        "tools/editor.cmd",
+        include_str!("../templates/release/editor.cmd"),
+    ),
+    (
+        "tools/editor.ps1",
+        include_str!("../templates/release/editor.ps1"),
+    ),
 ];
 const ENGINE_REV: &str = "engine-rev";
 const RELEASE_SKIPPED: &str =
-    "skipped the release files (.github/workflows/editor.yml, .github/workflows/engine-bump.yml, engine-rev)";
+    "skipped the release files (.github/workflows/editor.yml, .github/workflows/engine-bump.yml, tools/editor.cmd, tools/editor.ps1, engine-rev)";
 
 const PLUGIN_KEYS: &[&str] = &["package", "install", "version", "path"];
 const ARRAY_WIDTH: usize = 60;
@@ -219,8 +227,9 @@ impl Engine {
 
     /// Adds the generated `editor/` crate to the game in `dir` and makes it a workspace member.
     ///
-    /// It also writes the release files, the CI workflows and `engine-rev`, when the game is its
-    /// own workspace beside a git checkout of the engine; the report says why when it does not.
+    /// It also writes the release files, the CI workflows, the Windows launcher and `engine-rev`,
+    /// when the game is its own workspace beside a git checkout of the engine; the report says
+    /// why when it does not.
     /// On failure it removes the `editor/` directory and the release files it created.
     ///
     /// # Errors
@@ -1018,7 +1027,11 @@ impl Game {
             ("engine_path", engine_path.as_str()),
         ];
         for (path, template) in RELEASE_FILES {
-            write_file(&self.dir.join(path), &render(template, &vars), report)?;
+            let mut text = render(template, &vars);
+            if path.ends_with(".cmd") {
+                text = text.replace('\n', "\r\n");
+            }
+            write_file(&self.dir.join(path), &text, report)?;
         }
         let pin = self.dir.join(ENGINE_REV);
         if !pin.exists() {
@@ -1739,6 +1752,11 @@ mod tests {
             assert!(text.contains("engine-path: ../../engine\n"), "{workflow}");
         }
         assert_eq!(
+            read(outside.join("tools/editor.cmd")),
+            "powershell -NoProfile -ExecutionPolicy Bypass -File \"%~dp0editor.ps1\" %*\r\n"
+        );
+        assert!(outside.join("tools/editor.ps1").is_file());
+        assert_eq!(
             outside_report.warnings.len(),
             1,
             "only that the checkout has no origin/master: {:?}",
@@ -1753,6 +1771,7 @@ mod tests {
         for project in [&inside, &published] {
             assert!(!project.join("engine-rev").exists());
             assert!(!project.join(".github").exists());
+            assert!(!project.join("tools").exists());
         }
         assert!(!inside_report.notes.is_empty());
         assert!(!published_report.notes.is_empty());

@@ -161,6 +161,18 @@ editor for Windows and keep the game on a recent engine:
   run, calls `GuilhermeGSousa/concerto/.github/workflows/game-engine-bump.yml@master`,
   which opens a pull request moving `engine-rev` to the engine's latest
   `master` when the game still builds against it.
+- `tools/editor.cmd` and `tools/editor.ps1`: the launcher an artist
+  double-clicks on Windows. It checks that `git`, Git LFS and `gh` are
+  installed and that `gh` is logged in, runs `git pull --ff-only` and
+  `git lfs pull` (warning and going on when the pull fails), and finds the
+  newest `editor-<sha>` release between `HEAD` and the last commit that changed
+  the paths `editor.yml` builds on. It downloads that release's
+  `<game>-editor-windows.zip` into
+  `%LOCALAPPDATA%\Concerto\<owner>-<repo>\editor-<sha>\`, keeps the three most
+  recently used builds there, and starts the editor with `--project` set to
+  the repository root, passing on its own arguments. When no such release
+  exists, it says the build is pending or failed and links the workflow's
+  Actions page. `editor.cmd` has CRLF line endings.
 
 Both workflows pass `editor-package`, the `<game>-editor` package, and
 `engine-path`, the engine checkout's path relative to the game's directory, as
@@ -180,9 +192,9 @@ When it writes `engine-rev`, the tool warns if the checkout has uncommitted
 changes, or if `HEAD` is not on its `origin/master`, which a checkout with no
 `origin` never is: CI could not build that commit.
 
-`editor --update` rewrites the two workflows, and writes `engine-rev` only when
-it is missing: after that, the engine bump job owns it. A game that did not
-qualify gets the files from `editor --update` once it does.
+`editor --update` rewrites the two workflows and the launcher, and writes
+`engine-rev` only when it is missing: after that, the engine bump job owns it.
+A game that did not qualify gets the files from `editor --update` once it does.
 
 ## `build`
 
