@@ -1,4 +1,4 @@
-# 9. The editor
+# 10. The editor
 
 ## Your game, inside the editor
 
@@ -156,4 +156,4 @@ The tools, their arguments and their errors are listed under
 [crates/editor/README.md](../../crates/editor/README.md) documents every panel,
 key, and the editor's internals.
 
-Next: [Crate map](10-crate-map.md).
+Next: [Crate map](11-crate-map.md).

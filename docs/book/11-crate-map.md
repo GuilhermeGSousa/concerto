@@ -1,4 +1,4 @@
-# 10. Crate map
+# 11. Crate map
 
 Every directory under `crates/` is a package named `concerto-<dir>`. A game
 depends on `concerto`, which re-exports most of them under short names

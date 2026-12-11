@@ -638,7 +638,7 @@ on the entity with the `AnimationPlayer`. Its
 
 `NavigationGizmosPlugin`, from the `concerto-navigation-gizmos` crate, draws
 the nav graph, the route each agent is following, and each loaded navmesh; see
-[Navigation](07-physics-animation-gameplay.md#drawing-the-graph).
+[Navigation](08-physics-gameplay.md#drawing-the-graph).
 
 ## Custom materials
 
@@ -767,4 +767,4 @@ format, sample count and depth, its bind group for group 0, which of the
 camera, lighting and skeleton groups it takes, a mesh, and a range of an
 instance buffer bound at vertex slot 1.
 
-Next: [Physics, animation and gameplay](07-physics-animation-gameplay.md).
+Next: [Animation](07-animation.md).

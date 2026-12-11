@@ -155,6 +155,6 @@ cargo run -p hello-editor
 
 The editor opens the project's `content/` tree, which is empty. Importing a
 glTF or OBJ file with **Import…** produces a scene you can open, edit and
-play; see [chapter 5](05-assets-and-scenes.md) and [chapter 9](09-editor.md).
+play; see [chapter 5](05-assets-and-scenes.md) and [chapter 10](10-editor.md).
 
 Next: [Apps and plugins](02-apps-and-plugins.md).
