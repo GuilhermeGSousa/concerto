@@ -493,7 +493,10 @@ fn build_dock(
     theme: Res<UITheme>,
     mut window: ResMut<Window>,
 ) {
-    window.settings.title = "Concerto".to_string();
+    window.settings.title = match crate::run::BUILD {
+        Some(build) => format!("Concerto — {build}"),
+        None => "Concerto".to_string(),
+    };
     window.settings.min_size = Some(Vec2::new(900.0, 600.0));
 
     let backdrop = cmd

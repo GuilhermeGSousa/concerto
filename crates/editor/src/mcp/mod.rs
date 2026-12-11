@@ -55,11 +55,14 @@ impl From<WriteRefusal> for ToolError {
 }
 
 /// Builds the editor `App` that `--mcp` serves: the editor for `recipe` on `project`, [`McpPlugin`], then `plugins`, which can add tools, and [`EditorMcpPlugin`].
+///
+/// `project` is a directory or an `Option` of one; with `None` the editor opens no project.
 pub fn editor(
     recipe: fn(&mut App),
-    project: PathBuf,
+    project: impl Into<Option<PathBuf>>,
     plugins: Vec<fn(&mut App)>,
 ) -> impl FnOnce(&mut App) {
+    let project = project.into();
     move |app| {
         crate::run::register_editor(app, recipe, project, false, &[]);
         app.register_plugin(McpPlugin);
