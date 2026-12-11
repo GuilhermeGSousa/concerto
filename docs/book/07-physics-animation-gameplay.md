@@ -109,28 +109,37 @@ A `Sensor` next to a `Collider` makes it a trigger volume. A sensor detects the
 bodies that enter and leave it but never collides with them. It tells its own
 entity through two signals, `SensorEnter` and `SensorExit`, each carrying the
 `other` entity: the one holding the other body's `Collider`. React to them with
-listeners on the sensor:
+listeners on the sensor.
+
+A pit of spikes that hurts whatever falls in is a box sensor whose listener
+takes health from the entity that entered, using the `Health` component from
+chapter 3:
 
 ```rust
 use concerto::ecs::signal::{listener::{IntoListener, Listener}, On};
 use concerto::physics::sensor::{Sensor, SensorEnter};
 
-fn enter_room(room: RoomId) -> Listener<SensorEnter> {
-    (move |on: On<SensorEnter>, players: Query<&Player>, mut warmth: ResMut<Warmth>| {
-        if players.get_entity(on.signal().other).is_some() {
-            warmth.room = room;
+fn deal_damage(amount: f32) -> Listener<SensorEnter> {
+    (move |on: On<SensorEnter>, mut targets: Query<&mut Health>| {
+        if let Some(mut health) = targets.get_entity_mut(on.signal().other) {
+            health.current -= amount;
         }
     })
     .into_listener()
 }
 
 cmd.spawn((
-    Transform::from_translation(room_centre),
-    Collider::cuboid(4.0, 1.5, 3.0),
+    Collider::cuboid(2.0, 0.5, 2.0),
     Sensor,
-    enter_room(RoomId::Lodge),
+    deal_damage(25.0),
+    Transform::from_translation(Vec3::new(0.0, 0.5, 6.0)),
 ));
 ```
+
+Each body that enters the box loses 25 health, once, as it enters; a body with
+no `Health`, such as a crate, is left alone. Bodies that walk through it never
+bump into it. `deal_damage` takes the amount as an argument, so each pit can
+hurt by its own amount.
 
 An entity carries one listener per signal type, so two features that react to
 one sensor share its `Listener<SensorEnter>`. A sensor placed in a scene, as a
