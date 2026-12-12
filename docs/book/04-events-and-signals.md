@@ -117,7 +117,7 @@ cmd.entity(target).trigger(Damage(12.0));
 
 `on.entity()` is the entity whose listener is running. An entity carries at
 most one listener per signal type. The UI uses this for its own events: a
-button's `on_click` is a `Listener<UIClick>` on the button (chapter 8).
+button's `on_click` is a `Listener<UIClick>` on the button (chapter 9).
 
 A listener that needs data about the entity it sits on captures it in its
 closure instead of reading it back from a component:

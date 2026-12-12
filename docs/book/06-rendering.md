@@ -24,8 +24,32 @@ exception: removing `MeshComponent` stops the mesh drawing.
 
 ## Cameras
 
-The level holds its camera: an entity with `MainCamera`, which brings a
-`Camera`. Add `MainCamera` to an entity in the editor, or spawn one:
+A camera is an entity with a `Camera` and a `Transform`. It draws the scene to
+the window from where its transform puts it, looking down its local −Z axis:
+
+```rust
+use concerto::render::components::camera::Camera;
+
+fn spawn_camera(mut cmd: CommandQueue) {
+    cmd.spawn((
+        Camera::default(),
+        Transform::from_translation(Vec3::new(0.0, 1.7, 5.0)),
+    ));
+}
+```
+
+Add `spawn_camera` to `Startup` and that is the whole of it. `Camera::default()`
+draws to the main window with a 45° vertical field of view, sees from 0.1 to
+100 units away, and keeps its aspect matched to the window as it resizes.
+`fovy`, `znear`, `zfar` and `clear_color` are public fields, and
+`Camera::perspective(fovy, aspect)` sets the first two. To move the camera,
+change its `Transform` from your own system; nothing else moves it.
+
+### The level's camera and the director
+
+A cinematic game hands its camera to the **camera director** instead. The
+level holds its camera: an entity with `MainCamera`, which brings a `Camera`.
+Add `MainCamera` to an entity in the editor, or spawn one:
 
 ```rust
 use concerto::director::MainCamera;
@@ -37,7 +61,7 @@ The camera director spawns no camera. With several `MainCamera`s it drives the
 one with the lowest entity index and warns about the others. Its `Sky` and
 `CameraEnvironment` are what the editor viewport shows while editing.
 
-To move it, spawn a `VirtualCamera` with a `Transform`. The **camera director**
+To move it, spawn a `VirtualCamera` with a `Transform`. The director
 keeps a stack of virtual cameras and drives the main camera from the live one,
 the highest priority that is enabled:
 
@@ -60,8 +84,8 @@ A glTF's cameras import as disabled `VirtualCamera`s at priority 0, with the
 file's lens: shots to enable, not window cameras. Content imported before this
 keeps real `Camera`s until it is re-imported.
 
-A game that moves its own cameras spawns `Camera`s without `MainCamera`, and
-the director drives none of them.
+A plain `Camera` without `MainCamera`, as in the first example, is never
+driven by the director, whatever virtual cameras exist.
 
 ### Split screen
 
@@ -614,7 +638,7 @@ on the entity with the `AnimationPlayer`. Its
 
 `NavigationGizmosPlugin`, from the `concerto-navigation-gizmos` crate, draws
 the nav graph, the route each agent is following, and each loaded navmesh; see
-[Navigation](07-physics-animation-gameplay.md#drawing-the-graph).
+[Navigation](08-physics-gameplay.md#drawing-the-graph).
 
 ## Custom materials
 
@@ -743,4 +767,4 @@ format, sample count and depth, its bind group for group 0, which of the
 camera, lighting and skeleton groups it takes, a mesh, and a range of an
 instance buffer bound at vertex slot 1.
 
-Next: [Physics, animation and gameplay](07-physics-animation-gameplay.md).
+Next: [Animation](07-animation.md).
