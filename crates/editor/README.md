@@ -649,10 +649,11 @@ steps, and drops. The crate has three parts:
   transform gizmo, and the listeners that apply each edit. `EditToolsPlugin` installs it. The half that edits and captures a
   scene needs no renderer; the viewport half is added when the recipe has one.
   In that half, `ViewportEnvironmentPlugin` mirrors the scene's environment
-  onto the editor camera: each frame it copies `Sky` and `CameraEnvironment`
-  from the scene's `MainCamera` (the one with the lowest entity index), and
-  removes each copy when that camera lacks it or the scene has no
-  `MainCamera`. It writes only when the value differs, so the viewport is lit
+  onto the editor camera: each frame it copies `Sky`, `CameraEnvironment`,
+  `Tonemapping` and `Msaa` from the scene's `MainCamera` (the one with the
+  lowest entity index), and removes each copy when that camera lacks it or
+  the scene has no `MainCamera`. Its `DepthOfField` is not copied, so what
+  you work on stays sharp; it shows in Play. It writes only when the value differs, so the viewport is lit
   and drawn as the level's camera sees it in Play, and an agent changes it
   through `add_component`, `set_property` and `remove_component` on that
   camera. A scene with no `Light` and no `Sky`, such as one holding a lone
