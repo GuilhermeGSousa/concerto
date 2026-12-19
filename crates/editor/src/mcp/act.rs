@@ -21,6 +21,7 @@ use concerto_mcp::{
     AppMcpExt, McpServe, McpTool, Needs, PendingCall, ToolCalls, ToolError, answer_unanswered,
 };
 use concerto_reflect::{Reflect, ReflectedValue, TypeRegistry, to_json};
+use concerto_render::components::camera::Camera;
 use concerto_scene::scene::Scene;
 use glam::Vec3;
 use schemars::JsonSchema;
@@ -123,14 +124,14 @@ pub struct Select {
     pub entity: Option<String>,
 }
 
-/// Moves the editor camera to show an entity and its children, selecting it, or the whole scene when no entity is given.
+/// Moves the editor camera to show an entity and its children, selecting it, or the whole scene when no entity is given, and puts the default lens back.
 #[derive(Deserialize, JsonSchema)]
 pub struct Frame {
     /// The entity to frame, such as 42v3, as scene_tree shows it.
     pub entity: Option<String>,
 }
 
-/// Places the editor camera at a position, facing a point or turned by yaw and pitch, and answers the pose it took.
+/// Places the editor camera at a position, facing a point or turned by yaw and pitch, through a lens when one is given, and answers the pose it took.
 #[derive(Deserialize, JsonSchema)]
 pub struct SetCamera {
     /// Where the camera goes, as [x, y, z] in metres.
@@ -141,6 +142,8 @@ pub struct SetCamera {
     pub yaw: Option<f32>,
     /// Radians up from level, kept within ±1.55. Give it with yaw, or look_at instead.
     pub pitch: Option<f32>,
+    /// The lens: the vertical field of view in radians, from 0.01 to 3. Without it the lens stays as it is; frame puts the default, 0.785, back.
+    pub fovy: Option<f32>,
 }
 
 #[derive(Component)]
@@ -925,14 +928,23 @@ impl SetCamera {
             .chain(self.look_at.iter().flatten())
             .chain(&self.yaw)
             .chain(&self.pitch)
+            .chain(&self.fovy)
             .all(|number| number.is_finite());
         if !finite {
             return Err(invalid_pose(
-                "position, look_at, yaw and pitch must be finite numbers within f32's range, about ±3.4e38.",
+                "position, look_at, yaw, pitch and fovy must be finite numbers within f32's range, about ±3.4e38.",
             ));
         }
+        let lens = FlyCamera::MIN_FOVY..=FlyCamera::MAX_FOVY;
+        if self.fovy.is_some_and(|fovy| !lens.contains(&fovy)) {
+            return Err(invalid_pose(&format!(
+                "fovy is the vertical field of view in radians; give a number from {} to {}.",
+                FlyCamera::MIN_FOVY,
+                FlyCamera::MAX_FOVY
+            )));
+        }
         let position = Vec3::from_array(self.position);
-        match (self.look_at, self.yaw, self.pitch) {
+        let pose = match (self.look_at, self.yaw, self.pitch) {
             (Some(target), None, None) => {
                 SetCameraPose::looking_at(position, Vec3::from_array(target)).ok_or_else(|| {
                     invalid_pose("look_at is the camera's own position; give a point away from it.")
@@ -942,11 +954,16 @@ impl SetCamera {
                 position,
                 yaw,
                 pitch,
+                fovy: None,
             }),
             _ => Err(invalid_pose(
                 "Give either look_at, or yaw and pitch together, but not both.",
             )),
-        }
+        }?;
+        Ok(SetCameraPose {
+            fovy: self.fovy,
+            ..pose
+        })
     }
 }
 
@@ -983,9 +1000,10 @@ impl FlyCamera {
         let [x, y, z] = self.position.to_array().map(shown);
         let [fx, fy, fz] = self.forward().to_array().map(shown);
         format!(
-            "Camera at ({x:.3}, {y:.3}, {z:.3}), yaw {:.3}, pitch {:.3}, looking along ({fx:.3}, {fy:.3}, {fz:.3}).",
+            "Camera at ({x:.3}, {y:.3}, {z:.3}), yaw {:.3}, pitch {:.3}, fovy {:.3}, looking along ({fx:.3}, {fy:.3}, {fz:.3}).",
             shown(self.yaw),
-            shown(self.pitch)
+            shown(self.pitch),
+            shown(self.fovy)
         )
     }
 }
@@ -994,16 +1012,19 @@ fn answer_posed(
     waiting: Query<(Entity, &PendingCall, &AwaitingPose)>,
     fly: EditWorld<Option<Res<FlyCamera>>>,
     requests: EditWorld<Option<Res<ViewportCommands>>>,
-    cameras: EditWorld<Query<(&Transform, &GlobalTransform), With<EditorCamera>>>,
+    cameras: EditWorld<Query<(&Camera, &Transform, &GlobalTransform), With<EditorCamera>>>,
     mut cmd: CommandQueue,
 ) {
     let (Some(fly), Some(requests)) = (fly.as_deref(), requests.as_deref()) else {
         return;
     };
     let framing = requests.frame_selection || requests.frame_all;
-    let placed = cameras.iter().next().is_some_and(|(transform, drawn)| {
-        fly.placed(transform) && drawn.matrix() == transform.compute_matrix()
-    });
+    let placed = cameras
+        .iter()
+        .next()
+        .is_some_and(|(camera, transform, drawn)| {
+            fly.placed(camera, transform) && drawn.matrix() == transform.compute_matrix()
+        });
     if framing || !placed {
         return;
     }

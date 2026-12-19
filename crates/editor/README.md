@@ -214,7 +214,11 @@ addressed by its index. Ids are scene entities written as
 viewport draws, the edited scene or the game while it plays, followed by the
 camera's pose while editing; with `editor`, the whole editor, panels included,
 at its window size. A picture longer than `max_edge` pixels (1024) on either
-side is scaled down to it, keeping its shape; a smaller one keeps its size. It
+side is scaled down to it, keeping its shape; a smaller one keeps its size.
+With `path` the PNG is written to that file instead, a relative path from the
+editor's working directory, and the answer is one line with no picture,
+`wrote <path> · <width> × <height>`; a path whose folder does not exist, or
+that cannot be written, answers `invalid_arguments` and writes nothing. It
 is the last frame drawn: the viewport's picture changes only when the edit
 `App` steps. `scene_tree`, `find_entities`, `inspect` of an entity and
 `screenshot`'s viewport need an open scene. These six look.
@@ -274,10 +278,12 @@ nothing ignores `unsaved`.
 `entity` and frames it, or frames the whole scene without one. `set_camera`
 places the camera at `position`, `[x, y, z]`, facing the point `look_at`, or
 turned by `yaw` and `pitch` given together: radians, where yaw 0 faces -Z and a
-positive yaw turns left, and pitch is up from level, kept within ±1.55. Giving
-both forms, neither, a `look_at` at the position, or a number that is not
+positive yaw turns left, and pitch is up from level, kept within ±1.55. `fovy`
+sets the lens, the vertical field of view in radians, from 0.01 to 3; without
+it the lens stays as it is, and `frame` puts the default, 0.785, back. Giving
+both forms, neither, a `look_at` at the position, a `fovy` outside its range, or a number that is not
 finite in an `f32` (beyond about ±3.4e38) answers `invalid_arguments`. `frame` and `set_camera` answer the camera's pose, its
-position, yaw, pitch and the direction it looks along, once the edit `App` has
+position, yaw, pitch, lens and the direction it looks along, once the edit `App` has
 stepped and the camera shows it; the edit `App` steps only while the viewport
 shows the scene. While a game plays both answer `refused`, since the game has
 no editor camera. All three need an open scene.
@@ -673,7 +679,8 @@ steps, and drops. The crate has three parts:
   transform gizmo, and the listeners that apply each edit. `EditToolsPlugin` installs it. The half that edits and captures a
   scene needs no renderer; the viewport half is added when the recipe has one.
   In that half, `ViewportEnvironmentPlugin` mirrors the scene's environment
-  onto the editor camera: each frame it copies `Sky` and `CameraEnvironment`
+  onto the editor camera: each frame it copies `Sky`, `CameraEnvironment`,
+  `Exposure`, `AutoExposure`, `Bloom` and `ScreenSpaceAmbientOcclusion`
   from the scene's `MainCamera` (the one with the lowest entity index), and
   removes each copy when that camera lacks it or the scene has no
   `MainCamera`. It writes only when the value differs, so the viewport is lit
@@ -1283,7 +1290,8 @@ drawn for the selection.
 Right-drag looks around;
 WASD and Q/E move while looking, Shift boosts speed, middle-drag pans, and the
 wheel dollies or adjusts flight speed while looking. F frames the selection;
-Shift-F frames the scene.
+Shift-F frames the scene. Framing puts the default lens back when `set_camera`
+changed it.
 
 ## Placing assets
 

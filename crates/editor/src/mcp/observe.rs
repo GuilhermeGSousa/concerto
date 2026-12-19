@@ -112,7 +112,7 @@ pub struct Inspect {
     pub components: Option<Vec<String>>,
 }
 
-/// A PNG of the viewport, the scene being edited or the game playing, with the camera's pose while editing; or of the whole editor, panels included.
+/// A PNG of the viewport, the scene being edited or the game playing, with the camera's pose while editing; or of the whole editor, panels included. With path the PNG is written to a file and the answer is one line.
 #[derive(Deserialize, JsonSchema)]
 pub struct Screenshot {
     /// What to picture: viewport or editor.
@@ -120,6 +120,8 @@ pub struct Screenshot {
     /// The longest edge of the PNG in pixels; a larger picture is scaled down to it, a smaller one is kept.
     #[serde(default = "one_thousand_twenty_four")]
     pub max_edge: u32,
+    /// A file to write the PNG to instead of answering it, in a folder that exists; a relative path is taken from the editor's working directory. The answer is then `wrote <path> · <width> × <height>`, with no picture.
+    pub path: Option<String>,
 }
 
 /// What `screenshot` pictures.
@@ -1124,7 +1126,7 @@ fn screenshot_editor(
     for (arguments, reply) in calls.read() {
         if arguments.target == ScreenshotTarget::Editor {
             let drawn = host.as_deref().and_then(|host| host.0.get());
-            answer_picture(reply, &gpu, drawn, arguments.max_edge, "");
+            answer_picture(reply, &gpu, drawn, &arguments, "");
         }
     }
 }
@@ -1145,7 +1147,7 @@ fn screenshot_viewport(
     for (arguments, reply) in calls.read() {
         if arguments.target == ScreenshotTarget::Viewport {
             let drawn = target.picture().get();
-            answer_picture(reply, &gpu, drawn, arguments.max_edge, &pose);
+            answer_picture(reply, &gpu, drawn, &arguments, &pose);
         }
     }
 }
@@ -1154,10 +1156,10 @@ fn answer_picture(
     reply: &Reply,
     gpu: &Gpu,
     drawn: Option<RenderTexture>,
-    max_edge: u32,
+    shot: &Screenshot,
     text: &str,
 ) {
-    if max_edge == 0 {
+    if shot.max_edge == 0 {
         reply.err(ToolError::new(
             "invalid_arguments",
             "max_edge is the PNG's longest edge in pixels; give 1 or more.",
@@ -1171,13 +1173,30 @@ fn answer_picture(
         ));
         return;
     };
-    let picture = fitted(gpu.read_texture(drawn.texture()), max_edge);
+    let picture = fitted(gpu.read_texture(drawn.texture()), shot.max_edge);
     let mut png = std::io::Cursor::new(Vec::new());
-    match picture.write_to(&mut png, ImageFormat::Png) {
-        Ok(()) => reply.ok_image(png.get_ref(), text),
-        Err(error) => reply.err(ToolError::new(
+    if let Err(error) = picture.write_to(&mut png, ImageFormat::Png) {
+        reply.err(ToolError::new(
             "internal",
             format!("The picture did not encode as PNG: {error}"),
+        ));
+        return;
+    }
+    let Some(path) = &shot.path else {
+        reply.ok_image(png.get_ref(), text);
+        return;
+    };
+    match std::fs::write(path, png.get_ref()) {
+        Ok(()) => reply.ok(format!(
+            "wrote {path} · {} × {}",
+            picture.width(),
+            picture.height()
+        )),
+        Err(error) => reply.err(ToolError::new(
+            "invalid_arguments",
+            format!(
+                "The picture was not written to {path}: {error}. Give a path in a folder that exists and can be written to."
+            ),
         )),
     }
 }

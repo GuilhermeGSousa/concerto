@@ -1,4 +1,4 @@
-//! The editor camera shows the scene's main camera's sky and environment, lights a scene that has no light, and draws unlit on request.
+//! The editor camera shows the scene's main camera's sky, environment and look, lights a scene that has no light, and draws unlit on request.
 use concerto_app::{App, Plugin, edit_time::AtEditTime, schedule_groups::Update};
 use concerto_color::Color;
 use concerto_director::MainCamera;
@@ -7,9 +7,12 @@ use concerto_ecs::{
     command::CommandQueue,
     signal::{On, Signal},
 };
-use concerto_render::components::{
-    Light,
-    camera_environment::{CameraEnvironment, UnlitView},
+use concerto_render::{
+    AutoExposure, Bloom, Exposure, ScreenSpaceAmbientOcclusion,
+    components::{
+        Light,
+        camera_environment::{CameraEnvironment, UnlitView},
+    },
 };
 use concerto_skybox::Sky;
 
@@ -18,7 +21,7 @@ use crate::tools::camera::{EditorCamera, EditorHelper};
 /// The ambient light the viewport gives a scene with no light and no sky, so a lone prop or character shows.
 pub const UNLIT_SCENE_AMBIENT: f32 = 1.0;
 
-/// Copies the scene's `MainCamera`'s `Sky` and `CameraEnvironment` onto the editor camera, so the viewport lights and draws the scene as it will play.
+/// Copies the scene's `MainCamera`'s `Sky`, `CameraEnvironment`, [`Exposure`], [`AutoExposure`], [`Bloom`] and [`ScreenSpaceAmbientOcclusion`] onto the editor camera, so the viewport lights and draws the scene as it will play.
 ///
 /// A scene with no light and no sky gets a bright ambient light instead, and [`ViewportShading`] draws it unlit.
 pub struct ViewportEnvironmentPlugin;
@@ -62,6 +65,13 @@ fn bright_environment(source: Option<&CameraEnvironment>) -> CameraEnvironment {
         ))
 }
 
+type Look<'a> = (
+    Option<&'a Exposure>,
+    Option<&'a AutoExposure>,
+    Option<&'a Bloom>,
+    Option<&'a ScreenSpaceAmbientOcclusion>,
+);
+
 pub(crate) fn mirror_scene_environment(
     editor: Query<
         (
@@ -69,11 +79,12 @@ pub(crate) fn mirror_scene_environment(
             Option<&Sky>,
             Option<&CameraEnvironment>,
             Option<&UnlitView>,
+            Look,
         ),
         With<EditorCamera>,
     >,
     main_cameras: Query<
-        (Entity, Option<&Sky>, Option<&CameraEnvironment>),
+        (Entity, Option<&Sky>, Option<&CameraEnvironment>, Look),
         (With<MainCamera>, Without<EditorHelper>),
     >,
     lights: Query<Entity, (With<Light>, Without<EditorHelper>)>,
@@ -83,17 +94,24 @@ pub(crate) fn mirror_scene_environment(
     let source = main_cameras
         .iter()
         .min_by_key(|(entity, ..)| entity.index());
-    let sky_source = source.and_then(|(_, sky, _)| sky);
-    let environment_source = source.and_then(|(_, _, environment)| environment);
+    let sky_source = source.and_then(|(_, sky, ..)| sky);
+    let environment_source = source.and_then(|(_, _, environment, _)| environment);
+    let (exposure, auto_exposure, bloom, occlusion) =
+        source.map(|(.., look)| look).unwrap_or_default();
     let lit = sky_source.is_some() || lights.iter().next().is_some();
     let environment = if lit {
         environment_source.copied()
     } else {
         Some(bright_environment(environment_source))
     };
-    for (camera, sky, current, unlit) in editor.iter() {
+    for (camera, sky, current, unlit, look) in editor.iter() {
+        let (shown_exposure, shown_auto_exposure, shown_bloom, shown_occlusion) = look;
         mirror(&mut cmd, camera, sky, sky_source);
         mirror(&mut cmd, camera, current, environment.as_ref());
+        mirror(&mut cmd, camera, shown_exposure, exposure);
+        mirror(&mut cmd, camera, shown_auto_exposure, auto_exposure);
+        mirror(&mut cmd, camera, shown_bloom, bloom);
+        mirror(&mut cmd, camera, shown_occlusion, occlusion);
         match (shading.unlit, unlit.is_some()) {
             (true, false) => cmd.insert(UnlitView, camera),
             (false, true) => cmd.remove::<UnlitView>(camera),
@@ -128,7 +146,7 @@ mod tests {
     use concerto_ecs::{Component, Entity};
     use concerto_reflect::PropertyPath;
     use concerto_render::{
-        ExclusiveCamera,
+        AutoExposure, Bloom, ExclusiveCamera, Exposure, ScreenSpaceAmbientOcclusion,
         components::{
             Light,
             camera::Camera,
@@ -168,7 +186,25 @@ mod tests {
         };
         let second_sky = Sky::default().with_night_color(Color::rgba(0.5, 0.0, 0.0, 1.0));
         world.spawn((Camera::default(), second_sky.clone()));
-        let first = world.spawn((MainCamera, Sky::default(), environment));
+        let exposure = Exposure::new(1.5);
+        let auto_exposure = AutoExposure::default().with_speed(0.5);
+        let bloom = Bloom {
+            intensity: 0.4,
+            threshold: 1.0,
+        };
+        let occlusion = ScreenSpaceAmbientOcclusion {
+            radius: 0.25,
+            intensity: 0.5,
+        };
+        let first = world.spawn((
+            MainCamera,
+            Sky::default(),
+            environment,
+            exposure,
+            auto_exposure,
+            bloom,
+            occlusion,
+        ));
         let second = world.spawn((MainCamera, second_sky.clone()));
 
         for _ in 0..3 {
@@ -176,6 +212,10 @@ mod tests {
         }
         assert_eq!(held::<Sky>(&mut app, editor), Some(Sky::default()));
         assert_eq!(held(&mut app, editor), Some(environment));
+        assert_eq!(held(&mut app, editor), Some(exposure));
+        assert_eq!(held(&mut app, editor), Some(auto_exposure));
+        assert_eq!(held(&mut app, editor), Some(bloom));
+        assert_eq!(held(&mut app, editor), Some(occlusion));
 
         let night = Color::rgba(0.1, 0.2, 0.3, 1.0);
         app.main_mut().world_mut().trigger(SetValue {
@@ -200,6 +240,10 @@ mod tests {
         assert_eq!(held::<CameraEnvironment>(&mut app, editor), None);
         remove(&mut app, first, TypeId::of::<MainCamera>());
         assert_eq!(held(&mut app, editor), Some(second_sky));
+        assert_eq!(held::<Exposure>(&mut app, editor), None);
+        assert_eq!(held::<AutoExposure>(&mut app, editor), None);
+        assert_eq!(held::<Bloom>(&mut app, editor), None);
+        assert_eq!(held::<ScreenSpaceAmbientOcclusion>(&mut app, editor), None);
         remove(&mut app, second, TypeId::of::<MainCamera>());
         assert_eq!(held::<Sky>(&mut app, editor), None);
         assert_eq!(

@@ -370,6 +370,9 @@ struct CameraAt {}
 struct DrawnCameraAt {}
 
 #[derive(Deserialize, JsonSchema)]
+struct DrawnLens {}
+
+#[derive(Deserialize, JsonSchema)]
 struct ExtensionState {}
 
 #[derive(Resource)]
@@ -495,6 +498,13 @@ fn drawn_camera_at(
     for (_, reply) in calls.read() {
         let x = cameras.iter().next().map(|global| global.translation().x);
         reply.ok(format!("{:.2}", x.unwrap_or(f32::NAN)));
+    }
+}
+
+fn drawn_lens(mut calls: ToolCalls<DrawnLens>, cameras: EditWorld<Query<&Camera>>) {
+    for (_, reply) in calls.read() {
+        let fovy = cameras.iter().next().map(|camera| camera.fovy);
+        reply.ok(format!("{:.3}", fovy.unwrap_or(f32::NAN)));
     }
 }
 
@@ -748,6 +758,10 @@ where
                 .add_tool::<DrawnCameraAt, _>(
                     McpTool::read_only("drawn_camera_at").needs(Needs::Scene),
                     drawn_camera_at,
+                )
+                .add_tool::<DrawnLens, _>(
+                    McpTool::read_only("drawn_lens").needs(Needs::Scene),
+                    drawn_lens,
                 )
                 .add_tool::<WantsProject, _>(
                     McpTool::read_only("wants_project").needs(Needs::Project),
@@ -2116,6 +2130,11 @@ struct Poses {
     turned: String,
     at: String,
     facing: String,
+    narrowed: String,
+    narrow: String,
+    kept: String,
+    reframed: String,
+    wide: String,
     invalid: Vec<Value>,
     unmoved: String,
 }
@@ -2154,11 +2173,28 @@ fn frame_and_set_camera_answer_the_pose_once_the_camera_shows_it() {
             json!({ "position": [0.0, 0.0, 0.0], "look_at": [-1.0, std::f32::consts::SQRT_2, -1.0] }),
         )
         .await;
+        let narrowed = ok_with(
+            &client,
+            "set_camera",
+            json!({ "position": [0.0, 0.0, 0.0], "look_at": [-1.0, std::f32::consts::SQRT_2, -1.0], "fovy": 0.3 }),
+        )
+        .await;
+        let narrow = ok(&client, "drawn_lens").await;
+        let kept = ok_with(
+            &client,
+            "set_camera",
+            json!({ "position": [0.0, 0.0, 0.0], "yaw": 0.0, "pitch": 0.0 }),
+        )
+        .await;
+        let reframed = ok(&client, "frame").await;
+        let wide = ok(&client, "drawn_lens").await;
         let mut invalid = Vec::new();
         for arguments in [
             json!({ "position": [0.0, 0.0, 0.0], "look_at": [0.0, 0.0, -1.0], "yaw": 0.0, "pitch": 0.0 }),
             json!({ "position": [0.0, 0.0, 0.0] }),
             json!({ "position": [1e39, 0.0, 0.0], "yaw": 0.0, "pitch": 0.0 }),
+            json!({ "position": [5.0, 0.0, 0.0], "yaw": 0.0, "pitch": 0.0, "fovy": 0.0 }),
+            json!({ "position": [5.0, 0.0, 0.0], "yaw": 0.0, "pitch": 0.0, "fovy": 3.5 }),
         ] {
             invalid.push(error_with(&client, "set_camera", arguments).await);
         }
@@ -2176,6 +2212,11 @@ fn frame_and_set_camera_answer_the_pose_once_the_camera_shows_it() {
             turned,
             at,
             facing,
+            narrowed,
+            narrow,
+            kept,
+            reframed,
+            wide,
             invalid,
             unmoved,
         }
@@ -2195,6 +2236,11 @@ fn frame_and_set_camera_answer_the_pose_once_the_camera_shows_it() {
         turned,
         at,
         facing,
+        narrowed,
+        narrow,
+        kept,
+        reframed,
+        wide,
         invalid,
         unmoved,
     } = served.result;
@@ -2202,7 +2248,7 @@ fn frame_and_set_camera_answer_the_pose_once_the_camera_shows_it() {
         assert_eq!(error["code"], "no_scene", "{error}");
     }
     assert_eq!(before, "0.00");
-    let level = "yaw 0.000, pitch -0.150, looking along (0.000, -0.149, -0.989).";
+    let level = "yaw 0.000, pitch -0.150, fovy 0.785, looking along (0.000, -0.149, -0.989).";
     assert!(
         framed.starts_with(&format!("Framed {sword} Sword. Camera at (9.500, ")),
         "{framed}"
@@ -2218,13 +2264,24 @@ fn frame_and_set_camera_answer_the_pose_once_the_camera_shows_it() {
     assert_eq!(on_all, ["0.00", "0.00"]);
     assert_eq!(
         turned,
-        "Camera at (1.000, 2.000, 3.000), yaw 0.500, pitch 0.250, looking along (-0.465, 0.247, -0.850)."
+        "Camera at (1.000, 2.000, 3.000), yaw 0.500, pitch 0.250, fovy 0.785, looking along (-0.465, 0.247, -0.850)."
     );
     assert_eq!(at, "1.00");
     assert_eq!(
         facing,
-        "Camera at (0.000, 0.000, 0.000), yaw 0.785, pitch 0.785, looking along (-0.500, 0.707, -0.500)."
+        "Camera at (0.000, 0.000, 0.000), yaw 0.785, pitch 0.785, fovy 0.785, looking along (-0.500, 0.707, -0.500)."
     );
+    assert_eq!(
+        narrowed,
+        "Camera at (0.000, 0.000, 0.000), yaw 0.785, pitch 0.785, fovy 0.300, looking along (-0.500, 0.707, -0.500)."
+    );
+    assert_eq!(narrow, "0.300", "the camera shows the lens once answered");
+    assert_eq!(
+        kept,
+        "Camera at (0.000, 0.000, 0.000), yaw 0.000, pitch 0.000, fovy 0.300, looking along (0.000, 0.000, -1.000)."
+    );
+    assert!(reframed.contains(", fovy 0.785, "), "{reframed}");
+    assert_eq!(wide, "0.785", "framing puts the default lens back");
     for error in &invalid {
         assert_eq!(error["code"], "invalid_arguments", "{error}");
     }
@@ -2260,12 +2317,18 @@ struct Shots {
     status: String,
     viewport: CallToolResult,
     small_viewport: CallToolResult,
+    written: CallToolResult,
+    nowhere: Value,
 }
 
 #[test]
 fn screenshot_answers_the_viewport_and_the_whole_editor_as_png() {
     let fixture = Fixture::new();
     let log = Log::default();
+    let shots = tempfile::tempdir().unwrap();
+    let file = shots.path().join("viewport.png");
+    let missing = shots.path().join("missing").join("editor.png");
+    let paths = [file.clone(), missing.clone()];
     let Some(served) = serve(&fixture, &log, |client| async move {
         close_the_project_scene(&client).await;
         let editor = call_with(&client, "screenshot", json!({ "target": "editor" })).await;
@@ -2285,6 +2348,19 @@ fn screenshot_answers_the_viewport_and_the_whole_editor_as_png() {
             json!({ "target": "viewport", "max_edge": 64 }),
         )
         .await;
+        let [file, missing] = paths;
+        let written = call_with(
+            &client,
+            "screenshot",
+            json!({ "target": "viewport", "max_edge": 64, "path": file }),
+        )
+        .await;
+        let nowhere = error_with(
+            &client,
+            "screenshot",
+            json!({ "target": "editor", "path": missing }),
+        )
+        .await;
         client.cancel().await.unwrap();
         Shots {
             editor,
@@ -2293,6 +2369,8 @@ fn screenshot_answers_the_viewport_and_the_whole_editor_as_png() {
             status,
             viewport,
             small_viewport,
+            written,
+            nowhere,
         }
     }) else {
         return;
@@ -2305,6 +2383,8 @@ fn screenshot_answers_the_viewport_and_the_whole_editor_as_png() {
         status,
         viewport,
         small_viewport,
+        written,
+        nowhere,
     } = served.result;
     let whole = picture_of(&editor);
     assert_eq!(whole.dimensions(), SIZE);
@@ -2333,6 +2413,26 @@ fn screenshot_answers_the_viewport_and_the_whole_editor_as_png() {
         (shown.0.min(shown.1) * 64 + longest / 2) / longest,
         "{small:?} from {shown:?}"
     );
+
+    assert_eq!(written.is_error, Some(false), "{written:?}");
+    assert!(
+        written
+            .content
+            .iter()
+            .all(|block| block.as_image().is_none()),
+        "{written:?}"
+    );
+    assert_eq!(
+        text(&written),
+        format!("wrote {} · {} × {}", file.display(), small.0, small.1)
+    );
+    let kept =
+        image::load_from_memory_with_format(&std::fs::read(&file).unwrap(), ImageFormat::Png)
+            .unwrap()
+            .to_rgba8();
+    assert_eq!(kept.dimensions(), small);
+    assert_eq!(nowhere["code"], "invalid_arguments", "{nowhere}");
+    assert!(!missing.exists());
 }
 
 fn tree_id(tree: &str, name: &str) -> String {

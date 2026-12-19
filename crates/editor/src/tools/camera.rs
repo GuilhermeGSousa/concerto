@@ -10,6 +10,7 @@ use concerto_ecs::{
     Component, Entity, IntoSystemConfig, Query, Res, ResMut, Resource,
     command::CommandQueue,
     events::event_reader::EventReader,
+    query::change_detection::Mut,
     signal::{On, Signal},
 };
 use concerto_foundation::{
@@ -65,6 +66,9 @@ pub struct FlyCamera {
     pub pitch: f32,
     /// Metres per second, adjusted by the wheel while looking around.
     pub speed: f32,
+    /// The lens: the vertical field of view in radians, kept within [`MIN_FOVY`](Self::MIN_FOVY)
+    /// and [`MAX_FOVY`](Self::MAX_FOVY). Framing puts the default back.
+    pub fovy: f32,
     looking: bool,
     panning: bool,
 }
@@ -76,6 +80,7 @@ impl Default for FlyCamera {
             yaw: 0.0,
             pitch: -0.15,
             speed: 6.0,
+            fovy: Camera::default().fovy,
             looking: false,
             panning: false,
         }
@@ -83,6 +88,11 @@ impl Default for FlyCamera {
 }
 
 impl FlyCamera {
+    /// The narrowest lens the camera takes, in radians.
+    pub const MIN_FOVY: f32 = 0.01;
+    /// The widest lens the camera takes, in radians.
+    pub const MAX_FOVY: f32 = 3.0;
+
     /// Whether the pointer is currently steering the camera.
     pub(crate) fn navigating(&self) -> bool {
         self.looking || self.panning
@@ -96,8 +106,10 @@ impl FlyCamera {
         self.rotation() * -Vec3::Z
     }
 
-    pub(crate) fn placed(&self, transform: &Transform) -> bool {
-        transform.translation == self.position && transform.rotation == self.rotation()
+    pub(crate) fn placed(&self, camera: &Camera, transform: &Transform) -> bool {
+        camera.fovy == self.fovy
+            && transform.translation == self.position
+            && transform.rotation == self.rotation()
     }
 }
 
@@ -169,17 +181,18 @@ pub(crate) fn fill_pointer_from_window(
     }
 }
 
-/// Moves the camera to show the selected entity and its descendants.
+/// Moves the camera to show the selected entity and its descendants, through the default lens.
 pub struct FrameSelection;
 
 impl Signal for FrameSelection {}
 
-/// Moves the camera to show the whole scene.
+/// Moves the camera to show the whole scene, through the default lens.
 pub struct FrameAll;
 
 impl Signal for FrameAll {}
 
-/// Places the camera at `position`, turned by `yaw` and `pitch` as [`FlyCamera`] holds them.
+/// Places the camera at `position`, turned by `yaw` and `pitch` as [`FlyCamera`] holds them, and
+/// changes its lens when `fovy` is given.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SetCameraPose {
     /// Where the camera goes.
@@ -188,12 +201,16 @@ pub struct SetCameraPose {
     pub yaw: f32,
     /// Radians up from level, kept within what a look can reach.
     pub pitch: f32,
+    /// The vertical field of view in radians, kept within [`FlyCamera::MIN_FOVY`] and
+    /// [`FlyCamera::MAX_FOVY`]; `None` keeps the lens as it is.
+    pub fovy: Option<f32>,
 }
 
 impl Signal for SetCameraPose {}
 
 impl SetCameraPose {
-    /// The pose at `position` that faces `target`, or `None` when they are the same point.
+    /// The pose at `position` that faces `target` through the lens as it is, or `None` when they
+    /// are the same point.
     pub fn looking_at(position: Vec3, target: Vec3) -> Option<Self> {
         let direction = (target - position).try_normalize()?;
         let yaw = if Vec2::new(direction.x, direction.z).length() > 1e-6 {
@@ -205,6 +222,7 @@ impl SetCameraPose {
             position,
             yaw,
             pitch: direction.y.clamp(-1.0, 1.0).asin(),
+            fovy: None,
         })
     }
 }
@@ -214,6 +232,9 @@ fn set_camera_pose(on: On<SetCameraPose>, mut fly: ResMut<FlyCamera>) {
     fly.position = pose.position;
     fly.yaw = pose.yaw;
     fly.pitch = pose.pitch.clamp(-MAX_PITCH, MAX_PITCH);
+    if let Some(fovy) = pose.fovy {
+        fly.fovy = fovy.clamp(FlyCamera::MIN_FOVY, FlyCamera::MAX_FOVY);
+    }
 }
 
 fn frame_selection(_: On<FrameSelection>, mut commands: ResMut<ViewportCommands>) {
@@ -235,6 +256,7 @@ fn spawn_editor_camera(cmd: &mut CommandQueue, fly: &FlyCamera) {
     let camera = cmd.spawn((
         Camera {
             aspect: 4.0 / 3.0,
+            fovy: fly.fovy,
             clear_color: SKY,
             ..Default::default()
         },
@@ -269,6 +291,12 @@ impl FlyCamera {
         transform.translation = self.position;
         transform.rotation = self.rotation();
     }
+
+    fn apply_lens(&self, camera: &mut Mut<Camera>) {
+        if camera.fovy != self.fovy {
+            camera.fovy = self.fovy;
+        }
+    }
 }
 
 fn navigate(
@@ -276,7 +304,7 @@ fn navigate(
     time: Res<Time>,
     mut window: ResMut<Window>,
     pointer: Res<ViewportPointer>,
-    mut cameras: Query<(&EditorCamera, &mut Transform)>,
+    mut cameras: Query<(&EditorCamera, &mut Camera, &mut Transform)>,
     mut fly: ResMut<FlyCamera>,
 ) {
     if input.is_mouse_button_just_pressed(MouseButton::Right) && pointer.over {
@@ -311,8 +339,9 @@ fn navigate(
         fly.position += movement;
     }
 
-    for (_, mut transform) in cameras.iter_mut() {
+    for (_, mut camera, mut transform) in cameras.iter_mut() {
         fly.apply_fly_transform(&mut transform);
+        fly.apply_lens(&mut camera);
     }
 }
 
@@ -367,6 +396,7 @@ fn frame_requested_bounds(
     mut commands: ResMut<ViewportCommands>,
     mut fly: ResMut<FlyCamera>,
 ) {
+    let requested = commands.frame_all || commands.frame_selection;
     let bounds = if commands.frame_all {
         scene_bounds(&bounded, None)
     } else if commands.frame_selection {
@@ -380,16 +410,18 @@ fn frame_requested_bounds(
     commands.frame_selection = false;
     commands.frame_all = false;
 
+    if !requested {
+        return;
+    }
+    fly.fovy = FlyCamera::default().fovy;
+    for (_, mut camera, _) in cameras.iter_mut() {
+        fly.apply_lens(&mut camera);
+    }
     let Some(bounds) = bounds else {
         return;
     };
     let radius = bounds.extent().length().max(0.02) * 0.5;
-    let fovy = cameras
-        .iter_mut()
-        .next()
-        .map(|(_, camera, _)| camera.fovy)
-        .unwrap_or(0.78);
-    let distance = (radius / (fovy * 0.5).tan() * 1.25).clamp(0.02, 100_000.0);
+    let distance = (radius / (fly.fovy * 0.5).tan() * 1.25).clamp(0.02, 100_000.0);
     fly.position = bounds.center() - fly.forward() * distance;
     for (_, mut camera, mut transform) in cameras.iter_mut() {
         fly.apply_fly_transform(&mut transform);
