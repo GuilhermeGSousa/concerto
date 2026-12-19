@@ -11,6 +11,7 @@ use crate::tools::{
     links::{OpenLinks, ShowLinkedNodes},
     scene::SceneRoot,
     selection::{Select, Selection},
+    shapes::{BlockoutShape, PlaceShape},
 };
 use crate::tree_items::{OrderItems, despawn_outermost, order_items};
 use concerto_app::{
@@ -34,9 +35,10 @@ use concerto_ecs::{
     signal::{
         On,
         lifecycle::{Add, Remove},
-        listener::{GlobalListener, IntoListener},
+        listener::{GlobalListener, IntoListener, Listener},
     },
 };
+use concerto_foundation::transform::GlobalTransform;
 use concerto_mesh::MeshComponent;
 use concerto_render::components::{camera::Camera, light::Light};
 use concerto_scene::link::{LinkedNode, SceneLink};
@@ -57,6 +59,7 @@ use concerto_ui::{
 };
 use concerto_window::input::MouseButton;
 use concerto_window::input::actions::{ActionFired, ActionMap};
+use glam::Vec3;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
@@ -335,6 +338,26 @@ pub fn spawn_panel(cmd: &mut CommandQueue, parent: Entity, theme: &UITheme) {
                 entry.add_child(theme.label(label).font_size(12.5).color(color).no_wrap());
             },
         );
+        if item == RowMenuItem::AddChild {
+            for shape in [BlockoutShape::Box, BlockoutShape::Cylinder] {
+                menu.add_child_with(
+                    theme
+                        .pressable()
+                        .row()
+                        .padding(UIRect::axes(6.0, 8.0))
+                        .on_click(add_shape(shape)),
+                    |mut entry| {
+                        entry.add_child(
+                            theme
+                                .label(format!("Add {}", shape.name().to_lowercase()))
+                                .font_size(12.5)
+                                .color(theme.text)
+                                .no_wrap(),
+                        );
+                    },
+                );
+            }
+        }
     }
 }
 
@@ -470,6 +493,27 @@ fn press_row_menu_item(
         }
         panel.open = false;
     }
+}
+
+fn add_shape(shape: BlockoutShape) -> Listener<UIClick> {
+    (move |on: On<UIClick>,
+           mut menus: Query<(&RowMenu, &mut UIAnchoredPanel)>,
+           placed: EditWorld<Query<&GlobalTransform>>,
+           mut scene: EditWorldSignals| {
+        if on.signal().button != MouseButton::Left {
+            return;
+        }
+        for (menu, mut panel) in menus.iter_mut() {
+            if let Some(row) = menu.scene_target.filter(|_| panel.open) {
+                let position = placed
+                    .get_entity(row)
+                    .map_or(Vec3::ZERO, GlobalTransform::translation);
+                scene.trigger(PlaceShape::new(shape, Vec3::ONE, position).with_parent(row));
+            }
+            panel.open = false;
+        }
+    })
+    .into_listener()
 }
 
 fn entity_shortcuts(

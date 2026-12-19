@@ -32,6 +32,7 @@ pub mod project;
 mod property;
 mod run;
 pub mod scene;
+pub mod shapes;
 pub mod shell;
 pub mod tabs;
 pub mod timeline;
@@ -109,6 +110,7 @@ impl Plugin for EditorPlugin {
         });
         app.register_plugin(inspected_asset::InspectedAssetPlugin);
         app.register_plugin(placement::AssetPlacementPlugin);
+        app.register_plugin(shapes::ShapePlacementPlugin);
         app.register_plugin(links::LinksPlugin);
         app.register_plugin(timeline::TimelinePlugin);
         app.register_plugin(concerto_ui::graph_canvas::GraphCanvasPlugin);

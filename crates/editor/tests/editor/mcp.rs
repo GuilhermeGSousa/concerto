@@ -12,6 +12,8 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use concerto_app::{
     App,
     edit_time::AtEditTime,
+    main_schedule::MainSchedulePlugin,
+    plugins::{AssetManagerPlugin, TimePlugin, TransformPlugin},
     schedule_groups::{FixedUpdate, LateUpdate, Startup, Update},
 };
 use concerto_ecs::{
@@ -54,18 +56,24 @@ use concerto_mcp::{AppMcpExt, McpTool, Needs, ToolCalls, host::run_with};
 use concerto_mesh::{Aabb, shapes};
 use concerto_reflect::{Reflect, ReflectDefault, ReflectInternal};
 use concerto_render::{
+    ShapesPlugin,
     assets::texture::{Compression, MaxSize, Texture, TextureSettings},
     components::{camera::Camera, light::Light},
     gpu::Gpu,
+    plugin::RenderPlugin,
 };
 use concerto_scene::{
     link::{LinkedNode, SceneLinkSpawned},
     node_id::NodeId,
+    plugin::ScenePlugin,
     scene::{LinkChange, Scene, SceneLinkData, SceneNode},
 };
 use concerto_ui::theme::UITheme;
-use concerto_window::input::{GamepadButton, Input, KeyCode, MouseButton, PhysicalKey};
-use glam::{Vec2, Vec3};
+use concerto_window::{
+    input::{GamepadButton, Input, KeyCode, MouseButton, PhysicalKey},
+    plugin::WindowPlugin,
+};
+use glam::{Quat, Vec2, Vec3};
 use image::{ImageFormat, RgbaImage};
 use rmcp::{
     RoleClient, ServiceExt,
@@ -2956,6 +2964,347 @@ fn an_imports_scene_is_read_only_and_is_placed_in_an_authored_scene() {
     assert_eq!(guarded["code"], "save_failed", "{guarded}");
     assert!(untouched);
     assert!(reopened.contains(" triangle "), "{reopened}");
+}
+
+fn game_without_physics(app: &mut App) {
+    app.register_plugin(MainSchedulePlugin)
+        .register_plugin(AssetManagerPlugin)
+        .register_plugin(TimePlugin)
+        .register_plugin(WindowPlugin)
+        .register_plugin(TransformPlugin)
+        .register_plugin(RenderPlugin)
+        .register_plugin(ShapesPlugin)
+        .register_plugin(ScenePlugin);
+}
+
+const SHAPES: [&str; 6] = ["Box", "Floor", "Ramp", "Cylinder", "Drum", "Ghost"];
+
+struct ShapeRead {
+    id: String,
+    tree: String,
+    inspection: Value,
+}
+
+impl ShapeRead {
+    async fn of(client: &Client, tree: &str, name: &str) -> Self {
+        let id = tree_id(tree, name);
+        let inspection = ok_with(client, "inspect", json!({ "entity": id })).await;
+        Self {
+            tree: ok_with(client, "scene_tree", json!({ "root": id })).await,
+            inspection: serde_json::from_str(&inspection).unwrap(),
+            id,
+        }
+    }
+
+    fn names(&self) -> Vec<&str> {
+        self.tree
+            .lines()
+            .filter_map(|line| line.split_whitespace().nth(1))
+            .collect()
+    }
+
+    fn transform(&self) -> Transform {
+        let value = &inspected(&self.inspection, "Transform")["value"];
+        Transform::from_translation_rotation_scale(
+            vec3(&value["translation"]),
+            Quat::from_slice(&floats(&value["rotation"])),
+            vec3(&value["scale"]),
+        )
+    }
+
+    fn mesh(&self) -> &Value {
+        &inspected(&self.inspection, "MeshComponent")["value"]["handle"]
+    }
+
+    fn carries(&self, component: &str) -> bool {
+        component_names(&self.inspection).contains(&component)
+    }
+}
+
+fn floats(value: &Value) -> Vec<f32> {
+    value
+        .as_array()
+        .unwrap_or_else(|| panic!("{value} is not a list"))
+        .iter()
+        .map(|number| number.as_f64().unwrap() as f32)
+        .collect()
+}
+
+fn vec3(value: &Value) -> Vec3 {
+    Vec3::from_slice(&floats(value))
+}
+
+fn assert_close(found: Vec3, expected: Vec3, what: &str) {
+    assert!(
+        (found - expected).length() < 1e-3,
+        "{what}: {found:?} is not {expected:?}"
+    );
+}
+
+struct PlacedShapes {
+    shapes: Vec<ShapeRead>,
+    cylinder_mesh: ShapeRead,
+    cylinder_path: String,
+}
+
+impl PlacedShapes {
+    async fn read(client: &Client) -> Self {
+        let tree = ok(client, "scene_tree").await;
+        let mut shapes = Vec::new();
+        for name in SHAPES {
+            shapes.push(ShapeRead::of(client, &tree, name).await);
+        }
+        Self {
+            cylinder_mesh: ShapeRead::of(client, &shapes[3].tree, "Mesh").await,
+            cylinder_path: ok_with(client, "find_entities", json!({ "name": "Cylinder" })).await,
+            shapes,
+        }
+    }
+
+    fn check(&self, when: &str) {
+        let [boxed, floor, ramp, cylinder, drum, ghost] = self.shapes.as_slice() else {
+            panic!("{when}: {} shapes were read", self.shapes.len());
+        };
+        let cube = shapes::CUBE.simple_hex();
+        let half = |shape: &ShapeRead| {
+            vec3(&inspected(&shape.inspection, "BoxCollider")["value"]["half_extents"])
+        };
+        let unit = Vec3::splat(0.5);
+
+        let placed = boxed.transform();
+        assert_close(placed.translation, Vec3::new(2.0, 1.5, 0.0), when);
+        assert_close(placed.scale, Vec3::new(4.0, 3.0, 0.3), when);
+        assert_eq!(boxed.mesh(), cube.as_str(), "{when}");
+        assert_close(half(boxed), unit, when);
+        assert_eq!(boxed.names(), ["Box"], "{when}: a box is one entity");
+
+        let placed = floor.transform();
+        assert_close(
+            placed.translation,
+            Vec3::new(0.0, -0.05, 0.0),
+            &format!("{when}: a plane's top is at its position"),
+        );
+        assert_close(placed.scale, Vec3::new(10.0, 0.1, 8.0), when);
+        assert_eq!(floor.mesh(), cube.as_str(), "{when}");
+        assert_close(half(floor), unit, when);
+
+        let placed = ramp.transform();
+        let matrix = placed.compute_matrix();
+        assert_close(
+            matrix.transform_point3(Vec3::new(0.0, 0.5, 0.5)),
+            Vec3::new(3.0, 1.0, -2.0),
+            &format!("{when}: a ramp's top starts at its position's height"),
+        );
+        assert_close(
+            matrix.transform_point3(Vec3::new(0.0, 0.5, -0.5)),
+            Vec3::new(-1.0, 4.0, -2.0),
+            &format!("{when}: a ramp's top ends a rise higher and a run further"),
+        );
+        assert_close(
+            placed.scale,
+            Vec3::new(2.0, 0.1, 5.0),
+            &format!("{when}: a ramp is as long as its slope"),
+        );
+        assert_eq!(ramp.mesh(), cube.as_str(), "{when}");
+        assert_close(half(ramp), unit, when);
+
+        let placed = cylinder.transform();
+        assert!(
+            self.cylinder_path
+                .contains("content/level.gasset > Rig > Cylinder"),
+            "{when}: {}",
+            self.cylinder_path
+        );
+        assert_close(
+            placed.translation,
+            Vec3::new(5.0, 1.5, -5.0),
+            &format!("{when}: a position is in world space"),
+        );
+        assert_close(placed.scale, Vec3::ONE, when);
+        assert_eq!(cylinder.names(), ["Cylinder", "Mesh"], "{when}");
+        assert!(!cylinder.carries("MeshComponent"), "{when}");
+        let capsule = &inspected(&cylinder.inspection, "CapsuleCollider")["value"];
+        assert_eq!(capsule["radius"], 0.5, "{when}");
+        assert_eq!(capsule["half_height"], 1.0, "{when}");
+        let held = self.cylinder_mesh.transform();
+        assert_close(held.translation, Vec3::ZERO, when);
+        assert_close(held.scale, Vec3::new(1.0, 3.0, 1.0), when);
+        assert_eq!(
+            self.cylinder_mesh.mesh(),
+            shapes::CYLINDER.simple_hex().as_str(),
+            "{when}"
+        );
+        assert!(!self.cylinder_mesh.carries("CapsuleCollider"), "{when}");
+
+        let placed = drum.transform();
+        assert_close(placed.translation, Vec3::new(-6.0, 0.5, 0.0), when);
+        assert_close(
+            half(drum),
+            Vec3::new(2.0, 0.5, 2.0),
+            &format!("{when}: a cylinder wider than tall takes a box of half its size"),
+        );
+        assert!(!drum.carries("CapsuleCollider"), "{when}");
+
+        assert_eq!(ghost.mesh(), cube.as_str(), "{when}");
+        assert!(!ghost.carries("BoxCollider"), "{when}");
+    }
+}
+
+struct WithoutPhysics {
+    answer: String,
+    tree: String,
+}
+
+struct ShapeScenario {
+    answers: Vec<String>,
+    errors: Vec<Value>,
+    placed: PlacedShapes,
+    saved: String,
+    reopened: PlacedShapes,
+}
+
+#[test]
+fn place_shape_builds_each_shape_at_its_size_with_its_collider_and_a_save_keeps_them() {
+    let fixture = Fixture::new();
+    let log = Log::default();
+    let Some(served) = serve(&fixture, &log, |client| async move {
+        open(&client).await;
+        let ids: Value = serde_json::from_str(&ok(&client, "ids").await).unwrap();
+        let rig = scene_id(&ids, "Rig");
+        ok_with(
+            &client,
+            "set_property",
+            json!({ "entity": rig, "component": "Transform", "path": "translation", "value": [0.0, 0.0, 10.0] }),
+        )
+        .await;
+        let mut answers = Vec::new();
+        for arguments in [
+            json!({ "shape": "box", "size": [4.0, 3.0, 0.3], "position": [2.0, 0.0, 0.0] }),
+            json!({ "shape": "plane", "size": [10.0, 0.0, 8.0], "position": [0.0, 0.0, 0.0], "name": "Floor" }),
+            json!({
+                "shape": "ramp",
+                "size": [2.0, 3.0, 4.0],
+                "position": [1.0, 1.0, -2.0],
+                "yaw": std::f32::consts::FRAC_PI_2,
+            }),
+            json!({ "shape": "cylinder", "size": [1.0, 3.0, 1.0], "position": [5.0, 0.0, 5.0], "parent": rig }),
+            json!({ "shape": "cylinder", "size": [4.0, 1.0, 4.0], "position": [-6.0, 0.0, 0.0], "name": "Drum" }),
+            json!({
+                "shape": "box",
+                "size": [1.0, 1.0, 1.0],
+                "position": [0.0, 2.0, 0.0],
+                "name": "Ghost",
+                "collider": false,
+            }),
+        ] {
+            answers.push(ok_with(&client, "place_shape", arguments).await);
+        }
+        let mut errors = Vec::new();
+        for arguments in [
+            json!({ "shape": "box", "size": [1.0, 0.0, 1.0], "position": [0.0, 0.0, 0.0] }),
+            json!({ "shape": "cylinder", "size": [1.0, 2.0, 3.0], "position": [0.0, 0.0, 0.0] }),
+            json!({ "shape": "box", "size": [1.0, 1.0, 1.0], "position": [0.0, 0.0, 0.0], "parent": "999999v1" }),
+        ] {
+            errors.push(error_with(&client, "place_shape", arguments).await);
+        }
+        let placed = PlacedShapes::read(&client).await;
+        until(&client, "status", |status| status.contains("unsaved")).await;
+        let document = document_id(&ok(&client, "status").await);
+        let saved = ok(&client, "save").await;
+        ok_with(&client, "close_document", json!({ "document": document })).await;
+        ok_with(
+            &client,
+            "open_asset",
+            json!({ "asset": "content/level.gasset" }),
+        )
+        .await;
+        let reopened = PlacedShapes::read(&client).await;
+        client.cancel().await.unwrap();
+        ShapeScenario {
+            answers,
+            errors,
+            placed,
+            saved,
+            reopened,
+        }
+    }) else {
+        return;
+    };
+
+    let ShapeScenario {
+        answers,
+        errors,
+        placed,
+        saved,
+        reopened,
+    } = served.result;
+    let id = |index: usize| placed.shapes[index].id.as_str();
+    assert_eq!(
+        answers,
+        [
+            format!(
+                "placed Box as entity {} · 4 × 3 × 0.3 m · BoxCollider",
+                id(0)
+            ),
+            format!(
+                "placed Floor as entity {} · 10 × 0.1 × 8 m · BoxCollider",
+                id(1)
+            ),
+            format!(
+                "placed Ramp as entity {} · 2 × 3 × 4 m · BoxCollider",
+                id(2)
+            ),
+            format!(
+                "placed Cylinder as entity {} · 1 × 3 × 1 m · CapsuleCollider",
+                id(3)
+            ),
+            format!(
+                "placed Drum as entity {} · 4 × 1 × 4 m · BoxCollider",
+                id(4)
+            ),
+            format!(
+                "placed Ghost as entity {} · 1 × 1 × 1 m · no collider",
+                id(5)
+            ),
+        ]
+    );
+    assert_eq!(errors[0]["code"], "invalid_arguments", "{}", errors[0]);
+    assert_eq!(errors[1]["code"], "invalid_arguments", "{}", errors[1]);
+    assert_eq!(errors[2]["code"], "unknown_entity", "{}", errors[2]);
+    placed.check("placed");
+    assert_eq!(saved, "Saved content/level.gasset.");
+    reopened.check("saved and opened again");
+
+    let bare = Fixture::new();
+    let Some(served) = serve_with(
+        &bare,
+        &log,
+        game_without_physics,
+        |_| {},
+        |client| async move {
+            open(&client).await;
+            let answer = ok_with(
+                &client,
+                "place_shape",
+                json!({ "shape": "box", "size": [1.0, 1.0, 1.0], "position": [0.0, 0.0, 0.0] }),
+            )
+            .await;
+            let tree = ok(&client, "scene_tree").await;
+            client.cancel().await.unwrap();
+            WithoutPhysics { answer, tree }
+        },
+    ) else {
+        return;
+    };
+    let WithoutPhysics { answer, tree } = served.result;
+    let id = tree_id(&tree, "Box");
+    assert_eq!(
+        answer,
+        format!(
+            "placed Box as entity {id} · 1 × 1 × 1 m · no collider: the scene's App has not registered BoxCollider"
+        )
+    );
+    assert!(!components(&tree, &id).contains(&"BoxCollider"), "{tree}");
 }
 
 const PROPS: &str = "content/props.gasset";

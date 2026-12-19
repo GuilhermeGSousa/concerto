@@ -323,6 +323,26 @@ be placed, which names the kinds that can, a load that fails, a game that
 is playing, and a scene that is the open one or links it, directly or through
 its links' scenes, which answers `a scene cannot link itself`, answer `refused`
 (see [Placing assets](#placing-assets)).
+`place_shape` adds a greybox shape, a built-in mesh sized by its transform:
+`shape` is `box`, `plane`, `ramp` or `cylinder`, `size` is `[x, y, z]` in
+metres, and `position` is the bottom centre of the shape in world space. A
+`box` reads `size` as width, height, depth. A `plane` reads width and depth
+and ignores `y`: it is a floor 0.1 m thick whose top is at `position`. A
+`ramp` reads width, rise, run: a slab 0.1 m thick, as long as the slope, whose
+top climbs from `position`'s height by the rise over the run, toward -Z before
+the yaw. A `cylinder` reads diameter, height, diameter. `yaw` turns the shape
+about world up in radians, as `set_camera` reads it, `name` names the entity
+in place of `Box`, `Plane`, `Ramp` or `Cylinder`, `parent` is a group to put it
+under in place of the scene root, and `collider: false` leaves the collider
+out. It selects the entity and answers
+`placed Box as entity 42v3 · 4 × 3 × 0.3 m · BoxCollider`: the name, the id,
+the size the shape takes and the collider it got. That is `· no collider` when
+the call asked for none, and `· no collider: the scene's App has not
+registered BoxCollider` when the recipe has no physics, in which case the shape
+is placed without one. A `size` whose components are not all positive, the
+`y` of a plane aside, and a cylinder whose `x` and `z` differ answer
+`invalid_arguments`; a game that is playing, and a recipe without
+`ShapesPlugin`, answer `refused` (see [Shapes](#shapes)).
 A scene's links show in `scene_tree` collapsed, as `id name [link → <scene address>] (1 change)` or `(<n> changes)`,
 followed by ` — waiting` while its scene loads or ` — refused: <reason>` when
 it was refused, and
@@ -1144,7 +1164,8 @@ a click in the viewport selects an entity, the hierarchy expands its ancestors
 and scrolls its row into view, also for an entity created that frame. The title
 counts every listed entity, collapsed and hidden ones included, and the footer
 reads "Loading…" while a scene loads.
-Right-click a row to add a child, duplicate, rename, or delete it;
+Right-click a row to add a child, a 1 m box or a 1 m cylinder under it, or to
+duplicate, rename, or delete it;
 the `+` in the panel header adds a child to the selection, or to the scene when
 nothing is selected. Delete removes the selected entity and its descendants,
 Ctrl+D duplicates it beside itself, and F2 edits its name in the field at the
@@ -1169,7 +1190,9 @@ is a `PropertyRefusal`, `Undecodable` for a JSON value that does not decode and
 `ComponentEdited { edit, result }`; and `AssetPlaced { request, result }`, which
 carries the `PlaceAsset` it answers, so whoever triggered one knows its outcome
 from another placement of the same asset, and whose
-result is the entity that `PlaceAsset` made. A refused edit's result is the text its
+result is the entity that `PlaceAsset` made; and `ShapePlaced { request, result }`,
+which carries its `PlaceShape` the same way, and whose result is the entity, the
+size the shape takes and the collider it got. A refused edit's result is the text its
 `SceneStatus` carries, so a refused property or component edit also shows in
 Chatter. `SetValue { entity, component, path, value }` writes a JSON value, in
 the shape `inspect` reports, into the field at `path` of a component, or into
@@ -1307,6 +1330,47 @@ which sees only the cursor moving over the picture and the release. The gizmo
 starts a drag only on a press and picking selects only on a release that
 follows a press on the picture, so the drop moves and selects nothing but the
 entity it places; a gizmo handle may highlight under the dragged label.
+
+### Shapes
+
+`ShapePlacementPlugin` (`shapes.rs`) places greybox shapes, which need no asset
+file: a shape is one of the engine's built-in meshes, `shapes::CUBE` or
+`shapes::CYLINDER`, sized by its entity's transform, so nothing keeps a mesh, a
+size and a collider in step. The signal is `PlaceShape { shape, size, position,
+yaw, name, parent, collider }` of the scene tools (`tools/shapes.rs`), built
+with `PlaceShape::new(shape, size, position)` and its `with_yaw`, `with_name`,
+`with_parent` and `with_collider`; its outcome is `Hosted<ShapePlaced>`, which
+the plugin forwards. The `place_shape` tool triggers it and answers when the
+`ShapePlaced` that carries its request arrives, and the hierarchy's **Add box**
+and **Add cylinder** trigger it for a 1 m shape under the row, at the row's
+position.
+
+| `BlockoutShape` | `size` | What is placed |
+| --- | --- | --- |
+| `Box` | width, height, depth | One entity: the cube scaled to `size`, with a `BoxCollider` of half extents 0.5, which the scale sizes. |
+| `Plane` | width, ignored, depth | A box 0.1 m thick whose top is at `position`. |
+| `Ramp` | width, rise, run | A box 0.1 m thick, as long as the slope, pitched so its top climbs from `position`'s height by the rise over the run, along the shape's forward. |
+| `Cylinder` | diameter, height, diameter | An unscaled entity at the cylinder's middle with a `CapsuleCollider` of that diameter and height, and a child named Mesh that holds the cylinder scaled to `size`. A cylinder wider than it is tall takes a `BoxCollider` of half its size instead. |
+
+`position` is the bottom centre of the shape in world space, for a ramp the
+centre of its footprint at the low end's height, and `yaw` turns the shape
+about world up as `FlyCamera::yaw` reads it; under a `parent` that is moved,
+turned or scaled evenly the shape still lands there. A shape's scale is its
+size, so its children would take that scale: `parent` is a group, and a shape
+is not one. The cylinder is two entities because a capsule cannot take the
+mesh's scale. A click in the viewport selects the child, which holds the mesh,
+and moving that leaves the collider behind, so move the parent, from the
+hierarchy.
+
+The editor does not depend on `concerto-physics`: the collider is added by its
+short name, `BoxCollider` or `CapsuleCollider`, through the edit `App`'s type
+registry, as `add_component` adds one, and its fields `half_extents`, `radius`
+and `half_height` are written by name. `PlacedShape::collider` says what
+happened: `ShapeCollider::Added`, `NotAsked`, or `Unregistered` when the
+recipe registered no such component, in which case the shape is placed without
+one. A recipe without `ShapesPlugin`, which `DefaultPlugins` brings, has no
+built-in meshes, and the placement is refused. A shape has no material, so it
+draws grey.
 
 ## Custom property editors
 

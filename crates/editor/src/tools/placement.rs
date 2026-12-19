@@ -292,7 +292,7 @@ fn spawn(world: &mut World, placement: &Placement) -> anyhow::Result<Entity> {
     Ok(entity)
 }
 
-fn world_matrix(world: &World, entity: Entity) -> Mat4 {
+pub(crate) fn world_matrix(world: &World, entity: Entity) -> Mat4 {
     let mut matrix = Mat4::IDENTITY;
     let mut current = Some(entity);
     while let Some(entity) = current {

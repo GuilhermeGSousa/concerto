@@ -10,6 +10,7 @@ pub mod picking;
 pub mod placement;
 pub mod scene;
 pub mod selection;
+pub mod shapes;
 
 use concerto_app::{App, Plugin};
 use concerto_ecs::{component::name::Name, entity::hierarchy::Children};
@@ -52,6 +53,7 @@ pub(crate) fn build_core(app: &mut App) {
     edits::build(app);
     links::build_tools(app);
     placement::build(app);
+    shapes::build(app);
     component_gizmos::build(app);
 }
 
