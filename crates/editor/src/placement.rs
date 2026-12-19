@@ -166,9 +166,9 @@ pub struct PlaceAssetArgs {
     pub parent: Option<String>,
     /// Where the entity goes, [x, y, z] in world space; the parent's origin without one.
     pub position: Option<[f32; 3]>,
-    /// Radians around world up, as set_camera reads it: a positive yaw turns left. 0 without one.
+    /// Radians around world up, in world space, as set_camera reads it: a positive yaw turns left. Without one the entity is turned as its parent is.
     pub yaw: Option<f32>,
-    /// The entity's scale on every axis in world space, a positive number; 1, the asset's own size, without one.
+    /// The entity's scale on every axis in world space, a positive number; 1 is the asset's own size. Without one the entity is sized as its parent is.
     pub scale: Option<f32>,
     /// Several entities of the asset in one call, 1 to 256 entries of {position, yaw, scale}. Give it in place of position, yaw and scale.
     pub placements: Option<Vec<AssetPlacement>>,
@@ -179,9 +179,9 @@ pub struct PlaceAssetArgs {
 pub struct AssetPlacement {
     /// Where the entity goes, [x, y, z] in world space.
     pub position: [f32; 3],
-    /// Radians around world up, as set_camera reads it: a positive yaw turns left. 0 without one.
+    /// Radians around world up, in world space, as set_camera reads it: a positive yaw turns left. Without one the entity is turned as its parent is.
     pub yaw: Option<f32>,
-    /// The entity's scale on every axis in world space, a positive number; 1, the asset's own size, without one.
+    /// The entity's scale on every axis in world space, a positive number; 1 is the asset's own size. Without one the entity is sized as its parent is.
     pub scale: Option<f32>,
 }
 
@@ -235,15 +235,17 @@ impl PlaceAssetArgs {
             }
             None => PlaceAt::Origin,
         };
-        let yaw = yaw.unwrap_or(0.0);
-        if !yaw.is_finite() {
+        if yaw.is_some_and(|yaw| !yaw.is_finite()) {
             return Err(
-                "yaw needs a finite number of radians; 0 leaves the asset unturned.".into(),
+                "yaw needs a finite number of radians; 0 leaves the asset unturned in world space, and leaving yaw out turns it as its parent is."
+                    .into(),
             );
         }
-        let scale = scale.unwrap_or(1.0);
-        if !(scale.is_finite() && scale > 0.0) {
-            return Err("scale needs a positive finite number; 1 is the asset's own size.".into());
+        if scale.is_some_and(|scale| !(scale.is_finite() && scale > 0.0)) {
+            return Err(
+                "scale needs a positive finite number; 1 is the asset's own size in world space, and leaving scale out sizes it as its parent is."
+                    .into(),
+            );
         }
         Ok(PlaceAsset {
             asset,
@@ -454,6 +456,8 @@ mod tests {
     const PICTURE: Vec2 = Vec2::new(640.0, 480.0);
     const PICTURE_AT: Vec2 = Vec2::new(300.0, 40.0);
     const EYE: Vec3 = Vec3::new(0.0, 2.0, 6.0);
+    const ANCHOR_YAW: f32 = std::f32::consts::FRAC_PI_2;
+    const ANCHOR_SCALE: f32 = 2.0;
 
     fn picture_camera() -> Camera {
         Camera {
@@ -504,9 +508,10 @@ mod tests {
         ));
         let anchor = world.spawn((
             Name::new("anchor"),
-            Transform::from_translation_rotation(
+            Transform::from_translation_rotation_scale(
                 Vec3::new(10.0, 0.0, 0.0),
-                Quat::from_rotation_y(std::f32::consts::FRAC_PI_2),
+                Quat::from_rotation_y(ANCHOR_YAW),
+                Vec3::splat(ANCHOR_SCALE),
             ),
             GlobalTransform::new(Mat4::IDENTITY),
         ));
@@ -748,6 +753,8 @@ mod tests {
                         { "position": [0.0, 0.0, 10.0] },
                         { "position": [0.0, 0.0, 10.0] },
                         { "position": [2.0, 0.0, 10.0], "yaw": -1.0, "scale": 0.5 },
+                        { "position": [4.0, 0.0, 10.0], "yaw": 0.5 },
+                        { "position": [6.0, 0.0, 10.0], "scale": 0.5 },
                     ],
                 })),
                 place(json!({
@@ -844,16 +851,33 @@ mod tests {
             .lines()
             .map(|line| placed_by(line, "pair"))
             .collect();
-        assert_eq!(row.len(), 3, "{}", answers[9].text);
+        assert_eq!(row.len(), 5, "{}", answers[9].text);
         assert_ne!(row[0], row[1], "two entries alike are two entities");
-        assert!(shows(row[0], 1.0, 0.0, Vec3::new(0.0, 0.0, 10.0)));
-        assert!(shows(row[1], 1.0, 0.0, Vec3::new(0.0, 0.0, 10.0)));
+        for inheriting in [crated, hung, row[0], row[1]] {
+            let local = world
+                .get_component_for_entity::<Transform>(inheriting)
+                .unwrap();
+            assert!(
+                local.rotation.abs_diff_eq(Quat::IDENTITY, 1e-4)
+                    && local.scale.abs_diff_eq(Vec3::ONE, 1e-4),
+                "with no yaw and no scale the entity keeps its parent's: {:?} {:?}",
+                local.rotation,
+                local.scale
+            );
+        }
+        let along = Vec3::new(0.0, 0.0, 10.0);
+        assert!(shows(row[0], ANCHOR_SCALE, ANCHOR_YAW, along));
+        assert!(shows(row[1], ANCHOR_SCALE, ANCHOR_YAW, along));
         assert!(shows(row[2], 0.5, -1.0, Vec3::new(2.0, 0.0, 10.0)));
+        assert!(shows(row[3], ANCHOR_SCALE, 0.5, Vec3::new(4.0, 0.0, 10.0)));
+        assert!(shows(row[4], 0.5, ANCHOR_YAW, Vec3::new(6.0, 0.0, 10.0)));
         assert_eq!(
             world
                 .get_component_for_entity::<Children>(anchor)
                 .map(|children| children.iter().copied().collect::<Vec<_>>()),
-            Some(vec![crated, hung, turned, row[0], row[1], row[2]])
+            Some(vec![
+                crated, hung, turned, row[0], row[1], row[2], row[3], row[4]
+            ])
         );
         assert!(!answers[10].failed, "{}", answers[10].text);
         let refusals: Vec<&str> = answers[10].text.lines().collect();

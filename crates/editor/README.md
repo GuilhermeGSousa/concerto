@@ -348,10 +348,13 @@ level without one, and answers `Created <id> Entity in <parent>.`.
 for an import's scene the source's, as a child of `parent` or of the
 scene root, at `position`, `[x, y, z]` in world space, or at the parent's
 origin without one, and selects it. `yaw` turns it about world up in radians,
-as `set_camera` reads it, and `scale` is one positive number for every axis;
-without them the entity is unturned and at the asset's own size. All three are
-in world space: under a parent that is turned or scaled the entity's
-`Transform` is what shows it so. It answers `placed <name> as entity <id>`
+as `set_camera` reads it, and `scale` is one positive number for every axis.
+`position`, `yaw` and `scale` are in world space when given: under a parent
+that is turned or scaled the entity's `Transform` is what shows it so. An
+omitted `yaw` leaves the entity turned as its parent is, and an omitted
+`scale` leaves it sized as its parent is, each whatever the other says; under
+the scene root that is unturned and at the asset's own size. It answers
+`placed <name> as entity <id>`
 once the asset has loaded and the entity exists. `placements` places several
 entities of the asset in one call: a list of 1 to 256 entries
 `{position, yaw, scale}`, where `position` is required and the other two are
@@ -1256,12 +1259,16 @@ the recipe registered with `register_placeable_asset`: named as the Asset
 Browser shows the asset, under `parent` or the scene root, at `PlaceAt::Position`, a point in
 world space, at `PlaceAt::Origin`, the parent's origin, or at `PlaceAt::Pointer`, a point of the viewport in logical
 pixels, which lands on the scene mesh under it, else on the y = 0 plane within
-200 m, else 10 m along the ray. `yaw` turns the entity about world up in
-radians and `scale` scales it on every axis, both in world space as the point
-is: the entity's `Transform` is that placement seen from its parent, so a
-turned or scaled parent does not turn or scale what is placed under it.
-`PlaceAsset::new(asset)` places at the scene root's origin, unturned and at the
-asset's own size, and `with_parent`, `with_at`, `with_yaw` and `with_scale`
+200 m, else 10 m along the ray. `yaw` and `scale` are each an `Option`. A
+`yaw` that is given turns the entity about world up in radians and a `scale`
+that is given scales it on every axis, both in world space as the point is:
+the entity's `Transform` is that placement seen from its parent, so a turned
+or scaled parent does not turn or scale what is placed under it. A `yaw` of
+`None` leaves the entity's own rotation at identity and a `scale` of `None`
+its own scale at one, so it is turned or sized as its parent is; the two are
+independent.
+`PlaceAsset::new(asset)` places at the scene root's origin with neither, and
+`with_parent`, `with_at`, `with_yaw` and `with_scale`
 change one of those. The entity is spawned and selected once the
 asset has loaded, so its `AssetPlaced` can come frames later; a load that
 fails or is cancelled ends it with an error and spawns nothing. It is refused
@@ -1359,7 +1366,11 @@ Placing is the `PlaceAsset` signal of the scene tools, described under
 [Saving](#saving) with the other edit signals, and its outcome is
 `Hosted<AssetPlaced>`. The `place_asset` tool triggers it with
 `PlaceAt::Position`, or with `PlaceAt::Origin`, the parent's origin, when the
-call gives no position, and with the call's `yaw` and `scale`, or 0 and 1. It
+call gives no position, and with the call's `yaw` and `scale`, each `None`
+when the call leaves it out. `position`, `yaw` and `scale` are world-space
+when given; a `yaw` of `None` gives the entity no rotation of its own and a
+`scale` of `None` no scale of its own, so it is turned or sized as its parent
+is. It
 answers when the `AssetPlaced` that carries the
 request it triggered arrives; another placement of the same asset ending in the
 meantime does not answer the call. With `placements` it triggers one
@@ -1381,7 +1392,7 @@ asset. While the front document's game is starting or playing no tile is a
 drag source. Every `ViewportRegion` is a `DropTarget<AssetDrag>`: a drop
 triggers `PlaceAsset` under the scene root with `PlaceAt::Pointer`, the drop
 position less the region's laid-out top-left corner, both in logical pixels,
-unturned and at the asset's own size.
+with no yaw and no scale.
 The entity lands where `PlaceAt::Pointer` says, is selected, and a refusal
 shows in Chatter as any refused edit does. With no scene as the edit target the
 drop does nothing. The drop and `place_asset` trigger the same signal, so an

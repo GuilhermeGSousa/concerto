@@ -47,8 +47,10 @@ const LOAD_CANCELLED: &str = "the asset's load was cancelled; place it again";
 
 /// Places `asset` in the open scene as a new entity under `parent`, or under the scene root.
 ///
-/// Trigger it; [`AssetPlaced`] says how it ended, once the asset has loaded. Where it goes, its
-/// yaw and its scale say how the entity sits in world space, whatever its parent's transform.
+/// Trigger it; [`AssetPlaced`] says how it ended, once the asset has loaded. Where it goes, and
+/// a yaw or a scale that is given, say how the entity sits in world space, whatever its parent's
+/// transform; without a yaw the entity is turned as its parent is, and without a scale it is
+/// sized as its parent is.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlaceAsset {
     /// The asset to place, of a kind the recipe registered as placeable.
@@ -57,23 +59,23 @@ pub struct PlaceAsset {
     pub parent: Option<Entity>,
     /// Where the new entity goes.
     pub at: PlaceAt,
-    /// The turn about world up in radians, as `FlyCamera::yaw` reads it: positive turns left.
-    pub yaw: f32,
-    /// The entity's scale on every axis, in world space.
-    pub scale: f32,
+    /// The turn about world up in radians, as `FlyCamera::yaw` reads it: positive turns left. `None` leaves the entity turned as its parent is.
+    pub yaw: Option<f32>,
+    /// The entity's scale on every axis, in world space. `None` leaves the entity at its parent's scale.
+    pub scale: Option<f32>,
 }
 
 impl Signal for PlaceAsset {}
 
 impl PlaceAsset {
-    /// `asset` at the scene root's origin: under the root, unturned, at the asset's own size.
+    /// `asset` at the scene root's origin: under the root, turned and sized as the root is.
     pub fn new(asset: AssetId) -> Self {
         Self {
             asset,
             parent: None,
             at: PlaceAt::Origin,
-            yaw: 0.0,
-            scale: 1.0,
+            yaw: None,
+            scale: None,
         }
     }
 
@@ -89,16 +91,32 @@ impl PlaceAsset {
         self
     }
 
-    /// Turns the entity by `yaw` radians about world up.
+    /// Turns the entity by `yaw` radians about world up, whatever its parent's turn.
     pub fn with_yaw(mut self, yaw: f32) -> Self {
-        self.yaw = yaw;
+        self.yaw = Some(yaw);
         self
     }
 
-    /// Scales the entity by `scale` on every axis.
+    /// Scales the entity by `scale` on every axis in world space, whatever its parent's scale.
     pub fn with_scale(mut self, scale: f32) -> Self {
-        self.scale = scale;
+        self.scale = Some(scale);
         self
+    }
+
+    fn local(&self, world: &World, parent: Entity, position: Vec3) -> Transform {
+        let placed = Mat4::from_scale_rotation_translation(
+            Vec3::splat(self.scale.unwrap_or(1.0)),
+            Quat::from_rotation_y(self.yaw.unwrap_or(0.0)),
+            position,
+        );
+        let mut local = local_transform(world, parent, placed);
+        if self.yaw.is_none() {
+            local.rotation = Quat::IDENTITY;
+        }
+        if self.scale.is_none() {
+            local.scale = Vec3::ONE;
+        }
+        local
     }
 }
 
@@ -317,14 +335,11 @@ fn spawn(world: &mut World, placement: &Placement) -> anyhow::Result<Entity> {
     scene_root(world)?;
     refuse_linking_the_root(world, placement.request.asset)?;
     new_parent(world, Some(placement.parent))?;
-    let placed = Mat4::from_scale_rotation_translation(
-        Vec3::splat(placement.request.scale),
-        Quat::from_rotation_y(placement.request.yaw),
-        placement.position,
-    );
     let entity = world.spawn((
         Name::new(placement.name.clone()),
-        local_transform(world, placement.parent, placed),
+        placement
+            .request
+            .local(world, placement.parent, placement.position),
         SyncWithRenderWorld,
         SceneNodeId(NodeId::fresh()),
     ));
