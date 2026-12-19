@@ -266,7 +266,9 @@ if nothing had been unsaved. A save that fails answers `save_failed` with the
 editor's message, and the documents keep their changes. A call that would lose
 nothing ignores `unsaved`.
 `select` selects `entity`, or clears the selection without one. `frame` selects
-`entity` and frames it, or frames the whole scene without one. `set_camera`
+`entity` and frames it, or frames the whole scene without one: everything under
+the scene root while editing, and every top-level entity while a game plays,
+never the editor's grid, camera or gizmos. `set_camera`
 places the camera at `position`, `[x, y, z]`, facing the point `look_at`, or
 turned by `yaw` and `pitch` given together: radians, where yaw 0 faces -Z and a
 positive yaw turns left, and pitch is up from level, kept within ±1.55. Giving
