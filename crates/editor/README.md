@@ -362,12 +362,37 @@ as above. It takes the place of `position`, `yaw` and `scale`, while `parent`
 applies to every entry. The call answers once every entry has ended, one line
 each in the order given, `placed <name> as entity <id>` or
 `refused: <reason>`; a refused entry does not stop the others, and the last
-entity placed is the one selected. An address that names nothing
+entity placed is the one selected. `drop: true` rests the asset's lowest
+point on the first mesh of the scene straight below `position`: the cast is
+against the render meshes, so the surface needs no collider, and it starts at
+`position`, which is given above the surface. The entity keeps its `x` and
+`z`, its turn and its scale. With `placements` it applies to every entry, and
+the cast ignores every entity of the call, so no entry lands on another.
+`fit_to` names an entity to fit the asset into, a greybox box for one. The
+asset and the entity are measured along the entity's own axes, so an entity
+that is turned or pitched is as roomy as the same one unturned. The asset
+takes the entity's rotation and the largest scale, the same on every axis, at
+which its bounds stay inside the entity's, and its bottom centre is put on
+the entity's; the entity is not changed, and what the call places under it is
+not measured with it. The answer adds a line,
+`fit scale 0.84 · fills 100% × 87% × 96% of 0.50 × 3.00 × 0.50 m`: the scale
+in world space, how much of the entity's size the asset fills on each of its
+axes, and that size. A call with `drop` or `fit_to` answers later than one
+without: once the asset's link has spawned, links inside it included, and
+every mesh under it has its bounds. An asset with no mesh, a link that is
+refused, a drop with nothing below, and an entity to fit into that has no
+mesh or no size on an axis the asset has one on answer `refused`, and the
+entity the call made is removed. An entry still loading or still waiting for
+its bounds 30 seconds into the call, which is what a mesh that failed to load
+looks like, is given up the same way: it answers `refused` and leaves no
+entity. An address that names nothing
 answers `unknown_asset`; an id the project does not have, a kind that cannot
 be placed, which names the kinds that can, a load that fails, a game that
 is playing, and a scene that is the open one or links it, directly or through
 its links' scenes, which answers `a scene cannot link itself`, answer `refused`.
-`placements` together with `position`, `yaw` or `scale`, which names the pair,
+`placements` together with `position`, `yaw` or `scale`, and `fit_to`
+together with `position`, `yaw`, `scale`, `drop` or `placements`, each of
+which names the pair, `drop` with neither a `position` nor `placements`,
 a list that is empty or longer than 256, a `scale` that is not a positive
 number and a `yaw` or a `position` that is not finite answer
 `invalid_arguments`, and nothing is placed
@@ -1237,10 +1262,11 @@ edit signal: `EntityEdited { edit, result }`, whose result is the entity a
 create or duplicate made; `PropertyCommitted { address, result }`, whose refusal
 is a `PropertyRefusal`, `Undecodable` for a JSON value that does not decode and
 `Refused` for any other reason;
-`ComponentEdited { edit, result }`; and `AssetPlaced { request, result }`, which
+`ComponentEdited { edit, result }`; and `AssetPlaced { request, result, fit }`, which
 carries the `PlaceAsset` it answers, so whoever triggered one knows its outcome
-from another placement of the same asset, and whose
-result is the entity that `PlaceAsset` made; and `ShapePlaced { request, result }`,
+from another placement of the same asset, whose
+result is the entity that `PlaceAsset` made, and whose `fit` is the
+`FitReport { scale, filled, target_size }` of a placement with `fit_to`; and `ShapePlaced { request, result }`,
 which carries its `PlaceShape` the same way, and whose result is the entity, the
 size the shape takes and the collider it got. A refused edit's result is the text its
 `SceneStatus` carries, so a refused property or component edit also shows in
@@ -1254,7 +1280,7 @@ load through the edit `App`'s `AssetServer` as a spawned scene's do, and colors
 are their linear `[r, g, b, a]`. It refuses the scene root, an unknown path, a
 value that does not decode, and an entity or component that is not there, and
 a refused set leaves the component as it was.
-`PlaceAsset { asset, parent, at, yaw, scale }` adds an entity that uses an asset whose kind
+`PlaceAsset { asset, parent, at, yaw, scale, drop, fit_to }` adds an entity that uses an asset whose kind
 the recipe registered with `register_placeable_asset`: named as the Asset
 Browser shows the asset, under `parent` or the scene root, at `PlaceAt::Position`, a point in
 world space, at `PlaceAt::Origin`, the parent's origin, or at `PlaceAt::Pointer`, a point of the viewport in logical
@@ -1267,11 +1293,33 @@ or scaled parent does not turn or scale what is placed under it. A `yaw` of
 `None` leaves the entity's own rotation at identity and a `scale` of `None`
 its own scale at one, so it is turned or sized as its parent is; the two are
 independent.
-`PlaceAsset::new(asset)` places at the scene root's origin with neither, and
-`with_parent`, `with_at`, `with_yaw` and `with_scale`
+`drop` moves the entity straight down or up until the lowest point of its
+meshes is on the first scene mesh below where it goes, and `fit_to` fits it
+into an entity: it takes that entity's rotation, the largest scale at which
+its bounds stay inside the entity's, both measured along the entity's axes,
+and has its bottom centre put on the entity's. With `fit_to`, `at`, `yaw`,
+`scale` and `drop` are not read.
+`PlaceAsset::new(asset)` places at the scene root's origin with none of
+these, and `with_parent`, `with_at`, `with_yaw`, `with_scale`, `with_drop`
+and `with_fit_to`
 change one of those. The entity is spawned and selected once the
 asset has loaded, so its `AssetPlaced` can come frames later; a load that
-fails or is cancelled ends it with an error and spawns nothing. It is refused
+fails or is cancelled ends it with an error and spawns nothing. A placement
+with `drop` or `fit_to` ends later still: the entity is spawned with a
+private `Settling` component, and after each frame's transforms are
+propagated a system looks at every such entity. It waits while a link under
+one has not spawned or a `MeshComponent` under one has neither `Aabb` nor
+`AabbSource`, the condition `measure` answers `busy` on, and holds the others
+back meanwhile, so the entities of one list are seated together and a drop
+never lands on one of them. Then it works out each entity's seat from the
+bounds `measure` reports and the triangle test picking uses, and a listener
+sets the `Transform`, selects the entity and writes `AssetPlaced`. A link
+that is refused, an asset with no mesh, a drop with nothing below and a fit
+that cannot be measured despawn the entity and end the placement with an
+error. Nothing on the edit side gives up on a mesh that never gets its
+bounds; whoever triggered the placement does, with the crate's
+`AbandonPlacement(request)` signal, which removes the entity still waiting
+and ends the placement with an error. It is refused
 without an open scene, which is the case while the game plays, and
 `PlaceAt::Pointer` is refused without the viewport's camera. An outcome written by a signal reaches the editor a frame later, as
 any forwarded event does. An edit of a document's value does not pass through a
@@ -1377,7 +1425,14 @@ meantime does not answer the call. With `placements` it triggers one
 `PlaceAsset` per entry and answers once each has its `AssetPlaced`. An
 `AssetPlaced` answers one waiting request and no more, the first that equals
 the one it carries, so two entries alike, or two calls alike, each get the
-entity their own placement made. The plugin adds
+entity their own placement made. `drop` goes to every request of the call and
+`fit_to` to its one request, and the `FitReport` an `AssetPlaced` carries
+becomes the answer's `fit scale` line. The call's wait is its `PendingCall`'s
+30 seconds. At that deadline, in a system that runs before
+`expire_pending_calls`, each entry with no `AssetPlaced` yet is abandoned
+with `AbandonPlacement` and counted as refused, so a list answers the lines
+of the entries that were placed and `refused` for the rest in place of a
+`timeout` that names none of them. The plugin adds
 the tool in its `finish`, when the `App` has `McpPlugin`, so the editor without
 `--mcp` has the resource and no tool.
 

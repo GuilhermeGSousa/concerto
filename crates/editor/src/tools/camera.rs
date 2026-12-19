@@ -25,7 +25,7 @@ use concerto_window::{
     plugin::Window,
 };
 use concerto_world_grid::plugin::WorldGridPlugin;
-use glam::{Quat, Vec2, Vec3};
+use glam::{Mat4, Quat, Vec2, Vec3};
 use std::collections::HashSet;
 
 use crate::tools::{scene::SceneRoot, selection::Selection};
@@ -500,12 +500,20 @@ pub(crate) fn scene_bounds(
     nodes: &Query<(Entity, &Aabb, &GlobalTransform)>,
     subtree: Option<&HashSet<Entity>>,
 ) -> Option<Aabb> {
+    bounds_in(nodes, subtree, Mat4::IDENTITY)
+}
+
+pub(crate) fn bounds_in(
+    nodes: &Query<(Entity, &Aabb, &GlobalTransform)>,
+    subtree: Option<&HashSet<Entity>>,
+    from_world: Mat4,
+) -> Option<Aabb> {
     let mut result: Option<Aabb> = None;
     for (entity, bounds, transform) in nodes.iter() {
         if subtree.is_some_and(|set| !set.contains(&entity)) {
             continue;
         }
-        let bounds = bounds.transformed(transform.matrix());
+        let bounds = bounds.transformed(from_world * transform.matrix());
         result = Some(match result {
             Some(current) => Aabb {
                 min: current.min.min(bounds.min),

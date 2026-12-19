@@ -1,7 +1,7 @@
 //! Placing assets in the open scene: which kinds can be placed, the `place_asset` MCP tool, and dragging a content tile into the viewport.
 use concerto_app::{
     App, PlaceableAssets, Plugin,
-    schedule_groups::{LateUpdate, Update},
+    schedule_groups::{First, LateUpdate, Update},
 };
 use concerto_ecs::{
     Component, Entity, IntoSystemConfig, Query, Res, ResMut, Resource,
@@ -12,11 +12,15 @@ use concerto_ecs::{
     signal::{On, lifecycle::Add, listener::IntoListener},
 };
 use concerto_foundation::assets::{AssetId, registry::AssetRegistry};
-use concerto_mcp::{AppMcpExt, McpTool, Needs, PendingCall, ToolCalls, ToolError, ToolRegistry};
+use concerto_mcp::{
+    AppMcpExt, McpTool, Needs, PendingCall, ToolCalls, ToolError, ToolRegistry,
+    expire_pending_calls,
+};
 use concerto_ui::node::UILayout;
 use glam::Vec3;
 use schemars::JsonSchema;
 use serde::Deserialize;
+use std::time::Instant;
 
 use crate::{
     asset_editor::ActiveEditor,
@@ -27,7 +31,7 @@ use crate::{
     import_fold::shown_name,
     inspector::WriteRefusal,
     scene::SceneOpened,
-    tools::placement::{AssetPlaced, PlaceAsset, PlaceAt},
+    tools::placement::{AbandonPlacement, AssetPlaced, FitReport, GIVEN_UP, PlaceAsset, PlaceAt},
     viewport::ViewportRegion,
 };
 
@@ -51,7 +55,8 @@ impl Plugin for AssetPlacementPlugin {
             McpTool::new("place_asset").needs(Needs::Scene),
             place_asset,
         )
-        .add_system(LateUpdate, answer_placements);
+        .add_system(LateUpdate, answer_placements)
+        .add_system(First, refuse_late_placements.before(expire_pending_calls));
     }
 }
 
@@ -157,7 +162,7 @@ fn place_dropped_asset(
     );
 }
 
-/// Places an asset in the open scene as a new entity named as list_assets and the Asset Browser show the asset, its file's name or for an import's scene its source's, selects it, and answers `placed <name> as entity <id>`. With placements it places one entity per entry and answers one line per entry in the order given, that line or `refused: <reason>`, with the last one placed selected.
+/// Places an asset in the open scene as a new entity named as list_assets and the Asset Browser show the asset, its file's name or for an import's scene its source's, selects it, and answers `placed <name> as entity <id>`. With placements it places one entity per entry and answers one line per entry in the order given, that line or `refused: <reason>`, with the last one placed selected. With fit_to the answer adds a line, `fit scale 0.84 · fills 100% × 87% × 96% of 0.50 × 3.00 × 0.50 m`: the scale the asset got and how much of the target's size it fills along each of the target's axes. An asset dropped or fitted that has no mesh, has nothing below it, or does not get its bounds in time is refused and leaves no entity.
 #[derive(Deserialize, JsonSchema)]
 pub struct PlaceAssetArgs {
     /// The asset, by id or by content address such as content/props/crate.gasset or content/props/crate/scene.gasset#mesh/0, one list_assets marks placeable.
@@ -172,6 +177,10 @@ pub struct PlaceAssetArgs {
     pub scale: Option<f32>,
     /// Several entities of the asset in one call, 1 to 256 entries of {position, yaw, scale}. Give it in place of position, yaw and scale.
     pub placements: Option<Vec<AssetPlacement>>,
+    /// true rests the asset's lowest point on the first mesh of the scene straight below position, which needs no collider; give a position above the surface. With placements it applies to every entry, and no entry lands on another of the call.
+    pub drop: Option<bool>,
+    /// An entity to fit the asset into, such as 42v3, a greybox box for one: the asset is turned as that entity is, scaled on every axis to the largest size that stays inside its bounds, measured along its own axes, and put with its bottom centre on the entity's. The entity is not changed. Give it without position, yaw, scale, drop and placements.
+    pub fit_to: Option<String>,
 }
 
 /// Where one entity of `place_asset`'s `placements` goes.
@@ -188,16 +197,43 @@ pub struct AssetPlacement {
 const MOST_PLACEMENTS: usize = 256;
 
 impl PlaceAssetArgs {
-    fn requests(&self, asset: AssetId, parent: Option<Entity>) -> Result<Vec<PlaceAsset>, String> {
-        let Some(placements) = &self.placements else {
-            return Self::request(asset, parent, self.position, self.yaw, self.scale)
-                .map(|request| vec![request]);
-        };
+    fn requests(
+        &self,
+        asset: AssetId,
+        parent: Option<Entity>,
+        fit_to: Option<Entity>,
+    ) -> Result<Vec<PlaceAsset>, String> {
+        let dropped = self.drop == Some(true);
         let alone = [
             self.position.map(|_| "position"),
             self.yaw.map(|_| "yaw"),
             self.scale.map(|_| "scale"),
         ];
+        if let Some(target) = fit_to {
+            let set = [
+                dropped.then_some("drop"),
+                self.placements.as_ref().map(|_| "placements"),
+            ];
+            if let Some(name) = alone.into_iter().chain(set).flatten().next() {
+                return Err(format!(
+                    "fit_to cannot be given with {name}: the fit decides where the asset goes, its turn and its size. Leave {name} out, or leave fit_to out to place the asset yourself."
+                ));
+            }
+            return Ok(vec![PlaceAsset {
+                parent,
+                ..PlaceAsset::new(asset).with_fit_to(target)
+            }]);
+        }
+        let Some(placements) = &self.placements else {
+            if dropped && self.position.is_none() {
+                return Err(
+                    "drop needs a position to drop from: give position, a point above the surface, or placements."
+                        .into(),
+                );
+            }
+            return Self::request(asset, parent, self.position, self.yaw, self.scale)
+                .map(|request| vec![request.with_drop(dropped)]);
+        };
         if let Some(name) = alone.into_iter().flatten().next() {
             return Err(format!(
                 "placements cannot be given with {name}: put each entity's {name} in its entry of placements, or leave placements out to place one entity."
@@ -214,6 +250,7 @@ impl PlaceAssetArgs {
             .enumerate()
             .map(|(index, entry)| {
                 Self::request(asset, parent, Some(entry.position), entry.yaw, entry.scale)
+                    .map(|request| request.with_drop(dropped))
                     .map_err(|reason| format!("placements[{index}]: {reason}"))
             })
             .collect()
@@ -248,11 +285,11 @@ impl PlaceAssetArgs {
             );
         }
         Ok(PlaceAsset {
-            asset,
             parent,
             at,
             yaw,
             scale,
+            ..PlaceAsset::new(asset)
         })
     }
 }
@@ -267,6 +304,7 @@ struct Placing {
 struct PlacingEntry {
     request: PlaceAsset,
     outcome: Option<Result<Entity, String>>,
+    fit: Option<FitReport>,
 }
 
 impl Placing {
@@ -295,8 +333,28 @@ impl Placing {
                 ),
                 Err(reason) => format!("refused: {reason}"),
             })
+            .chain(
+                self.entries
+                    .iter()
+                    .filter_map(|entry| entry.fit.map(|fit| fit.to_string())),
+            )
             .collect();
         Some(Ok(lines.join("\n")))
+    }
+
+    fn reply(&self, pending: &PendingCall, names: &Query<&Name>) -> bool {
+        let name = |entity| {
+            names
+                .get_entity(entity)
+                .map_or("it", Name::as_str)
+                .to_owned()
+        };
+        match self.answer(name) {
+            Some(Ok(lines)) => pending.reply.ok(lines),
+            Some(Err(refusal)) => pending.reply.err(refusal),
+            None => return false,
+        }
+        true
     }
 }
 
@@ -333,7 +391,15 @@ fn place_asset(
             }
             None => None,
         };
-        let requests = match arguments.requests(asset, parent) {
+        let fit_to = match arguments.fit_to.as_deref().map(|id| resolve(id, &entities)) {
+            Some(Ok(target)) => Some(target),
+            Some(Err(error)) => {
+                reply.err(error);
+                continue;
+            }
+            None => None,
+        };
+        let requests = match arguments.requests(asset, parent, fit_to) {
             Ok(requests) => requests,
             Err(reason) => {
                 reply.err(ToolError::new("invalid_arguments", reason));
@@ -353,6 +419,7 @@ fn place_asset(
                     .map(|request| PlacingEntry {
                         request,
                         outcome: None,
+                        fit: None,
                     })
                     .collect(),
             },
@@ -372,20 +439,34 @@ fn answer_placements(
                 continue;
             };
             placing.entries[entry].outcome = Some(event.result.clone());
-            let name = |entity| {
-                names
-                    .get_entity(entity)
-                    .map_or("it", Name::as_str)
-                    .to_owned()
-            };
-            if let Some(answer) = placing.answer(name) {
-                match answer {
-                    Ok(lines) => pending.reply.ok(lines),
-                    Err(refusal) => pending.reply.err(refusal),
-                }
+            placing.entries[entry].fit = event.fit;
+            if placing.reply(pending, &names) {
                 cmd.despawn(call);
             }
             break;
+        }
+    }
+}
+
+fn refuse_late_placements(
+    mut waiting: Query<(Entity, &PendingCall, &mut Placing)>,
+    names: EditWorld<Query<&Name>>,
+    mut scene: EditWorldSignals,
+    mut cmd: CommandQueue,
+) {
+    let now = Instant::now();
+    for (call, pending, mut placing) in waiting.iter_mut() {
+        if !pending.reply.is_open() || now < pending.deadline {
+            continue;
+        }
+        for entry in &mut placing.entries {
+            if entry.outcome.is_none() {
+                scene.trigger(AbandonPlacement(entry.request.clone()));
+                entry.outcome = Some(Err(GIVEN_UP.to_owned()));
+            }
+        }
+        if placing.reply(pending, &names) {
+            cmd.despawn(call);
         }
     }
 }
@@ -403,6 +484,7 @@ mod tests {
         events::event_channel::EventChannel,
         signal::{On, Signal},
     };
+    use concerto_foundation::assets::handle::AssetHandle;
     use concerto_foundation::{
         assets::{
             asset_server::AssetServer,
@@ -412,7 +494,7 @@ mod tests {
         transform::{GlobalTransform, Transform},
     };
     use concerto_mcp::{McpPlugin, ServerHandle};
-    use concerto_mesh::Mesh;
+    use concerto_mesh::{Mesh, MeshComponent, update_mesh_bounds};
     use concerto_render::components::camera::Camera;
     use concerto_scene::node_id::NodeId;
     use concerto_scene::scene::{Scene, SceneNode};
@@ -451,6 +533,8 @@ mod tests {
     struct Opened {
         root: Entity,
         anchor: Entity,
+        pillar: Entity,
+        turned_pillar: Entity,
     }
 
     const PICTURE: Vec2 = Vec2::new(640.0, 480.0);
@@ -458,6 +542,16 @@ mod tests {
     const EYE: Vec3 = Vec3::new(0.0, 2.0, 6.0);
     const ANCHOR_YAW: f32 = std::f32::consts::FRAC_PI_2;
     const ANCHOR_SCALE: f32 = 2.0;
+    const PILLAR: Vec3 = Vec3::new(0.5, 3.0, 0.5);
+    const PILLAR_AT: Vec3 = Vec3::new(20.0, 1.5, 0.0);
+    const TURNED_PILLAR_AT: Vec3 = Vec3::new(30.0, 1.5, 0.0);
+    const PILLAR_YAW: f32 = std::f32::consts::FRAC_PI_4;
+    const SLAB_AT: Vec3 = Vec3::new(50.0, 4.0, 0.0);
+    const SLAB: Vec3 = Vec3::new(10.0, 1.0, 10.0);
+    const SLAB_TOP: f32 = 4.5;
+    const BLOCK: Vec3 = Vec3::new(1.0, 2.0, 0.5);
+    const BLOCK_AT: Vec3 = Vec3::new(0.5, 2.0, 0.0);
+    const BLOCK_BOTTOM: Vec3 = Vec3::new(0.5, 1.0, 0.0);
 
     fn picture_camera() -> Camera {
         Camera {
@@ -498,8 +592,16 @@ mod tests {
 
     fn open_a_scene(app: &mut App) -> Opened {
         app.register_plugin(EditToolsCorePlugin)
+            .register_asset::<Mesh>()
+            .add_system(Update, update_mesh_bounds.at_edit_time())
             .add_listener(show_a_picture.at_edit_time());
+        let cube = app
+            .get_resource::<AssetServer>()
+            .unwrap()
+            .insert_loaded(AssetId::new(), Mesh::cuboid(Vec3::ONE));
         let world = app.main_mut().world_mut();
+        world.register_type::<MeshComponent>();
+        world.register_type::<AssetHandle<Mesh>>();
         let root = world.spawn((
             Name::new("root"),
             Transform::IDENTITY,
@@ -516,7 +618,32 @@ mod tests {
             GlobalTransform::new(Mat4::IDENTITY),
         ));
         world.entity_mut(root).add_child(anchor);
-        Opened { root, anchor }
+        let [pillar, turned_pillar, _slab] = [
+            Transform::from_translation_rotation_scale(PILLAR_AT, Quat::IDENTITY, PILLAR),
+            Transform::from_translation_rotation_scale(
+                TURNED_PILLAR_AT,
+                Quat::from_rotation_y(PILLAR_YAW),
+                PILLAR,
+            ),
+            Transform::from_translation_rotation_scale(SLAB_AT, Quat::IDENTITY, SLAB),
+        ]
+        .map(|transform| {
+            let greybox = world.spawn((
+                transform,
+                GlobalTransform::new(Mat4::IDENTITY),
+                MeshComponent {
+                    handle: cube.clone(),
+                },
+            ));
+            world.entity_mut(root).add_child(greybox);
+            greybox
+        });
+        Opened {
+            root,
+            anchor,
+            pillar,
+            turned_pillar,
+        }
     }
 
     struct Answer {
@@ -641,9 +768,41 @@ mod tests {
         )
         .unwrap();
 
+        let block_mesh = save_content_asset_into(
+            &Mesh::cuboid(BLOCK),
+            dir,
+            "content/props/block_mesh.gasset",
+            &mut registry,
+        )
+        .unwrap();
+        let mut block_node = node("block");
+        block_node
+            .push_component(&Transform::from_translation(BLOCK_AT))
+            .unwrap();
+        block_node
+            .push_component(&MeshComponent {
+                handle: AssetHandle::weak(block_mesh),
+            })
+            .unwrap();
+        let block = save_content_asset_into(
+            &Scene {
+                nodes: vec![block_node],
+                referenced_assets: vec![block_mesh],
+            },
+            dir,
+            "content/props/block.gasset",
+            &mut registry,
+        )
+        .unwrap();
+
         let mut opened = None;
         let hosted = hosted_now(scene_recipe, |app| opened = Some(open_a_scene(app)));
-        let Opened { root, anchor } = opened.unwrap();
+        let Opened {
+            root,
+            anchor,
+            pillar,
+            turned_pillar,
+        } = opened.unwrap();
         hosted
             .world()
             .get_resource::<AssetServer>()
@@ -772,6 +931,37 @@ mod tests {
                 })),
                 place(json!({ "asset": pair.simple_hex(), "scale": 0.0 })),
                 place(json!({ "asset": pair.simple_hex(), "yaw": 1e39 })),
+                place(json!({ "asset": block.simple_hex(), "drop": true })),
+                place(json!({
+                    "asset": block.simple_hex(),
+                    "fit_to": pillar.to_id_string(),
+                    "position": [0.0, 0.0, 0.0],
+                })),
+                place(json!({
+                    "asset": block.simple_hex(),
+                    "fit_to": pillar.to_id_string(),
+                    "placements": [{ "position": [0.0, 0.0, 0.0] }],
+                })),
+                place(json!({ "asset": block.simple_hex(), "fit_to": pillar.to_id_string() })),
+                place(json!({
+                    "asset": block.simple_hex(),
+                    "parent": anchor.to_id_string(),
+                    "fit_to": turned_pillar.to_id_string(),
+                })),
+                place(json!({
+                    "asset": block.simple_hex(),
+                    "drop": true,
+                    "placements": [
+                        { "position": [50.0, 20.0, 0.0] },
+                        { "position": [50.5, 30.0, 0.0], "scale": 2.0 },
+                    ],
+                })),
+                place(json!({
+                    "asset": block.simple_hex(),
+                    "position": [500.0, 20.0, 0.0],
+                    "drop": true,
+                })),
+                place(json!({ "asset": pair.simple_hex(), "fit_to": pillar.to_id_string() })),
             ],
         );
 
@@ -780,6 +970,14 @@ mod tests {
         assert_eq!(
             listed,
             [
+                format!(
+                    "content/props/block.gasset · Scene · {} · placeable",
+                    block.simple_hex()
+                ),
+                format!(
+                    "content/props/block_mesh.gasset · Mesh · {}",
+                    block_mesh.simple_hex()
+                ),
                 format!("content/props/crate.gasset · Mesh · {}", mesh.simple_hex()),
                 format!(
                     "content/props/pair/scene.gasset · Scene · {} · placeable · import of assets/props/pair.glb with no parts",
@@ -874,7 +1072,7 @@ mod tests {
         assert_eq!(
             world
                 .get_component_for_entity::<Children>(anchor)
-                .map(|children| children.iter().copied().collect::<Vec<_>>()),
+                .map(|children| children.iter().copied().take(8).collect::<Vec<_>>()),
             Some(vec![
                 crated, hung, turned, row[0], row[1], row[2], row[3], row[4]
             ])
@@ -900,14 +1098,82 @@ mod tests {
         let many = error(&answers[12]);
         assert_eq!(many["code"], "invalid_arguments");
         assert!(many["message"].as_str().unwrap().contains("256"), "{many}");
-        for answer in &answers[13..] {
+        for answer in &answers[13..16] {
             assert_eq!(error(answer)["code"], "invalid_arguments");
         }
+        for (answer, other) in answers[16..18].iter().zip(["position", "placements"]) {
+            let mixed = error(answer);
+            assert_eq!(mixed["code"], "invalid_arguments");
+            for named in ["fit_to", other] {
+                assert!(
+                    mixed["message"].as_str().unwrap().contains(named),
+                    "{mixed}"
+                );
+            }
+        }
+
+        assert!(!answers[18].failed, "{}", answers[18].text);
+        let fitted: Vec<&str> = answers[18].text.lines().collect();
+        assert_eq!(
+            fitted[1..],
+            ["fit scale 0.50 · fills 100% × 33% × 50% of 0.50 × 3.00 × 0.50 m"],
+            "{}",
+            answers[18].text
+        );
+        let upright = placed_by(fitted[0], "block");
+        let pillar_bottom = PILLAR_AT - Vec3::Y * PILLAR.y * 0.5;
+        assert!(shows(upright, 0.5, 0.0, pillar_bottom - BLOCK_BOTTOM * 0.5));
+        assert!(!answers[19].failed, "{}", answers[19].text);
+        let turned_fit: Vec<&str> = answers[19].text.lines().collect();
+        assert_eq!(
+            turned_fit[1..],
+            fitted[1..],
+            "a turned box is as roomy as the same box unturned"
+        );
+        let leaning = placed_by(turned_fit[0], "block");
+        assert_eq!(parent(leaning), Some(anchor));
+        let turned_bottom = TURNED_PILLAR_AT - Vec3::Y * PILLAR.y * 0.5;
+        assert!(shows(
+            leaning,
+            0.5,
+            PILLAR_YAW,
+            turned_bottom - Quat::from_rotation_y(PILLAR_YAW) * BLOCK_BOTTOM * 0.5
+        ));
+        for target in [pillar, turned_pillar] {
+            assert!(
+                world
+                    .get_component_for_entity::<Transform>(target)
+                    .unwrap()
+                    .scale
+                    .abs_diff_eq(PILLAR, 1e-6),
+                "a fit leaves its target as it is"
+            );
+        }
+
+        assert!(!answers[20].failed, "{}", answers[20].text);
+        let stack: Vec<Entity> = answers[20]
+            .text
+            .lines()
+            .map(|line| placed_by(line, "block"))
+            .collect();
+        for (dropped, scale) in stack.iter().zip([1.0, 2.0]) {
+            let lowest = at(*dropped).y + BLOCK_BOTTOM.y * scale;
+            assert!(
+                (lowest - SLAB_TOP).abs() < 1e-3,
+                "an entry dropped over another of its call rests on the slab, not on it: {lowest}"
+            );
+        }
+        let nothing_below = error(&answers[21]);
+        assert_eq!(nothing_below["code"], "refused", "{nothing_below}");
+        let unmeasured = error(&answers[22]);
+        assert_eq!(unmeasured["code"], "refused", "{unmeasured}");
         assert_eq!(
             world
                 .get_component_for_entity::<Children>(root)
-                .map(|children| children.iter().count()),
-            Some(3)
+                .map(|children| children.iter().copied().collect::<Vec<_>>())
+                .map(|children| children[6..].to_vec()),
+            Some(vec![upright, stack[0], stack[1]]),
+            "what could not be dropped or measured is gone"
         );
 
         let source = dragged(&app, pair_tile).expect("a tile of a placeable asset can be dragged");
@@ -947,8 +1213,8 @@ mod tests {
                 .get_component_for_entity::<Children>(root)
                 .map(|children| children.iter().copied().collect())
                 .unwrap_or_default();
-            if children.len() == 4 {
-                break children[3];
+            if children.len() == 10 {
+                break children[9];
             }
             assert!(
                 Instant::now() < deadline,

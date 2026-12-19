@@ -1,14 +1,19 @@
 //! Placing an asset in the open scene as an entity.
 use anyhow::{Context, bail};
+use std::collections::HashSet;
+
 use concerto_app::{
-    App, PlaceableAssets, PlaceableKind, edit_time::AtEditTime, schedule_groups::Update,
+    App, PlaceableAssets, PlaceableKind,
+    edit_time::AtEditTime,
+    schedule_groups::{LateUpdate, Update},
 };
 use concerto_ecs::{
-    Entity, Res, Resource, World,
+    Component, Entity, IntoSystemConfig, Query, Res, Resource, World,
     command::CommandQueue,
     component::name::Name,
     entity::hierarchy::{ChildOf, Children},
     events::{Event, event_channel::EventChannel, event_cursor::EventCursor},
+    query::filter::{With, Without},
     signal::{On, Signal},
     system::input::SystemLocal,
 };
@@ -19,12 +24,12 @@ use concerto_foundation::{
         asset_store::AssetStore,
         handle::{AssetHandle, AssetLoadFailed},
     },
-    transform::{GlobalTransform, Transform},
+    transform::{GlobalTransform, Transform, systems::propagate_global_transforms},
 };
-use concerto_mesh::{Aabb, Mesh, MeshComponent, Ray};
+use concerto_mesh::{Aabb, AabbSource, Mesh, MeshComponent, Ray};
 use concerto_render::components::{camera::Camera, render_entity::SyncWithRenderWorld};
 use concerto_scene::{
-    link::LinkRoot,
+    link::{LinkRoot, SceneLinkState},
     node_id::{NodeId, SceneNodeId},
     scene::Scene,
 };
@@ -32,7 +37,7 @@ use glam::{Mat4, Quat, Vec2, Vec3};
 
 use crate::import_fold::shown_name;
 use crate::tools::{
-    camera::{EditorCamera, ViewportPointer, subtree},
+    camera::{EditorCamera, ViewportPointer, bounds_in, scene_bounds, subtree},
     entity_ops::new_parent,
     picking::{pick_hit, ray_through},
     scene::{RevealEntity, SceneRoot, SceneStatus, report_edit, write},
@@ -44,6 +49,10 @@ const AHEAD: f32 = 10.0;
 const NO_SCENE: &str = "stop the game and open a scene to place assets";
 const LOAD_FAILED: &str = "the asset failed to load; see the log";
 const LOAD_CANCELLED: &str = "the asset's load was cancelled; place it again";
+const NOTHING_TO_SEAT: &str = "the asset has no mesh to measure, so it can be neither dropped nor fitted; place it without drop and fit_to";
+/// What a placement given up at its caller's deadline ends with.
+pub(crate) const GIVEN_UP: &str = "the asset was not placed in time: it was still loading, its link had not spawned, or a mesh under it had no bounds, which one that failed to load never gets; see the log, then place it again";
+const FLAT: f32 = 1e-6;
 
 /// Places `asset` in the open scene as a new entity under `parent`, or under the scene root.
 ///
@@ -51,6 +60,10 @@ const LOAD_CANCELLED: &str = "the asset's load was cancelled; place it again";
 /// a yaw or a scale that is given, say how the entity sits in world space, whatever its parent's
 /// transform; without a yaw the entity is turned as its parent is, and without a scale it is
 /// sized as its parent is.
+///
+/// With [`drop`](Self::drop) or [`fit_to`](Self::fit_to) the entity is seated once its meshes
+/// have their bounds, and `AssetPlaced` comes then: an asset with no mesh, a drop with nothing
+/// below, or a target with nothing to measure ends it with an error and removes the entity.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlaceAsset {
     /// The asset to place, of a kind the recipe registered as placeable.
@@ -63,6 +76,10 @@ pub struct PlaceAsset {
     pub yaw: Option<f32>,
     /// The entity's scale on every axis, in world space. `None` leaves the entity at its parent's scale.
     pub scale: Option<f32>,
+    /// Whether the entity is moved straight down, or up, until its lowest point rests on the first scene mesh below where it goes.
+    pub drop: bool,
+    /// An entity to fit into: the placed entity takes its rotation, the largest scale at which it stays inside its bounds, and has its bottom centre put on the target's. Where it goes, its yaw, its scale and its drop are not read.
+    pub fit_to: Option<Entity>,
 }
 
 impl Signal for PlaceAsset {}
@@ -76,6 +93,8 @@ impl PlaceAsset {
             at: PlaceAt::Origin,
             yaw: None,
             scale: None,
+            drop: false,
+            fit_to: None,
         }
     }
 
@@ -101,6 +120,22 @@ impl PlaceAsset {
     pub fn with_scale(mut self, scale: f32) -> Self {
         self.scale = Some(scale);
         self
+    }
+
+    /// Sets whether the entity's lowest point is rested on the first scene mesh straight below where it goes.
+    pub fn with_drop(mut self, drop: bool) -> Self {
+        self.drop = drop;
+        self
+    }
+
+    /// Fits the entity into the bounds of `target`.
+    pub fn with_fit_to(mut self, target: Entity) -> Self {
+        self.fit_to = Some(target);
+        self
+    }
+
+    fn settles(&self) -> bool {
+        self.drop || self.fit_to.is_some()
     }
 
     fn local(&self, world: &World, parent: Entity, position: Vec3) -> Transform {
@@ -138,6 +173,67 @@ pub struct AssetPlaced {
     pub request: PlaceAsset,
     /// The new entity, or the status text saying why none was made.
     pub result: Result<Entity, String>,
+    /// What the fit measured, for a placement with [`PlaceAsset::fit_to`] that made an entity.
+    pub fit: Option<FitReport>,
+}
+
+/// What fitting a placed asset into a target measured, along the target's own axes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FitReport {
+    /// The scale the asset got on every axis, in world space.
+    pub scale: f32,
+    /// How much of the target's size the asset fills on each axis, 1 for all of it.
+    pub filled: Vec3,
+    /// The target's size in metres.
+    pub target_size: Vec3,
+}
+
+impl std::fmt::Display for FitReport {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let [x, y, z] = (self.filled * 100.0).to_array();
+        let [width, height, depth] = self.target_size.to_array();
+        write!(
+            f,
+            "fit scale {:.2} · fills {x:.0}% × {y:.0}% × {z:.0}% of {width:.2} × {height:.2} × {depth:.2} m",
+            self.scale
+        )
+    }
+}
+
+struct Fit {
+    report: FitReport,
+    origin: Vec3,
+}
+
+impl Fit {
+    fn of(asset: Aabb, target: Aabb) -> Option<Self> {
+        let size = asset.extent();
+        let room = target.extent();
+        let scale = (0..3)
+            .filter(|&axis| size[axis] > FLAT)
+            .map(|axis| room[axis] / size[axis])
+            .reduce(f32::min)
+            .filter(|scale| scale.is_finite() && *scale > FLAT)?;
+        let filled = Vec3::from_array(std::array::from_fn(|axis| {
+            if room[axis] > FLAT {
+                size[axis] * scale / room[axis]
+            } else {
+                1.0
+            }
+        }));
+        let bottom_centre = |bounds: Aabb| {
+            let centre = bounds.center();
+            Vec3::new(centre.x, bounds.min.y, centre.z)
+        };
+        Some(Self {
+            report: FitReport {
+                scale,
+                filled,
+                target_size: room,
+            },
+            origin: bottom_centre(target) - bottom_centre(asset) * scale,
+        })
+    }
 }
 
 struct Placement {
@@ -158,19 +254,55 @@ struct FinishPlacements {
 
 impl Signal for FinishPlacements {}
 
+#[derive(Component)]
+struct Settling {
+    request: PlaceAsset,
+    position: Vec3,
+}
+
+struct Seat {
+    placed: Mat4,
+    fit: Option<FitReport>,
+}
+
+struct Settled {
+    entity: Entity,
+    seat: Result<Seat, String>,
+}
+
+struct SettlePlacements {
+    settled: Vec<Settled>,
+}
+
+impl Signal for SettlePlacements {}
+
+/// Ends the [`PlaceAsset`] that equals this one and has not ended yet, removing the entity it made if it is still waiting to be seated; its [`AssetPlaced`] says it was given up.
+pub(crate) struct AbandonPlacement(pub(crate) PlaceAsset);
+
+impl Signal for AbandonPlacement {}
+
 pub(crate) fn build(app: &mut App) {
     app.register_event::<AssetPlaced>()
         .insert_resource(PendingPlacements::default())
         .add_listener(place_asset.at_edit_time())
         .add_listener(finish_placements.at_edit_time())
-        .add_system(Update, request_finish.at_edit_time());
+        .add_listener(settle_placements.at_edit_time())
+        .add_listener(abandon_placement.at_edit_time())
+        .add_system(Update, request_finish.at_edit_time())
+        .add_system(
+            LateUpdate,
+            request_settle
+                .after(propagate_global_transforms)
+                .at_edit_time(),
+        );
 }
 
 pub(crate) fn place_asset(on: On<PlaceAsset>, world: &mut World) {
     let request = on.signal();
     match resolve(world, request) {
         Ok(placement) if (placement.kind.is_loaded)(world, request.asset) => {
-            finish(world, &placement)
+            let spawned = spawn(world, &placement).map_err(|error| format!("{error:#}"));
+            placement.conclude(world, spawned)
         }
         Ok(placement) => {
             (placement.kind.request_load)(world, request.asset);
@@ -178,11 +310,11 @@ pub(crate) fn place_asset(on: On<PlaceAsset>, world: &mut World) {
                 Some(pending) => pending.0.push(placement),
                 None => {
                     (placement.kind.release)(world, request.asset);
-                    report(world, placement.request, Err(LOAD_FAILED.to_owned()));
+                    report(world, placement.request, Err(LOAD_FAILED.to_owned()), None);
                 }
             }
         }
-        Err(error) => report(world, request.clone(), Err(format!("{error:#}"))),
+        Err(error) => report(world, request.clone(), Err(format!("{error:#}")), None),
     }
 }
 
@@ -225,19 +357,285 @@ fn finish_placements(on: On<FinishPlacements>, world: &mut World) {
         if result.is_err() {
             (placement.kind.release)(world, asset);
         }
-        report(world, placement.request, result);
+        placement.conclude(world, result);
     }
     if let Some(pending) = world.get_resource_mut::<PendingPlacements>() {
         pending.0.extend(waiting);
     }
 }
 
-fn finish(world: &mut World, placement: &Placement) {
-    let result = spawn(world, placement).map_err(|error| format!("{error:#}"));
-    report(world, placement.request.clone(), result);
+impl Placement {
+    fn conclude(self, world: &mut World, spawned: Result<Entity, String>) {
+        match spawned {
+            Ok(entity) if self.request.settles() => world.insert(
+                Settling {
+                    request: self.request,
+                    position: self.position,
+                },
+                entity,
+            ),
+            result => report(world, self.request, result, None),
+        }
+    }
 }
 
-fn report(world: &mut World, request: PlaceAsset, result: Result<Entity, String>) {
+type Unmeasured<'w, 's> =
+    Query<'w, 's, Entity, (With<MeshComponent>, Without<Aabb>, Without<AabbSource>)>;
+type Bounded<'w, 's> = Query<'w, 's, (Entity, &'static Aabb, &'static GlobalTransform)>;
+type Globals<'w, 's> = Query<'w, 's, &'static GlobalTransform>;
+type Surfaces<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static MeshComponent,
+        &'static Aabb,
+        &'static GlobalTransform,
+    ),
+>;
+
+struct Surroundings<'a, 'w, 's> {
+    bounded: &'a Bounded<'w, 's>,
+    surfaces: &'a Surfaces<'w, 's>,
+    globals: &'a Globals<'w, 's>,
+    meshes: Option<&'a AssetStore<Mesh>>,
+    scene: HashSet<Entity>,
+    placed: HashSet<Entity>,
+}
+
+impl Surroundings<'_, '_, '_> {
+    fn global(&self, entity: Entity) -> Option<Mat4> {
+        self.globals.get_entity(entity).map(GlobalTransform::matrix)
+    }
+
+    fn below(&self, from: Vec3) -> Option<Vec3> {
+        let ray = Ray {
+            origin: from,
+            direction: Vec3::NEG_Y,
+        };
+        let hit = pick_hit(
+            &ray,
+            self.meshes?,
+            self.surfaces.iter().filter(|(entity, ..)| {
+                self.scene.contains(entity) && !self.placed.contains(entity)
+            }),
+        )?;
+        Some(ray.at(hit.distance))
+    }
+}
+
+struct Ready<'a> {
+    entity: Entity,
+    settling: &'a Settling,
+    own: HashSet<Entity>,
+    room: Option<HashSet<Entity>>,
+}
+
+impl Ready<'_> {
+    fn seat(&self, around: &Surroundings) -> Result<Seat, String> {
+        let global = around.global(self.entity).ok_or(NOTHING_TO_SEAT)?;
+        match (self.settling.request.fit_to, &self.room) {
+            (Some(target), Some(room)) => self.fitted(around, target, room, global),
+            _ => self.dropped(around, global),
+        }
+    }
+
+    fn dropped(&self, around: &Surroundings, global: Mat4) -> Result<Seat, String> {
+        let bounds = scene_bounds(around.bounded, Some(&self.own)).ok_or(NOTHING_TO_SEAT)?;
+        let from = self.settling.position;
+        let ground = around.below(from).ok_or_else(|| {
+            format!(
+                "no mesh of the scene is below [{}, {}, {}] to drop onto; give a position above the surface, or leave drop out",
+                from.x, from.y, from.z
+            )
+        })?;
+        Ok(Seat {
+            placed: Mat4::from_translation(Vec3::Y * (ground.y - bounds.min.y)) * global,
+            fit: None,
+        })
+    }
+
+    fn fitted(
+        &self,
+        around: &Surroundings,
+        target: Entity,
+        room: &HashSet<Entity>,
+        global: Mat4,
+    ) -> Result<Seat, String> {
+        let (_, rotation, translation) = around
+            .global(target)
+            .ok_or("the entity to fit into is no longer in the scene; scene_tree shows what is")?
+            .to_scale_rotation_translation();
+        let frame = Mat4::from_rotation_translation(rotation, translation);
+        let room = bounds_in(around.bounded, Some(room), frame.inverse()).ok_or(
+            "the entity to fit into has no mesh under it to measure; fit into one that measure answers a size for",
+        )?;
+        let asset = Some(global)
+            .filter(|global| global.determinant().abs() > 1e-12)
+            .and_then(|global| bounds_in(around.bounded, Some(&self.own), global.inverse()))
+            .ok_or(NOTHING_TO_SEAT)?;
+        let fit = Fit::of(asset, room).ok_or_else(|| {
+            let [width, height, depth] = room.extent().to_array();
+            format!(
+                "the asset cannot be fitted into {width:.2} × {height:.2} × {depth:.2} m; fit into an entity with a size on every axis the asset has one on"
+            )
+        })?;
+        Ok(Seat {
+            placed: frame
+                * Mat4::from_scale_rotation_translation(
+                    Vec3::splat(fit.report.scale),
+                    Quat::IDENTITY,
+                    fit.origin,
+                ),
+            fit: Some(fit.report),
+        })
+    }
+}
+
+enum Wait {
+    Refused(String),
+    Waiting,
+    Ready,
+}
+
+impl Wait {
+    fn of(
+        measured: impl Iterator<Item = Entity>,
+        links: &Query<&SceneLinkState>,
+        unmeasured: &Unmeasured,
+    ) -> Self {
+        let mut wait = Wait::Ready;
+        for entity in measured {
+            match links.get_entity(entity) {
+                Some(SceneLinkState::Refused(reason)) => {
+                    return Wait::Refused(format!("its link was refused: {reason}"));
+                }
+                Some(SceneLinkState::Waiting) => wait = Wait::Waiting,
+                _ if unmeasured.get_entity(entity).is_some() => wait = Wait::Waiting,
+                _ => {}
+            }
+        }
+        wait
+    }
+}
+
+fn request_settle(
+    settling: Query<(Entity, &Settling)>,
+    (roots, children): (Query<Entity, With<SceneRoot>>, Query<&Children>),
+    (links, unmeasured): (Query<&SceneLinkState>, Unmeasured),
+    (bounded, surfaces): (Bounded, Surfaces),
+    globals: Globals,
+    meshes: Option<Res<AssetStore<Mesh>>>,
+    mut cmd: CommandQueue,
+) {
+    if settling.iter().next().is_none() {
+        return;
+    }
+    let under = |entity: Entity| subtree([entity], |entity| children.get_entity(entity));
+    let around = Surroundings {
+        bounded: &bounded,
+        surfaces: &surfaces,
+        globals: &globals,
+        meshes: meshes.as_deref(),
+        scene: subtree(roots.iter(), |entity| children.get_entity(entity)),
+        placed: settling
+            .iter()
+            .flat_map(|(entity, _)| under(entity))
+            .collect(),
+    };
+    let mut ready = Vec::new();
+    let mut settled = Vec::new();
+    let mut waiting = false;
+    for (entity, settling) in settling.iter() {
+        let own = under(entity);
+        let room: Option<HashSet<Entity>> = settling
+            .request
+            .fit_to
+            .map(|target| under(target).difference(&around.placed).copied().collect());
+        let measured = own.iter().chain(room.iter().flatten()).copied();
+        match Wait::of(measured, &links, &unmeasured) {
+            Wait::Refused(reason) => settled.push(Settled {
+                entity,
+                seat: Err(reason),
+            }),
+            Wait::Waiting => waiting = true,
+            Wait::Ready => ready.push(Ready {
+                entity,
+                settling,
+                own,
+                room,
+            }),
+        }
+    }
+    if !waiting {
+        settled.extend(ready.iter().map(|ready| Settled {
+            entity: ready.entity,
+            seat: ready.seat(&around),
+        }));
+    }
+    if !settled.is_empty() {
+        cmd.trigger(SettlePlacements { settled });
+    }
+}
+
+fn settle_placements(on: On<SettlePlacements>, world: &mut World) {
+    for settled in &on.signal().settled {
+        let entity = settled.entity;
+        let Some(request) = world
+            .get_component_for_entity::<Settling>(entity)
+            .map(|settling| settling.request.clone())
+        else {
+            continue;
+        };
+        match &settled.seat {
+            Ok(seat) => {
+                world.remove_component::<Settling>(entity);
+                let parent = world
+                    .get_component_for_entity::<ChildOf>(entity)
+                    .map(ChildOf::parent);
+                if let Some(parent) = parent {
+                    world.insert(local_transform(world, parent, seat.placed), entity);
+                }
+                report(world, request, Ok(entity), seat.fit);
+            }
+            Err(reason) => {
+                world.despawn(entity);
+                report(world, request, Err(reason.clone()), None);
+            }
+        }
+    }
+}
+
+fn abandon_placement(on: On<AbandonPlacement>, world: &mut World) {
+    let request = &on.signal().0;
+    let loading = world
+        .get_resource_mut::<PendingPlacements>()
+        .and_then(|pending| {
+            let at = pending
+                .0
+                .iter()
+                .position(|placement| placement.request == *request)?;
+            Some(pending.0.remove(at))
+        });
+    let settling = world
+        .query::<(Entity, &Settling), ()>()
+        .iter(world)
+        .find(|(_, settling)| settling.request == *request)
+        .map(|(entity, _)| entity);
+    match (loading, settling) {
+        (Some(placement), _) => (placement.kind.release)(world, request.asset),
+        (None, Some(entity)) => world.despawn(entity),
+        (None, None) => return,
+    }
+    report(world, request.clone(), Err(GIVEN_UP.to_owned()), None);
+}
+
+fn report(
+    world: &mut World,
+    request: PlaceAsset,
+    result: Result<Entity, String>,
+    fit: Option<FitReport>,
+) {
     match &result {
         Ok(entity) => {
             world.trigger(Select(Some(*entity)));
@@ -246,7 +644,14 @@ fn report(world: &mut World, request: PlaceAsset, result: Result<Entity, String>
         }
         Err(error) => write(world, SceneStatus(error.clone())),
     }
-    write(world, AssetPlaced { request, result });
+    write(
+        world,
+        AssetPlaced {
+            request,
+            result,
+            fit,
+        },
+    );
 }
 
 fn scene_root(world: &mut World) -> anyhow::Result<Entity> {
@@ -291,6 +696,11 @@ fn resolve(world: &mut World, request: &PlaceAsset) -> anyhow::Result<Placement>
         }
         None => root,
     };
+    if let Some(target) = request.fit_to {
+        world
+            .get_component_for_entity::<Transform>(target)
+            .context("the entity to fit into is not in the scene; scene_tree shows what is")?;
+    }
     let position = match request.at {
         PlaceAt::Position(position) => position,
         PlaceAt::Origin => world_matrix(world, parent).transform_point3(Vec3::ZERO),
