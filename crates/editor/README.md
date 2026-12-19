@@ -182,7 +182,12 @@ own file name and kind alone, or when `parts_of` names the import's scene by
 address or id, which lists that import's parts and nothing else. A part stored
 inside the import's scene file shows `<file>#<name>` where a loose asset shows
 its address, such as `content/props/crate/scene.gasset#mesh/0`; `open_asset`
-and `place_asset` take that text as they take an address. `scene_tree` shows the edited scene, or while a game
+and `place_asset` take that text as they take an address. The engine's
+built-in meshes are in no file, so each is listed by its name where an address
+would be, after the project's assets and marked `· built in`, as
+`engine/cube · Mesh · <id> · built in`: when `kind` is `Mesh`, or when `query`
+matches the name or the kind, and never under `folder` or `parts_of`. The id
+is what a mesh field takes; no tool takes the name. `scene_tree` shows the edited scene, or while a game
 plays its top-level entities as the hierarchy does, one `id name [components]`
 line per entity, indented, from `root` if given, `depth` levels deep (3) and at
 most `limit` entities (200); a cut subtree or a cut list ends with the call that
@@ -368,8 +373,9 @@ On either route a value that does not decode to the property's type answers
 `invalid_value` and leaves the component as it was, an entity reference is a
 live id such as `42v3`, and an asset handle is an asset id that loads through
 the edit `App`'s `AssetServer`, as a spawned scene's handles do. A handle field
-is edited by the asset picker, so an id that is not one of the project's assets
-of the field's kind answers `refused`. A `SceneEntityRef` field is edited by the
+is edited by the asset picker, so an id that is neither one of the project's
+assets of the field's kind nor a built-in mesh's, on a mesh field, answers
+`refused`. A `SceneEntityRef` field is edited by the
 entity picker, which refuses a node index other than the unset value; one inside
 an `Option` or a list is written whole with the rest of it, unchecked (#377).
 A path `inspect` marks `enum` takes the whole enum, its variant's name for a
@@ -1565,9 +1571,11 @@ with `register_property_editor` still takes precedence.
 The row names the asset the handle holds, "None" for an empty handle or
 "Missing" for an id the registry does not know, and opens a menu of the
 project's assets of that kind, with a search field that matches each asset's
-name and folder. Picking one writes a handle loaded through the
+name and folder. A mesh field's menu ends with the engine's built-in meshes,
+`engine/cube` and `engine/cylinder`, each marked `built in`, and a row holding
+one shows that name. Picking one writes a handle loaded through the
 scene's `AssetServer`, so the viewport shows the new asset at once. The edit is
-refused if the id is not an asset of that kind, or if the scene `App` never
+refused if the id is neither an asset of that kind nor a built-in one of it, or if the scene `App` never
 registered the asset type with `register_asset` nor named it with
 `AssetServer::name_asset`. `AssetPickerPlugin` keeps the
 row's text current; `EditorPlugin` adds it. The picker's `edit_to` takes the

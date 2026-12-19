@@ -38,6 +38,7 @@ use super::{
 };
 use crate::{
     asset_editor::{ActiveEditor, EditorDocument, Unsaved},
+    built_in::BuiltInAsset,
     entity_ids::{SceneEntities, resolve},
     hierarchy::playing,
     hosted::{EditTarget, EditWorld, HostedApp, PausedPlay, PlayState},
@@ -56,7 +57,7 @@ use crate::{
 #[derive(Deserialize, JsonSchema)]
 pub struct Status {}
 
-/// The open project's assets as `address · kind · id` lines, filtered and paged; a line marked `· placeable` is an asset place_asset can put in the scene, known once a scene has opened. An import shows as its scene alone, marked `· import of <source> with <n> parts`; its parts are listed only when kind or query asks for them, or with parts_of, and a part stored in the scene's file shows `address#name` for its address.
+/// The open project's assets as `address · kind · id` lines, filtered and paged; a line marked `· placeable` is an asset place_asset can put in the scene, known once a scene has opened. An import shows as its scene alone, marked `· import of <source> with <n> parts`; its parts are listed only when kind or query asks for them, or with parts_of, and a part stored in the scene's file shows `address#name` for its address. The engine's built-in meshes, such as `engine/cube`, follow the project's when kind or query asks for them, each marked `· built in` with its name where an address would be.
 #[derive(Deserialize, JsonSchema)]
 pub struct ListAssets {
     /// Text to find in an asset's name, address or kind, ignoring case; in an import's part, in its file name or kind.
@@ -437,47 +438,54 @@ fn list(
 ) -> Result<String, ToolError> {
     let folds = ImportFolds::new(registry);
     let matches = filtered(registry, &folds, arguments)?;
-    if matches.is_empty() {
+    let built_in = arguments.built_in();
+    let total = matches.len() + built_in.len();
+    if total == 0 {
         return Ok(format!(
             "No assets match. The project has {}.",
             counted(registry.iter().count())
         ));
     }
-    let found = if matches.len() == 1 {
+    let found = if total == 1 {
         "1 asset matches".to_owned()
     } else {
-        format!("{} match", counted(matches.len()))
+        format!("{} match", counted(total))
     };
     let limit = arguments.limit.max(1);
     let offset = arguments.offset;
-    let shown: Vec<_> = matches.iter().skip(offset).take(limit).collect();
-    if shown.is_empty() {
-        return Ok(format!("{found}; offset {offset} is past the last."));
-    }
-    let mut lines = vec![format!(
-        "{found}; showing {}–{}:",
-        offset + 1,
-        offset + shown.len()
-    )];
-    for asset in &shown {
+    let stored = matches.iter().map(|asset| {
         let mark = if placeable.is_some_and(|kinds| kinds.contains(&asset.kind)) {
             " · placeable"
         } else {
             ""
         };
-        lines.push(format!(
+        format!(
             "{} · {} · {}{mark}{}",
             asset.location(),
             asset.kind,
             asset.id.simple_hex(),
             folds.fold_mark(asset)
-        ));
+        )
+    });
+    let engine = built_in.iter().map(|asset| {
+        format!(
+            "{} · {} · {} · built in",
+            asset.name,
+            asset.kind,
+            asset.id.simple_hex()
+        )
+    });
+    let shown: Vec<String> = stored.chain(engine).skip(offset).take(limit).collect();
+    if shown.is_empty() {
+        return Ok(format!("{found}; offset {offset} is past the last."));
     }
     let next = offset + shown.len();
-    if next < matches.len() {
+    let mut lines = vec![format!("{found}; showing {}–{next}:", offset + 1)];
+    lines.extend(shown);
+    if next < total {
         lines.push(format!(
             "… {} more: list_assets {}",
-            matches.len() - next,
+            total - next,
             arguments.continuation(next, limit)
         ));
     }
@@ -485,6 +493,26 @@ fn list(
 }
 
 impl ListAssets {
+    fn built_in(&self) -> Vec<BuiltInAsset> {
+        let query = self.query.as_deref().unwrap_or("").to_lowercase();
+        let asked = self.kind.is_some() || !query.is_empty();
+        let in_folder = self
+            .folder
+            .as_deref()
+            .is_some_and(|folder| !folder.is_empty());
+        if !asked || in_folder || self.parts_of.is_some() {
+            return Vec::new();
+        }
+        BuiltInAsset::all()
+            .filter(|asset| self.kind.as_deref().is_none_or(|kind| asset.kind == kind))
+            .filter(|asset| {
+                [asset.name, asset.kind]
+                    .iter()
+                    .any(|text| text.to_lowercase().contains(&query))
+            })
+            .collect()
+    }
+
     fn continuation(&self, offset: usize, limit: usize) -> Value {
         let mut call = Map::new();
         if let Some(folder) = &self.folder {

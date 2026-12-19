@@ -4,6 +4,7 @@
 pub mod actions;
 pub mod asset_editor;
 pub mod asset_picker;
+mod built_in;
 pub mod content;
 pub mod diagnostics;
 pub mod dock;

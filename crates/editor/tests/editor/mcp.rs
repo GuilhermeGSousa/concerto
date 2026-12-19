@@ -51,7 +51,7 @@ use concerto_foundation::{
 };
 use concerto_import::ImportedSource as Imported;
 use concerto_mcp::{AppMcpExt, McpTool, Needs, ToolCalls, host::run_with};
-use concerto_mesh::Aabb;
+use concerto_mesh::{Aabb, shapes};
 use concerto_reflect::{Reflect, ReflectDefault, ReflectInternal};
 use concerto_render::{
     assets::texture::{Compression, MaxSize, Texture, TextureSettings},
@@ -1147,6 +1147,7 @@ fn a_plugin_given_to_the_editor_is_installed_after_it_and_adds_its_tools_under_m
 struct AssetPages {
     pages: Vec<String>,
     malformed: CallToolResult,
+    shaped: Value,
 }
 
 #[test]
@@ -1194,10 +1195,29 @@ fn list_assets_filters_pages_and_folds_an_import_under_its_scene() {
             )
             .await,
             ok_with(&client, "list_assets", json!({ "query": "TRE" })).await,
+            ok_with(&client, "list_assets", json!({ "query": "CUBE" })).await,
         ];
         let malformed = call_with(&client, "list_assets", json!({ "limit": "many" })).await;
+        let ids: Value = serde_json::from_str(&ok(&client, "ids").await).unwrap();
+        let sword = scene_id(&ids, "Sword");
+        ok_with(
+            &client,
+            "add_component",
+            json!({ "entity": sword, "component": "MeshComponent" }),
+        )
+        .await;
+        let shaped = ok_with(
+            &client,
+            "set_property",
+            json!({ "entity": sword, "component": "MeshComponent", "path": "handle", "value": shapes::CUBE.simple_hex() }),
+        )
+        .await;
         client.cancel().await.unwrap();
-        AssetPages { pages, malformed }
+        AssetPages {
+            pages,
+            malformed,
+            shaped: serde_json::from_str(&shaped).unwrap(),
+        }
     }) else {
         return;
     };
@@ -1221,7 +1241,14 @@ fn list_assets_filters_pages_and_folds_an_import_under_its_scene() {
         "StandardMaterial",
         material,
     );
-    let AssetPages { pages, malformed } = served.result;
+    let built_in = |name: &str, id: AssetId| entry(name, "Mesh", id) + " · built in";
+    let cube = built_in("engine/cube", shapes::CUBE);
+    let cylinder = built_in("engine/cylinder", shapes::CYLINDER);
+    let AssetPages {
+        pages,
+        malformed,
+        shaped,
+    } = served.result;
     assert_eq!(
         pages[0],
         format!("5 assets match; showing 1–5:\n{level}\n{rock}\n{tree}\n{face}\n{bark}")
@@ -1234,7 +1261,7 @@ fn list_assets_filters_pages_and_folds_an_import_under_its_scene() {
     );
     assert_eq!(
         pages[2],
-        format!("3 assets match; showing 1–3:\n{rock}\n{tree}\n{mesh}")
+        format!("5 assets match; showing 1–5:\n{rock}\n{tree}\n{mesh}\n{cube}\n{cylinder}")
     );
     assert_eq!(
         pages[3],
@@ -1242,6 +1269,12 @@ fn list_assets_filters_pages_and_folds_an_import_under_its_scene() {
     );
     assert_eq!(pages[4], format!("1 asset matches; showing 1–1:\n{bark}"));
     assert_eq!(pages[5], format!("1 asset matches; showing 1–1:\n{tree}"));
+    assert_eq!(pages[6], format!("1 asset matches; showing 1–1:\n{cube}"));
+    assert_eq!(
+        shaped["value"]["handle"],
+        shapes::CUBE.simple_hex(),
+        "a mesh field takes a built-in mesh's id"
+    );
     assert_eq!(malformed.is_error, Some(true), "{malformed:?}");
     let malformed: Value = serde_json::from_str(&text(&malformed)).unwrap();
     assert_eq!(malformed["code"], "invalid_arguments");
