@@ -61,8 +61,9 @@ Tasks must agree on these exactly.
 - Signal `PlanView { entity: Option<Entity> }`.
 - Tools `measure` (read-only, `Needs::Scene`) and `plan_view`
   (`Needs::Scene`).
-- `PlaceAsset` gains `yaw: f32`, `scale: f32`, `drop: bool` and
-  `fit_to: Option<Entity>`.
+- `PlaceAsset` gains `yaw: Option<f32>`, `scale: Option<f32>`, `drop: bool`
+  and `fit_to: Option<Entity>`. A given yaw or scale is world-space; an
+  omitted one leaves the entity turned and sized as its parent is, as before.
 - `FitReport { scale: f32, filled: Vec3, target_size: Vec3 }`, carried by
   `AssetPlaced` as `fit: Option<FitReport>`.
 
