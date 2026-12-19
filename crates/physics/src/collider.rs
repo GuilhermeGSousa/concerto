@@ -100,20 +100,14 @@ impl Collider {
     }
 
     fn body_scale(&self, entity: Entity, scale: Vec3) -> Vec3 {
-        if !matches!(
-            self.kind,
-            ShapeKind::Sphere { .. } | ShapeKind::Capsule { .. }
-        ) {
-            return scale;
-        }
-        let size = scale.abs();
-        let largest = size.max_element();
-        if largest - size.min_element() > UNIFORM_SCALE_TOLERANCE * largest {
+        let body_scale = self.kind.body_scale(scale);
+        let largest = body_scale.abs().max_element();
+        if (body_scale.abs() - scale.abs()).max_element() > UNIFORM_SCALE_TOLERANCE * largest {
             warn!(
                 "Entity {entity:?} has a sphere or capsule collider under a scale of {scale} that differs by axis: using {largest} on every axis"
             );
         }
-        Vec3::splat(largest)
+        body_scale
     }
 }
 

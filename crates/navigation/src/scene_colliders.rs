@@ -6,7 +6,11 @@ use concerto_foundation::{
     transform::Transform,
 };
 use concerto_mesh::{Mesh, MeshComponent};
-use concerto_physics::{collider::BoxCollider, sensor::Sensor, shape::MeshCollider};
+use concerto_physics::{
+    collider::{BoxCollider, CapsuleCollider, SphereCollider},
+    sensor::Sensor,
+    shape::MeshCollider,
+};
 use concerto_reflect::{LeafError, LeafHook, Reflect, decode_leaf};
 use concerto_scene::scene::{Scene, SceneNode, SerializedComponent};
 use glam::{Affine3A, Vec3};
@@ -78,17 +82,30 @@ impl NodeCollider {
             transform.translation,
         );
         let sensor = find::<Sensor>(node).is_some();
-        let shape = match decoded::<BoxCollider>(node) {
+        let shape = match Self::bounding_half_extents(node) {
             Some(_) if sensor => None,
-            Some(box_collider) => Some(Shape::Box {
-                half_extents: box_collider.half_extents.abs().max(Vec3::splat(0.001)),
-            }),
+            Some(half_extents) => Some(Shape::Box { half_extents }),
             None if find::<MeshCollider>(node).is_some() => {
                 mesh_id(node).map(|id| Shape::Mesh { id })
             }
             None => None,
         };
         Self { transform, shape }
+    }
+
+    fn bounding_half_extents(node: &SceneNode) -> Option<Vec3> {
+        if let Some(box_collider) = decoded::<BoxCollider>(node) {
+            return Some(box_collider.half_extents.abs().max(Vec3::splat(0.001)));
+        }
+        if let Some(capsule) = decoded::<CapsuleCollider>(node) {
+            let radius = capsule.radius.max(0.001);
+            return Some(Vec3::new(
+                radius,
+                capsule.half_height.max(0.0) + radius,
+                radius,
+            ));
+        }
+        decoded::<SphereCollider>(node).map(|sphere| Vec3::splat(sphere.radius.abs().max(0.001)))
     }
 }
 

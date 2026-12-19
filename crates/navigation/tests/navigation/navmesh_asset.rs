@@ -23,7 +23,11 @@ use concerto_navigation::{
     NavAgent, NavDestination, NavMesh, NavMeshComponent, NavMeshData, NavMeshGeometry,
     NavMeshSettings, NavMeshStatus, NavPoint, NavRoute, NavigationPlugin,
 };
-use concerto_physics::{collider::BoxCollider, sensor::Sensor, shape::MeshCollider};
+use concerto_physics::{
+    collider::{BoxCollider, CapsuleCollider, SphereCollider},
+    sensor::Sensor,
+    shape::MeshCollider,
+};
 use concerto_reflect::Reflect;
 use concerto_scene::node_id::NodeId;
 use concerto_scene::scene::{Scene, SceneNode};
@@ -186,6 +190,23 @@ fn obstacle() -> SceneNode {
     )
 }
 
+fn capsule_obstacle() -> SceneNode {
+    with(
+        node("capsule", Vec3::new(0.0, 1.0, 0.0), Vec::new()),
+        &CapsuleCollider {
+            radius: 0.5,
+            half_height: 0.5,
+        },
+    )
+}
+
+fn sphere_obstacle() -> SceneNode {
+    with(
+        node("sphere", Vec3::new(0.0, 0.5, 0.0), Vec::new()),
+        &SphereCollider { radius: 0.5 },
+    )
+}
+
 fn navmesh_of(scenes: &[AssetId]) -> NavMesh {
     scenes.iter().fold(NavMesh::new(), |navmesh, id| {
         navmesh.with_scene(AssetHandle::weak(*id))
@@ -245,6 +266,21 @@ fn solid_colliders_in_a_scene_are_baked_and_sensor_boxes_are_not() {
         Level {
             name: "a sensor box obstacle",
             build: |_| scene(vec![floor(), with(obstacle(), &Sensor)]),
+            around: false,
+        },
+        Level {
+            name: "a capsule obstacle",
+            build: |_| scene(vec![floor(), capsule_obstacle()]),
+            around: true,
+        },
+        Level {
+            name: "a sphere obstacle",
+            build: |_| scene(vec![floor(), sphere_obstacle()]),
+            around: true,
+        },
+        Level {
+            name: "a sensor capsule obstacle",
+            build: |_| scene(vec![floor(), with(capsule_obstacle(), &Sensor)]),
             around: false,
         },
         Level {

@@ -46,6 +46,34 @@ pub enum ShapeKind {
     Mesh,
 }
 
+impl ShapeKind {
+    /// The scale a body of this shape takes from an entity whose scale is `scale`.
+    ///
+    /// A box or a mesh keeps `scale`. A sphere or a capsule cannot be scaled differently on each
+    /// axis, so it takes the largest absolute component of `scale` on every axis.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use concerto_physics::shape::ShapeKind;
+    /// use glam::Vec3;
+    ///
+    /// let scale = Vec3::new(1.0, -2.0, 0.5);
+    /// let sphere = ShapeKind::Sphere { radius: 0.5 };
+    /// let cuboid = ShapeKind::Cuboid {
+    ///     half_extents: Vec3::splat(0.5),
+    /// };
+    /// assert_eq!(sphere.body_scale(scale), Vec3::splat(2.0));
+    /// assert_eq!(cuboid.body_scale(scale), scale);
+    /// ```
+    pub fn body_scale(&self, scale: Vec3) -> Vec3 {
+        match self {
+            Self::Sphere { .. } | Self::Capsule { .. } => Vec3::splat(scale.abs().max_element()),
+            Self::Cuboid { .. } | Self::Mesh => scale,
+        }
+    }
+}
+
 /// A collision shape built by the active backend, together with what it is as plain data.
 pub struct PhysicsShape(
     pub(crate) <ActiveBackend as PhysicsBackend>::ShapeHandle,

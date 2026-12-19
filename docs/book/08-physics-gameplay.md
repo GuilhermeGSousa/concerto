@@ -301,7 +301,7 @@ physics holds. Register `PhysicsGizmosPlugin` after `DefaultPlugins`; the
 In the editor the layers are component gizmo kinds, once the game lists
 `concerto-physics-editor`: `Collider`, `Ragdoll` (on the entity that holds the
 `RagdollId`), `Contacts`, and, drawn from the authored components where no body
-exists yet, `Box collider`, `Mesh collider` and `Sensor`, plus `Body sense` for a `BodySense`. The viewport's Gizmos
+exists yet, `Box collider`, `Sphere collider`, `Capsule collider`, `Mesh collider` and `Sensor`, plus `Body sense` for a `BodySense`. The viewport's Gizmos
 menu and the `gizmos` tool turn each on by name, for the selection or for every
 entity. In a game without the editor, use the `PhysicsGizmos` resource. Both
 need `DebugGizmosPlugin`, which the plugin adds when the `App` has a renderer.
@@ -1231,8 +1231,9 @@ A `NavMesh` asset is the walkable floor of a level, as polygons. It lists the
 | `cell_height` | 0.05 m | the vertical resolution of the bake |
 
 The mesh is derived data: its file holds the scene list and the settings, and
-the polygons are baked from the box and mesh colliders of those scenes, sensor
-boxes left out, when the asset loads, cached, and cooked into the file by
+the polygons are baked from the box, sphere, capsule and mesh colliders of those
+scenes, a sphere or a capsule as its bounding box and sensors left out, when the
+asset loads, cached, and cooked into the file by
 `--cook` (see [Derived data](../asset-importing.md#derived-data)). A game that
 builds its geometry in code fills a `NavMeshGeometry`, calls `NavMeshGeometry::bake`, and adds
 `NavMesh::baked(settings, data)` with `AssetServer::add`.
