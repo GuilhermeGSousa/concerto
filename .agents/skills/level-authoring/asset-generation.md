@@ -70,4 +70,7 @@ the next piece and report the blocked ones at the gate.
 
 Made once per game, the first time this procedure runs there: a plane of
 10 m, the game's character standing at the origin, and one directional light
-with no colour. Save it and commit it with the level.
+with no colour. If the editor has no way to stand the game's character in a
+scene, use a `cylinder` shape of the character's height and twice its radius
+in its place, and say so in `assets.md`. Save it and commit it with the
+level.

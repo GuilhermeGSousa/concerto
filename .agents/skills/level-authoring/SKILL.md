@@ -28,6 +28,12 @@ Design: `.agents/specs/2026-12-19-level-authoring-skill-design.md`.
   Stage by name, from the paths `import_source` and `create_asset` answered.
 - The editor drops unsaved edits when its client disconnects. Call `save` at
   the end of every step that changes a scene.
+- Build the game's editor before the session starts, or the MCP server can
+  time out while it compiles:
+  `cargo build --manifest-path ../<game>/Cargo.toml -p <game>-editor`.
+- `place_shape` needs `ShapesPlugin`, which `DefaultPlugins` brings. If the
+  first `place_shape` is refused naming that plugin, stop: the game's recipe
+  does not register it, and that is the owner's change to make.
 
 ## Where things go
 
@@ -48,7 +54,9 @@ Design: `.agents/specs/2026-12-19-level-authoring-skill-design.md`.
 
 A source at `assets/<path>/<name>.glb` imports to `content/<path>/<name>/`.
 Commit only the captures of a passed gate; the rest stay in the scratch
-directory.
+directory. Committed captures go through Git LFS: before the first, add
+`design/**/captures/*.png filter=lfs diff=lfs merge=lfs -text` to the game's
+`.gitattributes`.
 
 ## Stage 1: paper
 
@@ -135,9 +143,12 @@ and answers the brief's open questions.
    Compare with `layout.svg`. `measure` anything in doubt.
 7. **Light**, from the brief's lighting plan. Follow [Light](#light).
 8. **Collision.** Follow [collision.md](collision.md).
-9. **Walk.** `play`, then `send_input` along the route, then `stop`. Write
-   `walk.md`: the time of each leg, anywhere the character sticks, each space
-   reached, each sight line held or not.
+9. **Walk.** `save` first. `play`, then `send_input` along the route, then
+   `stop`. Write `walk.md`: the time of each leg, anywhere the character
+   sticks, each space reached, each sight line held or not. If `play` does
+   not answer, the game does not start, or `stop` does not bring the scene
+   back (#1209), say exactly that in `walk.md` and leave the walk to the
+   owner at the gate. Never write a walk you did not make.
 10. **Capture** every shot (see [Captures](#captures)) and write `sheet.md`.
 11. **Review** (see [Review](#review)), against the rubric's program,
     composition, lighting, scale and collision sections.
@@ -199,7 +210,9 @@ not playing, and `status` saying `busy: no`, for each shot in `shots.toml`:
 
 1. `set_camera` with the shot's `position` and `look_at`, and `fovy` from the
    brief.
-2. `screenshot` the viewport with `path` and `max_edge` 1600, three times:
+2. `screenshot` the viewport with `max_edge` 1600 and an absolute `path`,
+   since a relative one is read from the editor's working directory, three
+   times:
 
 | Picture | Before it | Read for |
 |---|---|---|
