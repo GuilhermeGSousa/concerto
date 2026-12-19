@@ -1,7 +1,11 @@
 use concerto_app::App;
 use concerto_physics::{
-    collider::BoxCollider, physics_pipeline::PhysicsPipeline, physics_state::PhysicsState,
-    plugin::PhysicsPlugin, sensor::Sensor, shape::MeshCollider,
+    collider::{BoxCollider, CapsuleCollider, SphereCollider},
+    physics_pipeline::PhysicsPipeline,
+    physics_state::PhysicsState,
+    plugin::PhysicsPlugin,
+    sensor::Sensor,
+    shape::MeshCollider,
 };
 use concerto_scene::scene::Scene;
 use glam::Vec3;
@@ -40,6 +44,21 @@ fn an_edit_app_opens_and_saves_each_collider_component() {
             })
             .unwrap(),
             type_name: "concerto_physics::collider::BoxCollider",
+        },
+        Authored {
+            name: "SphereCollider",
+            stored: concerto_reflect::ReflectedValue::encode(&SphereCollider { radius: 2.0 })
+                .unwrap(),
+            type_name: "concerto_physics::collider::SphereCollider",
+        },
+        Authored {
+            name: "CapsuleCollider",
+            stored: concerto_reflect::ReflectedValue::encode(&CapsuleCollider {
+                radius: 0.4,
+                half_height: 0.9,
+            })
+            .unwrap(),
+            type_name: "concerto_physics::collider::CapsuleCollider",
         },
         Authored {
             name: "Sensor",

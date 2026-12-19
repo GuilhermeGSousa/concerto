@@ -33,6 +33,8 @@ cmd.spawn((MeshCollider, MeshComponent { handle: floor_mesh }, floor_transform))
 | Capsule | `Collider::capsule(half_height, radius)` |
 | The entity's own mesh, static | `MeshCollider`, next to a `MeshComponent` |
 | A box collider authored in a scene | `BoxCollider { half_extents }`, half extents, `0.5` on each axis by default |
+| A sphere collider authored in a scene | `SphereCollider { radius }`, `0.5` by default |
+| A capsule collider authored in a scene | `CapsuleCollider { radius, half_height }`, along the local Y axis, `0.25` and `0.5` by default, which is 1.5 m tall |
 
 `RigidBody` has a `density`, a `motion_type` (`Dynamic` by default) and
 `allowed_dofs`, which can lock rotation: a character uses
@@ -51,8 +53,14 @@ the entity now is, as a door does when it swings.
 
 The body is built from the `Collider` once. Inserting a new `Collider` on the
 entity rebuilds its body from the new shape, which is how editing a
-`BoxCollider` in the inspector or over MCP takes effect. A `BoxCollider` on an
-entity that also has a `MeshCollider` wins over the mesh.
+`BoxCollider`, a `SphereCollider` or a `CapsuleCollider` in the inspector or
+over MCP takes effect. Removing one of the three removes the `Collider` it
+built, and the body with it.
+
+An entity uses one authored collider: the first it has of `BoxCollider`,
+`CapsuleCollider`, `SphereCollider` and `MeshCollider`, with a warning when it
+has more than one. When one of the first three is removed and another is
+left, the body is rebuilt from that one on the next update.
 
 A `MeshComponent` with no material is drawn plain grey, so a `MeshCollider`
 entity like the floor above is visible. Give it a material to choose how it
@@ -143,8 +151,9 @@ hurt by its own amount.
 
 An entity carries one listener per signal type, so two features that react to
 one sensor share its `Listener<SensorEnter>`. A sensor placed in a scene, as a
-`BoxCollider` with a `Sensor`, carries no listener: the game adds one, for
-example from an `On<Add<Sensor>>` listener.
+`BoxCollider`, a `SphereCollider` or a `CapsuleCollider` with a `Sensor`,
+carries no listener: the game adds one, for example from an
+`On<Add<Sensor>>` listener.
 
 - **What it detects:** dynamic and kinematic bodies, awake or asleep. It does
   not detect static colliders or other sensors. A body that falls asleep inside
@@ -157,11 +166,12 @@ example from an `On<Add<Sensor>>` listener.
   `Collider`, the sensor gets a `SensorExit` naming it. By then the entity may
   no longer exist. A despawned sensor hears nothing, since its listeners go
   with it. Rebuilding either body of a pair, by inserting a new `Collider` or
-  by editing a sensor's `BoxCollider` while playing, sends `SensorExit` then
-  `SensorEnter`.
+  by editing a sensor's `BoxCollider`, `SphereCollider` or `CapsuleCollider`
+  while playing, sends `SensorExit` then `SensorEnter`.
 - **Shapes:** a sensor is a sphere, box or capsule. A triangle mesh has no
-  inside, so a `Sensor` on a `MeshCollider` without a `BoxCollider` is ignored,
-  with a warning; a `BoxCollider` beside it wins, and the box is the sensor.
+  inside, so a `Sensor` on a `MeshCollider` alone is ignored, with a warning;
+  a `BoxCollider`, `CapsuleCollider` or `SphereCollider` beside it wins, and
+  that shape is the sensor.
 - **Queries:** `cast_ray`, `cast_sphere` and the ground probe never hit a
   sensor.
 

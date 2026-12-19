@@ -18,7 +18,7 @@ use log::warn;
 use crate::{
     aabb::Aabb,
     backend::{MeshShapeCreationError, PhysicsBackend},
-    collider::{BoxCollider, Collider},
+    collider::{BoxCollider, CapsuleCollider, Collider, SphereCollider},
     ActiveBackend,
 };
 
@@ -142,8 +142,9 @@ impl PhysicsMeshShapes {
 
 /// Gives the entity a triangle mesh [`Collider`] built from its [`MeshComponent`]'s mesh.
 ///
-/// A [`BoxCollider`] on the same entity takes precedence. A mesh the backend rejects is skipped
-/// with a warning and the `MeshCollider` removed. A mesh collider cannot be a sensor.
+/// A [`BoxCollider`], [`CapsuleCollider`] or [`SphereCollider`] on the same entity takes
+/// precedence. A mesh the backend rejects is skipped with a warning and the `MeshCollider`
+/// removed. A mesh collider cannot be a sensor.
 #[derive(Component, Reflect, Default)]
 #[reflect(Component, Default, SceneComponent)]
 pub struct MeshCollider;
@@ -151,7 +152,13 @@ pub struct MeshCollider;
 pub(crate) fn generate_mesh_shapes(
     meshes_to_generate: Query<
         (Entity, &MeshComponent),
-        (With<MeshCollider>, Without<Collider>, Without<BoxCollider>),
+        (
+            With<MeshCollider>,
+            Without<Collider>,
+            Without<BoxCollider>,
+            Without<CapsuleCollider>,
+            Without<SphereCollider>,
+        ),
     >,
     meshes: Res<AssetStore<Mesh>>,
     mut mesh_shapes: ResMut<PhysicsMeshShapes>,

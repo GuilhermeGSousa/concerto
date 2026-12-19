@@ -1,7 +1,8 @@
 use concerto_ecs::component::{Component, ComponentLifecycleCallback, ComponentLifecycleContext};
 use concerto_ecs::reflect::{ReflectComponent, ReflectSceneComponent};
+use concerto_ecs::signal::{lifecycle::Remove, On};
 use concerto_ecs::world::RestrictedWorld;
-use concerto_ecs::{Changed, CommandQueue, Entity, Query, Res, ResMut, Without};
+use concerto_ecs::{Added, Changed, CommandQueue, Entity, Or, Query, Res, ResMut, Without};
 
 use concerto_foundation::assets::handle::AssetHandle;
 use concerto_foundation::transform::GlobalTransform;
@@ -170,9 +171,46 @@ impl Default for BoxCollider {
     }
 }
 
-/// Inserts a `Collider::cuboid` for every new or edited `BoxCollider`, with each half extent at least 0.001.
+/// A sphere collider authored in a scene: `Collider::sphere` of this radius.
+#[derive(Component, Reflect, Clone, Copy, Debug)]
+#[reflect(Component, Default, SceneComponent)]
+pub struct SphereCollider {
+    /// The radius in metres; the collider uses the absolute value, raised to at least 0.001.
+    pub radius: f32,
+}
+
+impl Default for SphereCollider {
+    fn default() -> Self {
+        Self { radius: 0.5 }
+    }
+}
+
+/// A capsule collider along the local Y axis, authored in a scene: `Collider::capsule`.
+#[derive(Component, Reflect, Clone, Copy, Debug)]
+#[reflect(Component, Default, SceneComponent)]
+pub struct CapsuleCollider {
+    /// The radius of the cylinder and its caps, in metres, at least 0.001.
+    pub radius: f32,
+    /// Half the length of the cylinder between the caps, in metres, at least 0.
+    pub half_height: f32,
+}
+
+impl Default for CapsuleCollider {
+    fn default() -> Self {
+        Self {
+            radius: 0.25,
+            half_height: 0.5,
+        }
+    }
+}
+
+/// Inserts a `Collider::cuboid` for every `BoxCollider` that is new or edited, or whose entity has
+/// no [`Collider`], with each half extent at least 0.001.
+///
+/// An entity with more than one authored collider uses the first it has of `BoxCollider`,
+/// [`CapsuleCollider`], [`SphereCollider`] and [`MeshCollider`].
 pub fn build_box_colliders(
-    boxes: Query<(Entity, &BoxCollider), Changed<BoxCollider>>,
+    boxes: Query<(Entity, &BoxCollider), Or<(Changed<BoxCollider>, Without<Collider>)>>,
     mut cmd: CommandQueue,
 ) {
     for (entity, box_collider) in boxes.iter() {
@@ -181,6 +219,89 @@ pub fn build_box_colliders(
             Collider::cuboid(half_extents.x, half_extents.y, half_extents.z),
             entity,
         );
+    }
+}
+
+/// Inserts a `Collider::capsule` for every `CapsuleCollider` that is new or edited, or whose
+/// entity has no [`Collider`], with a radius of at least 0.001 and a half height of at least 0.
+///
+/// It skips an entity with a [`BoxCollider`], which takes precedence.
+pub fn build_capsule_colliders(
+    capsules: Query<
+        (Entity, &CapsuleCollider),
+        (
+            Without<BoxCollider>,
+            Or<(Changed<CapsuleCollider>, Without<Collider>)>,
+        ),
+    >,
+    mut cmd: CommandQueue,
+) {
+    for (entity, capsule) in capsules.iter() {
+        cmd.insert(
+            Collider::capsule(capsule.half_height.max(0.0), capsule.radius.max(0.001)),
+            entity,
+        );
+    }
+}
+
+/// Inserts a `Collider::sphere` for every `SphereCollider` that is new or edited, or whose entity
+/// has no [`Collider`], with a radius of at least 0.001.
+///
+/// It skips an entity with a [`BoxCollider`] or a [`CapsuleCollider`], which take precedence.
+pub fn build_sphere_colliders(
+    spheres: Query<
+        (Entity, &SphereCollider),
+        (
+            Without<BoxCollider>,
+            Without<CapsuleCollider>,
+            Or<(Changed<SphereCollider>, Without<Collider>)>,
+        ),
+    >,
+    mut cmd: CommandQueue,
+) {
+    for (entity, sphere) in spheres.iter() {
+        cmd.insert(Collider::sphere(sphere.radius.abs().max(0.001)), entity);
+    }
+}
+
+pub(crate) fn remove_built_collider<T: Component>(on: On<Remove<T>>, mut cmd: CommandQueue) {
+    cmd.remove::<Collider>(on.signal().entity);
+}
+
+pub(crate) fn warn_of_extra_colliders(
+    authored: Query<
+        (
+            Entity,
+            Option<&BoxCollider>,
+            Option<&CapsuleCollider>,
+            Option<&SphereCollider>,
+            Option<&MeshCollider>,
+        ),
+        Or<(
+            Added<BoxCollider>,
+            Added<CapsuleCollider>,
+            Added<SphereCollider>,
+            Added<MeshCollider>,
+        )>,
+    >,
+) {
+    for (entity, box_collider, capsule, sphere, mesh) in authored.iter() {
+        let present: Vec<&str> = [
+            box_collider.map(|_| "BoxCollider"),
+            capsule.map(|_| "CapsuleCollider"),
+            sphere.map(|_| "SphereCollider"),
+            mesh.map(|_| "MeshCollider"),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        if present.len() > 1 {
+            warn!(
+                "Entity {entity:?} has more than one authored collider: using {}, ignoring {}",
+                present[0],
+                present[1..].join(", ")
+            );
+        }
     }
 }
 
@@ -201,7 +322,6 @@ pub fn register_colliders(
             Option<&ColliderOffset>,
             Option<&Sensor>,
             Option<&MeshCollider>,
-            Option<&BoxCollider>,
             Option<&Contacts>,
             Option<&GravityScale>,
             Option<&CollisionLayers>,
@@ -220,7 +340,6 @@ pub fn register_colliders(
         offset,
         sensor,
         mesh_collider,
-        box_collider,
         contacts,
         gravity_scale,
         layers,
@@ -229,7 +348,7 @@ pub fn register_colliders(
         let Some(shape) = collider.shape(mesh_shapes.as_deref()) else {
             continue;
         };
-        let mesh_shape = mesh_collider.is_some() && box_collider.is_none();
+        let mesh_shape = mesh_collider.is_some() && collider.kind() == ShapeKind::Mesh;
         let sensor = match (sensor, mesh_shape) {
             (Some(_), true) => {
                 warn!("Ignoring Sensor on entity {entity:?}: a mesh collider cannot be a sensor");
