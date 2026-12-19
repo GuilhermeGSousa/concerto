@@ -126,7 +126,8 @@ cargo run -p tech-demo-editor -- --mcp --project <scratch copy of the tech demo>
 from the tech demo checked out beside this repository in `../tech-demo`, so an
 agent working in the repository can start its own editor. That entry opens the
 game's own project; an agent that will change anything opens a scratch copy
-with `open_project` first. The entry runs `cargo run`, which compiles the editor
+with `open_project` first, unless it is authoring a level with the
+`level-authoring` skill, which works in the game's own project on a branch. The entry runs `cargo run`, which compiles the editor
 before it starts and can outlast an MCP client's connect timeout, so build it
 first with
 `cargo build --manifest-path ../tech-demo/Cargo.toml -p tech-demo-editor`.

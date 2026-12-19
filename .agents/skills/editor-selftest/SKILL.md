@@ -85,7 +85,8 @@ shows up.
 ## Rules
 
 - **Never point a saving or importing flow at `examples/*` or a sibling game
-  repository.** Copy `../tech-demo/content` to `<scratch>/td/content` and
+  repository.** Only the `level-authoring` skill does, on a branch, for the
+  level it is building. Copy `../tech-demo/content` to `<scratch>/td/content` and
   `../tech-demo/content.toml` to `<scratch>/td/content.toml`, and pass
   `--project <scratch>/td`: `--project` takes the directory that contains
   `content/`, and given the `content` directory itself the editor opens an

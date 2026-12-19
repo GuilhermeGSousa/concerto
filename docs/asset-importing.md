@@ -48,7 +48,9 @@ such as a texture an OBJ's `.mtl` names, is skipped with a warning naming it whe
 it cannot be read, and the import goes on without it. A missing `.mtl`, or a
 glTF's missing `.bin` or external image, still fails the import. To
 re-import a game's sources, run its editor over a scratch copy of the
-project, never over the game's own directory:
+project, never over the game's own directory (a level authored with the
+`level-authoring` skill is the exception: its imports are meant to be
+committed, on a branch of the game's repository):
 
 ```sh
 cd ../tech-demo
