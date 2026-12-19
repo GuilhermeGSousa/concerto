@@ -32,7 +32,7 @@ use glam::{Mat4, Vec2, Vec3};
 
 use crate::import_fold::shown_name;
 use crate::tools::{
-    camera::{EditorCamera, ViewportPointer},
+    camera::{EditorCamera, ViewportPointer, subtree},
     entity_ops::new_parent,
     picking::{pick_hit, ray_through},
     scene::{RevealEntity, SceneRoot, SceneStatus, report_edit, write},
@@ -342,19 +342,14 @@ fn under_pointer(world: &mut World, pointer: Vec2) -> anyhow::Result<Vec3> {
 }
 
 fn scene_meshes(world: &mut World) -> Vec<Candidate> {
-    let mut scene = std::collections::HashSet::new();
-    let mut stack: Vec<Entity> = world
+    let roots: Vec<Entity> = world
         .query::<(Entity, &SceneRoot), ()>()
         .iter(world)
         .map(|(root, _)| root)
         .collect();
-    while let Some(entity) = stack.pop() {
-        if scene.insert(entity)
-            && let Some(children) = world.get_component_for_entity::<Children>(entity)
-        {
-            stack.extend(children.iter().copied());
-        }
-    }
+    let scene = subtree(roots, |entity| {
+        world.get_component_for_entity::<Children>(entity)
+    });
     world
         .query::<(Entity, &MeshComponent, &Aabb, &GlobalTransform), ()>()
         .iter(world)

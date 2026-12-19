@@ -176,10 +176,9 @@ pub(crate) fn pick_on_click(
         return;
     };
 
-    let mut in_scene = std::collections::HashSet::new();
-    for (root, _) in roots.iter() {
-        in_scene.extend(subtree(root, &children));
-    }
+    let in_scene = subtree(roots.iter().map(|(root, _)| root), |entity| {
+        children.get_entity(entity)
+    });
     match pick(
         &ray,
         &meshes,

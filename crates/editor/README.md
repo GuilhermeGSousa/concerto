@@ -220,8 +220,19 @@ editor's working directory, and the answer is one line with no picture,
 `wrote <path> · <width> × <height>`; a path whose folder does not exist, or
 that cannot be written, answers `invalid_arguments` and writes nothing. It
 is the last frame drawn: the viewport's picture changes only when the edit
-`App` steps. `scene_tree`, `find_entities`, `inspect` of an entity and
-`screenshot`'s viewport need an open scene. These six look.
+`App` steps. `measure` answers the world-space bounds of `entity` and
+everything under it, in metres, as
+`size 4.00 × 3.00 × 0.30 m · centre [2.00, 1.50, 0.00] · bottom centre [2.00, 0.00, 0.00]`;
+without `entity`, of everything under the scene's root, which leaves out the
+editor's own grid, or while a game plays of every entity of the game. The bounds are the boxes of the meshes there, each under its entity's
+transform, merged into one box on the world's axes, so a shape that is turned
+measures larger than its own size: a ramp reads its run by its rise, not its
+slab. An entity has its box only once its mesh has loaded and a frame has run.
+While a mesh there has none, the answer is `busy`, not a size that leaves the
+mesh out, and says to try again after a call that runs a frame; a mesh that
+failed to load keeps it `busy`. With no mesh there at all it answers
+`nothing_to_measure`. `scene_tree`, `find_entities`, `inspect` of an entity,
+`measure` and `screenshot`'s viewport need an open scene. These seven look.
 
 `open_project` opens `path` and answers once the catalogue is read; the
 project's default or first scene then opens, as it does when the editor opens
@@ -282,11 +293,25 @@ positive yaw turns left, and pitch is up from level, kept within ±1.55. `fovy`
 sets the lens, the vertical field of view in radians, from 0.01 to 3; without
 it the lens stays as it is, and `frame` puts the default, 0.785, back. Giving
 both forms, neither, a `look_at` at the position, a `fovy` outside its range, or a number that is not
-finite in an `f32` (beyond about ±3.4e38) answers `invalid_arguments`. `frame` and `set_camera` answer the camera's pose, its
+finite in an `f32` (beyond about ±3.4e38) answers `invalid_arguments`.
+`plan_view` puts the camera above `entity` and everything under it, or above
+everything under the scene's root without one, so the viewport reads as a
+plan: looking down with yaw 0 at the pitch limit, 1.2° off vertical, through a
+10° lens (0.175), from the distance at which what it measures fills the
+picture less a 10% margin, with the camera's far plane raised to reach it, as
+`frame` raises it. It measures as `measure` does, and answers `busy` or
+`nothing_to_measure` as `measure` does, leaving the camera where it was. Its
+answer is the pose and, on a second line,
+`1 px = 0.034 m · up is -Z · right is +X`: what one pixel covers in the
+viewport's picture at full size, the size on `status`'s `viewport:` line, at
+the height of the middle of what was measured. The lens is long, not
+parallel, so what is nearer the camera draws a little larger, and a
+`screenshot` scaled down by `max_edge` scales the pixel with it. `frame` puts
+the default lens back. `frame`, `set_camera` and `plan_view` answer the camera's pose, its
 position, yaw, pitch, lens and the direction it looks along, once the edit `App` has
 stepped and the camera shows it; the edit `App` steps only while the viewport
-shows the scene. While a game plays both answer `refused`, since the game has
-no editor camera. All three need an open scene.
+shows the scene. While a game plays all three answer `refused`, since the game has
+no editor camera. All four need an open scene.
 
 `gizmos` lists the component gizmo kinds of the edited scene's `App`, or of the
 game while it plays, one `Bounds · selected` or `Navmesh · always` line per
@@ -1291,7 +1316,9 @@ Right-drag looks around;
 WASD and Q/E move while looking, Shift boosts speed, middle-drag pans, and the
 wheel dollies or adjusts flight speed while looking. F frames the selection;
 Shift-F frames the scene. Framing puts the default lens back when `set_camera`
-changed it.
+or a plan view changed it. The `PlanView` signal looks down on an entity and
+its descendants, or on the scene, through a 10° lens; the `plan_view` tool
+triggers it, and no key or panel does.
 
 ## Placing assets
 

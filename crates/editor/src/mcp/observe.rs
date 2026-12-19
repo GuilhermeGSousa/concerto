@@ -9,21 +9,26 @@ use concerto_ecs::{
     signal::listener::GlobalListener,
     system::input::{ComponentMetadata, StaticSystemInput, SystemInputData},
 };
-use concerto_foundation::assets::{
-    asset_server::AssetServer,
-    asset_store::AssetStore,
-    registry::{AssetEntry, AssetRegistry},
+use concerto_foundation::{
+    assets::{
+        asset_server::AssetServer,
+        asset_store::AssetStore,
+        registry::{AssetEntry, AssetRegistry},
+    },
+    transform::GlobalTransform,
 };
 use concerto_mcp::{
     AppMcpExt, McpRead, McpServe, McpTool, Needs, Reply, ToolCalls, ToolError, answer_unanswered,
     host::HostPicture, receive_read_only_calls,
 };
+use concerto_mesh::{Aabb, AabbSource, MeshComponent};
 use concerto_reflect::{Reflect, ReflectInternal, TypeRegistry, to_json};
 use concerto_render::{gpu::Gpu, render_asset::render_texture::RenderTexture};
 use concerto_scene::{
     link::{SceneLink, SceneLinkState},
     scene::Scene,
 };
+use glam::Vec3;
 use image::{ImageFormat, RgbaImage, imageops::FilterType};
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -50,7 +55,12 @@ use crate::{
     links::{change_lines, link_row, state_text},
     placement::PlaceableKinds,
     project::ProjectState,
-    tools::{camera::FlyCamera, links::OpenLinks, scene::SceneRoot, selection::Selection},
+    tools::{
+        camera::{FlyCamera, scene_bounds, subtree},
+        links::OpenLinks,
+        scene::SceneRoot,
+        selection::Selection,
+    },
 };
 
 /// The editor's build, as a `build:` line with the game's and engine's short SHAs or `dev`, and what it has open: the project, its documents, the active one and its values, the selection, the panels' sizes, the viewport's size, and whether it is busy.
@@ -110,6 +120,13 @@ pub struct Inspect {
     pub entity: Option<String>,
     /// The components to show, by short name such as Transform or by full type path; all but the internal ones when absent, which `"internal"` in the answer names.
     pub components: Option<Vec<String>>,
+}
+
+/// The world-space bounds of an entity with everything under it, or of the whole scene, in metres, as `size <x> × <y> × <z> m · centre [x, y, z] · bottom centre [x, y, z]`: the merged boxes of the meshes there. A mesh has its box a frame after it loads, and until then the answer is busy.
+#[derive(Deserialize, JsonSchema)]
+pub struct Measure {
+    /// The entity to measure with its descendants, such as 42v3, as scene_tree shows it; the whole scene without one.
+    pub entity: Option<String>,
 }
 
 /// A PNG of the viewport, the scene being edited or the game playing, with the camera's pose while editing; or of the whole editor, panels included. With path the PNG is written to a file and the answer is one line.
@@ -172,6 +189,7 @@ pub(super) fn build(app: &mut App) {
             find_entities,
         )
         .add_tool::<Inspect, _>(McpTool::read_only("inspect").needs(Needs::Scene), inspect)
+        .add_tool::<Measure, _>(McpTool::read_only("measure").needs(Needs::Scene), measure)
         .add_tool::<Screenshot, _>(
             McpTool::read_only("screenshot").needs(Needs::Scene),
             screenshot_editor,
@@ -950,6 +968,85 @@ fn inspect(
         });
         match answer {
             Ok(text) => reply.ok(text),
+            Err(error) => reply.err(error),
+        }
+    }
+}
+
+pub(super) type BoundsInputs = (
+    Query<'static, 'static, Entity, With<SceneRoot>>,
+    TopLevel,
+    Query<'static, 'static, &'static Children>,
+    Query<'static, 'static, (Entity, &'static Aabb, &'static GlobalTransform)>,
+    Query<'static, 'static, Entity, (With<MeshComponent>, Without<Aabb>, Without<AabbSource>)>,
+);
+
+pub(super) fn measured(
+    (roots, top_level, children, bounded, unmeasured): &SystemInputData<BoundsInputs>,
+    entity: Option<Entity>,
+    playing: bool,
+) -> Result<Aabb, ToolError> {
+    let starts = match entity {
+        Some(entity) => vec![entity],
+        None => top_of_scene(playing, roots, top_level),
+    };
+    let within = subtree(starts, |entity| children.get_entity(entity));
+    let what = entity.map_or_else(|| "the scene".to_owned(), |entity| entity.to_id_string());
+    let waiting = unmeasured
+        .iter()
+        .filter(|entity| within.contains(entity))
+        .count();
+    if waiting > 0 {
+        return Err(ToolError::new(
+            "busy",
+            format!(
+                "Not every mesh under {what} has its bounds yet, {waiting} without: a mesh gets them a frame after it loads. Try again after a call that runs a frame, such as select; a mesh that failed to load never gets them."
+            ),
+        ));
+    }
+    scene_bounds(bounded, Some(&within)).ok_or_else(|| {
+        ToolError::new(
+            "nothing_to_measure",
+            format!(
+                "Nothing to measure: no entity under {what} has a mesh. Call find_entities with component MeshComponent for the entities that have one."
+            ),
+        )
+    })
+}
+
+fn hundredths(point: Vec3) -> [f32; 3] {
+    point
+        .to_array()
+        .map(|value| (value * 100.0).round() / 100.0 + 0.0)
+}
+
+fn measured_line(bounds: Aabb) -> String {
+    let [width, height, depth] = hundredths(bounds.extent());
+    let [x, y, z] = hundredths(bounds.center());
+    let [_, bottom, _] = hundredths(bounds.min);
+    format!(
+        "size {width:.2} × {height:.2} × {depth:.2} m · centre [{x:.2}, {y:.2}, {z:.2}] · bottom centre [{x:.2}, {bottom:.2}, {z:.2}]"
+    )
+}
+
+fn measure(
+    mut calls: ToolCalls<Measure>,
+    entities: EditWorld<SceneEntities>,
+    scene: EditWorld<BoundsInputs>,
+    documents: StaticSystemInput<EditTargetDocument>,
+) {
+    let playing = documents
+        .iter()
+        .any(|(_, play)| play == Some(&PlayState::Playing));
+    for (arguments, reply) in calls.read() {
+        let answer = arguments
+            .entity
+            .as_deref()
+            .map(|id| resolve(id, &entities))
+            .transpose()
+            .and_then(|entity| measured(&scene, entity, playing));
+        match answer {
+            Ok(bounds) => reply.ok(measured_line(bounds)),
             Err(error) => reply.err(error),
         }
     }

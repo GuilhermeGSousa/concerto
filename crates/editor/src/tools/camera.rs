@@ -10,7 +10,7 @@ use concerto_ecs::{
     Component, Entity, IntoSystemConfig, Query, Res, ResMut, Resource,
     command::CommandQueue,
     events::event_reader::EventReader,
-    query::change_detection::Mut,
+    query::{change_detection::Mut, filter::With},
     signal::{On, Signal},
 };
 use concerto_foundation::{
@@ -28,7 +28,7 @@ use concerto_world_grid::plugin::WorldGridPlugin;
 use glam::{Quat, Vec2, Vec3};
 use std::collections::HashSet;
 
-use crate::tools::selection::Selection;
+use crate::tools::{scene::SceneRoot, selection::Selection};
 
 #[derive(Component)]
 pub(crate) struct EditorCamera;
@@ -111,6 +111,24 @@ impl FlyCamera {
             && transform.translation == self.position
             && transform.rotation == self.rotation()
     }
+
+    pub(crate) fn metres_per_pixel(&self, point: Vec3, picture_height: f32) -> f32 {
+        (point - self.position).dot(self.forward()) * (self.fovy * 0.5).tan() * 2.0 / picture_height
+    }
+
+    fn look_down_on(&mut self, bounds: Aabb, aspect: f32) -> f32 {
+        self.yaw = 0.0;
+        self.pitch = -MAX_PITCH;
+        self.fovy = PLAN_FOVY;
+        let rotation = self.rotation();
+        let half = bounds.extent() * 0.5;
+        let along = |axis: Vec3| (rotation * axis).abs().dot(half);
+        let picture = along(Vec3::Y).max(along(Vec3::X) / aspect).max(0.01);
+        let distance = (along(Vec3::Z) + picture * PLAN_MARGIN / (PLAN_FOVY * 0.5).tan())
+            .clamp(0.02, 100_000.0);
+        self.position = bounds.center() - self.forward() * distance;
+        distance + bounds.extent().length()
+    }
 }
 
 const LOOK_SENSITIVITY: f32 = 0.0025;
@@ -121,6 +139,8 @@ const MAX_SPEED: f32 = 500.0;
 const BOOST: f32 = 4.0;
 const PAN_PER_PIXEL: f32 = 0.0015;
 const DOLLY_PER_NOTCH: f32 = 0.25;
+const PLAN_FOVY: f32 = 10.0_f32.to_radians();
+const PLAN_MARGIN: f32 = 1.1;
 
 /// Framing requests for the editor camera, set by the `FrameSelection` and `FrameAll` signals and
 /// cleared once the camera has read them.
@@ -151,7 +171,8 @@ pub(crate) fn build(app: &mut App) {
         .add_system(LateUpdate, zoom.at_edit_time())
         .add_listener(frame_selection.at_edit_time())
         .add_listener(frame_all.at_edit_time())
-        .add_listener(set_camera_pose.at_edit_time());
+        .add_listener(set_camera_pose.at_edit_time())
+        .add_listener(plan_view.at_edit_time());
     if app.is_plugin_added::<WorldGridPlugin>() {
         app.add_system(Startup, spawn_camera_and_grid.at_edit_time());
     } else {
@@ -234,6 +255,46 @@ fn set_camera_pose(on: On<SetCameraPose>, mut fly: ResMut<FlyCamera>) {
     fly.pitch = pose.pitch.clamp(-MAX_PITCH, MAX_PITCH);
     if let Some(fovy) = pose.fovy {
         fly.fovy = fovy.clamp(FlyCamera::MIN_FOVY, FlyCamera::MAX_FOVY);
+    }
+}
+
+/// Puts the camera above `entity` and its descendants, or above the open scene, looking down
+/// through a long lens, so the picture reads as a plan with -Z up and +X to the right.
+///
+/// The camera takes yaw 0, the steepest pitch a look can reach, which is 1.2° off vertical, a 10°
+/// lens, and the distance at which the bounds fill the picture less a 10% margin; its far plane
+/// is raised to reach them. Nothing moves when nothing there has bounds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PlanView {
+    /// The entity to look down on, or `None` for everything under the scene root.
+    pub entity: Option<Entity>,
+}
+
+impl Signal for PlanView {}
+
+fn plan_view(
+    on: On<PlanView>,
+    roots: Query<Entity, With<SceneRoot>>,
+    children: Query<&Children>,
+    bounded: Query<(Entity, &Aabb, &GlobalTransform)>,
+    mut cameras: Query<(&EditorCamera, &mut Camera, &mut Transform)>,
+    mut fly: ResMut<FlyCamera>,
+) {
+    let starts: Vec<Entity> = match on.signal().entity {
+        Some(entity) => vec![entity],
+        None => roots.iter().collect(),
+    };
+    let within = subtree(starts, |entity| children.get_entity(entity));
+    let Some(bounds) = scene_bounds(&bounded, Some(&within)) else {
+        return;
+    };
+    for (_, mut camera, mut transform) in cameras.iter_mut() {
+        let far = fly.look_down_on(bounds, camera.aspect);
+        fly.apply_fly_transform(&mut transform);
+        fly.apply_lens(&mut camera);
+        if camera.zfar < far {
+            camera.zfar = far;
+        }
     }
 }
 
@@ -374,14 +435,17 @@ fn capture_pointer(window: &mut Window, capture: bool) {
     };
 }
 
-pub(crate) fn subtree(root: Entity, children: &Query<&Children>) -> HashSet<Entity> {
+pub(crate) fn subtree<'a>(
+    roots: impl IntoIterator<Item = Entity>,
+    children: impl Fn(Entity) -> Option<&'a Children>,
+) -> HashSet<Entity> {
     let mut found = HashSet::new();
-    let mut stack = vec![root];
+    let mut stack: Vec<Entity> = roots.into_iter().collect();
     while let Some(entity) = stack.pop() {
         if !found.insert(entity) {
             continue;
         }
-        if let Some(kids) = children.get_entity(entity) {
+        if let Some(kids) = children(entity) {
             stack.extend(kids.iter().copied());
         }
     }
@@ -402,7 +466,7 @@ fn frame_requested_bounds(
     } else if commands.frame_selection {
         selection
             .entity()
-            .map(|entity| subtree(entity, &children))
+            .map(|entity| subtree([entity], |entity| children.get_entity(entity)))
             .and_then(|set| scene_bounds(&bounded, Some(&set)))
     } else {
         None
@@ -432,7 +496,7 @@ fn frame_requested_bounds(
     }
 }
 
-fn scene_bounds(
+pub(crate) fn scene_bounds(
     nodes: &Query<(Entity, &Aabb, &GlobalTransform)>,
     subtree: Option<&HashSet<Entity>>,
 ) -> Option<Aabb> {

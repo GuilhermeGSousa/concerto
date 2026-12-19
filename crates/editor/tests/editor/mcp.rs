@@ -2135,8 +2135,61 @@ struct Poses {
     kept: String,
     reframed: String,
     wide: String,
+    plans: Plans,
     invalid: Vec<Value>,
     unmoved: String,
+}
+
+struct Plans {
+    viewport: String,
+    sword: String,
+    lens: String,
+    on_sword: [String; 2],
+    scene: String,
+    empty: Value,
+}
+
+impl Plans {
+    fn check(&self) {
+        let (width, height) = line(&self.viewport, "viewport: ").split_once('x').unwrap();
+        let picture = Vec2::new(width.parse().unwrap(), height.parse().unwrap());
+        let holds = |plan: &str, across: f32, down: f32| {
+            let scale = plan
+                .lines()
+                .nth(1)
+                .and_then(|line| line.strip_prefix("1 px = "))
+                .and_then(|line| line.strip_suffix(" m · up is -Z · right is +X"))
+                .unwrap_or_else(|| panic!("no scale line in {plan}"));
+            let covered = picture * scale.parse::<f32>().unwrap();
+            assert!(
+                covered.x >= across * 1.1 && covered.y >= down * 1.1,
+                "{covered} m of picture holds {across} × {down} m with a margin: {plan}"
+            );
+            assert!(
+                covered.x <= across * 1.3 || covered.y <= down * 1.3,
+                "{covered} m of picture is filled by {across} × {down} m: {plan}"
+            );
+        };
+        let down = "yaw 0.000, pitch -1.550, fovy 0.175, looking along (0.000, -1.000, -0.021).";
+        let pose = |plan: &str| plan.lines().next().unwrap().to_owned();
+        assert!(
+            self.sword.starts_with("Camera at (9.500, "),
+            "{}",
+            self.sword
+        );
+        assert!(pose(&self.sword).ends_with(down), "{}", self.sword);
+        holds(&self.sword, 1.0, 2.0);
+        assert_eq!(self.lens, "0.175", "the camera shows the plan's lens");
+        assert_eq!(self.on_sword, ["9.50", "9.50"]);
+        assert!(
+            self.scene.starts_with("Camera at (0.000, "),
+            "{}",
+            self.scene
+        );
+        assert!(pose(&self.scene).ends_with(down), "{}", self.scene);
+        holds(&self.scene, 20.0, 2.0);
+        assert_eq!(self.empty["code"], "nothing_to_measure", "{}", self.empty);
+    }
 }
 
 #[test]
@@ -2149,6 +2202,7 @@ fn frame_and_set_camera_answer_the_pose_once_the_camera_shows_it() {
         let closed = vec![
             error(&client, "frame").await,
             error_with(&client, "set_camera", angles.clone()).await,
+            error(&client, "plan_view").await,
         ];
         open(&client).await;
         let ids: Value = serde_json::from_str(&ok(&client, "ids").await).unwrap();
@@ -2188,6 +2242,22 @@ fn frame_and_set_camera_answer_the_pose_once_the_camera_shows_it() {
         .await;
         let reframed = ok(&client, "frame").await;
         let wide = ok(&client, "drawn_lens").await;
+        let plans = Plans {
+            viewport: ok(&client, "status").await,
+            sword: ok_with(&client, "plan_view", json!({ "entity": sword })).await,
+            lens: ok(&client, "drawn_lens").await,
+            on_sword: [
+                ok(&client, "camera_at").await,
+                ok(&client, "drawn_camera_at").await,
+            ],
+            scene: ok(&client, "plan_view").await,
+            empty: error_with(
+                &client,
+                "plan_view",
+                json!({ "entity": scene_id(&ids, "Lamp") }),
+            )
+            .await,
+        };
         let mut invalid = Vec::new();
         for arguments in [
             json!({ "position": [0.0, 0.0, 0.0], "look_at": [0.0, 0.0, -1.0], "yaw": 0.0, "pitch": 0.0 }),
@@ -2217,6 +2287,7 @@ fn frame_and_set_camera_answer_the_pose_once_the_camera_shows_it() {
             kept,
             reframed,
             wide,
+            plans,
             invalid,
             unmoved,
         }
@@ -2241,6 +2312,7 @@ fn frame_and_set_camera_answer_the_pose_once_the_camera_shows_it() {
         kept,
         reframed,
         wide,
+        plans,
         invalid,
         unmoved,
     } = served.result;
@@ -2282,6 +2354,7 @@ fn frame_and_set_camera_answer_the_pose_once_the_camera_shows_it() {
     );
     assert!(reframed.contains(", fovy 0.785, "), "{reframed}");
     assert_eq!(wide, "0.785", "framing puts the default lens back");
+    plans.check();
     for error in &invalid {
         assert_eq!(error["code"], "invalid_arguments", "{error}");
     }
@@ -3259,6 +3332,8 @@ struct ShapeScenario {
     answers: Vec<String>,
     errors: Vec<Value>,
     placed: PlacedShapes,
+    measured: Vec<String>,
+    unmeasured: Value,
     saved: String,
     reopened: PlacedShapes,
 }
@@ -3308,6 +3383,17 @@ fn place_shape_builds_each_shape_at_its_size_with_its_collider_and_a_save_keeps_
             errors.push(error_with(&client, "place_shape", arguments).await);
         }
         let placed = PlacedShapes::read(&client).await;
+        let mut measured = Vec::new();
+        for shape in &placed.shapes {
+            measured.push(ok_with(&client, "measure", json!({ "entity": shape.id })).await);
+        }
+        measured.push(ok(&client, "measure").await);
+        let unmeasured = error_with(
+            &client,
+            "measure",
+            json!({ "entity": scene_id(&ids, "Lamp") }),
+        )
+        .await;
         until(&client, "status", |status| status.contains("unsaved")).await;
         let document = document_id(&ok(&client, "status").await);
         let saved = ok(&client, "save").await;
@@ -3324,6 +3410,8 @@ fn place_shape_builds_each_shape_at_its_size_with_its_collider_and_a_save_keeps_
             answers,
             errors,
             placed,
+            measured,
+            unmeasured,
             saved,
             reopened,
         }
@@ -3335,6 +3423,8 @@ fn place_shape_builds_each_shape_at_its_size_with_its_collider_and_a_save_keeps_
         answers,
         errors,
         placed,
+        measured,
+        unmeasured,
         saved,
         reopened,
     } = served.result;
@@ -3372,6 +3462,20 @@ fn place_shape_builds_each_shape_at_its_size_with_its_collider_and_a_save_keeps_
     assert_eq!(errors[1]["code"], "invalid_arguments", "{}", errors[1]);
     assert_eq!(errors[2]["code"], "unknown_entity", "{}", errors[2]);
     placed.check("placed");
+    assert_eq!(
+        measured,
+        [
+            "size 4.00 × 3.00 × 0.30 m · centre [2.00, 1.50, 0.00] · bottom centre [2.00, 0.00, 0.00]",
+            "size 10.00 × 0.10 × 8.00 m · centre [0.00, -0.05, 0.00] · bottom centre [0.00, -0.10, 0.00]",
+            "size 4.06 × 3.08 × 2.00 m · centre [0.97, 2.46, -2.00] · bottom centre [0.97, 0.92, -2.00]",
+            "size 1.00 × 3.00 × 1.00 m · centre [5.00, 1.50, 5.00] · bottom centre [5.00, 0.00, 5.00]",
+            "size 4.00 × 1.00 × 4.00 m · centre [-6.00, 0.50, 0.00] · bottom centre [-6.00, 0.00, 0.00]",
+            "size 1.00 × 1.00 × 1.00 m · centre [0.00, 2.50, 0.00] · bottom centre [0.00, 2.00, 0.00]",
+            "size 20.00 × 4.10 × 16.00 m · centre [0.00, 1.95, 4.00] · bottom centre [0.00, -0.10, 4.00]",
+        ],
+        "each shape's world bounds, a ramp's by its rise and run, a cylinder's through its child, then the scene's"
+    );
+    assert_eq!(unmeasured["code"], "nothing_to_measure", "{unmeasured}");
     assert_eq!(saved, "Saved content/level.gasset.");
     reopened.check("saved and opened again");
 
