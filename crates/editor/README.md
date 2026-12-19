@@ -347,12 +347,27 @@ level without one, and answers `Created <id> Entity in <parent>.`.
 `list_assets`, named as the Asset Browser shows the asset, its file's name or
 for an import's scene the source's, as a child of `parent` or of the
 scene root, at `position`, `[x, y, z]` in world space, or at the parent's
-origin without one, and selects it. It answers `placed <name> as entity <id>`
-once the asset has loaded and the entity exists. An address that names nothing
+origin without one, and selects it. `yaw` turns it about world up in radians,
+as `set_camera` reads it, and `scale` is one positive number for every axis;
+without them the entity is unturned and at the asset's own size. All three are
+in world space: under a parent that is turned or scaled the entity's
+`Transform` is what shows it so. It answers `placed <name> as entity <id>`
+once the asset has loaded and the entity exists. `placements` places several
+entities of the asset in one call: a list of 1 to 256 entries
+`{position, yaw, scale}`, where `position` is required and the other two are
+as above. It takes the place of `position`, `yaw` and `scale`, while `parent`
+applies to every entry. The call answers once every entry has ended, one line
+each in the order given, `placed <name> as entity <id>` or
+`refused: <reason>`; a refused entry does not stop the others, and the last
+entity placed is the one selected. An address that names nothing
 answers `unknown_asset`; an id the project does not have, a kind that cannot
 be placed, which names the kinds that can, a load that fails, a game that
 is playing, and a scene that is the open one or links it, directly or through
-its links' scenes, which answers `a scene cannot link itself`, answer `refused`
+its links' scenes, which answers `a scene cannot link itself`, answer `refused`.
+`placements` together with `position`, `yaw` or `scale`, which names the pair,
+a list that is empty or longer than 256, a `scale` that is not a positive
+number and a `yaw` or a `position` that is not finite answer
+`invalid_arguments`, and nothing is placed
 (see [Placing assets](#placing-assets)).
 `place_shape` adds a greybox shape, a built-in mesh sized by its transform:
 `shape` is `box`, `plane`, `ramp` or `cylinder`, `size` is `[x, y, z]` in
@@ -1236,12 +1251,18 @@ load through the edit `App`'s `AssetServer` as a spawned scene's do, and colors
 are their linear `[r, g, b, a]`. It refuses the scene root, an unknown path, a
 value that does not decode, and an entity or component that is not there, and
 a refused set leaves the component as it was.
-`PlaceAsset { asset, parent, at }` adds an entity that uses an asset whose kind
+`PlaceAsset { asset, parent, at, yaw, scale }` adds an entity that uses an asset whose kind
 the recipe registered with `register_placeable_asset`: named as the Asset
 Browser shows the asset, under `parent` or the scene root, at `PlaceAt::Position`, a point in
 world space, at `PlaceAt::Origin`, the parent's origin, or at `PlaceAt::Pointer`, a point of the viewport in logical
 pixels, which lands on the scene mesh under it, else on the y = 0 plane within
-200 m, else 10 m along the ray. The entity is spawned and selected once the
+200 m, else 10 m along the ray. `yaw` turns the entity about world up in
+radians and `scale` scales it on every axis, both in world space as the point
+is: the entity's `Transform` is that placement seen from its parent, so a
+turned or scaled parent does not turn or scale what is placed under it.
+`PlaceAsset::new(asset)` places at the scene root's origin, unturned and at the
+asset's own size, and `with_parent`, `with_at`, `with_yaw` and `with_scale`
+change one of those. The entity is spawned and selected once the
 asset has loaded, so its `AssetPlaced` can come frames later; a load that
 fails or is cancelled ends it with an error and spawns nothing. It is refused
 without an open scene, which is the case while the game plays, and
@@ -1338,9 +1359,14 @@ Placing is the `PlaceAsset` signal of the scene tools, described under
 [Saving](#saving) with the other edit signals, and its outcome is
 `Hosted<AssetPlaced>`. The `place_asset` tool triggers it with
 `PlaceAt::Position`, or with `PlaceAt::Origin`, the parent's origin, when the
-call gives no position, and answers when the `AssetPlaced` that carries the
+call gives no position, and with the call's `yaw` and `scale`, or 0 and 1. It
+answers when the `AssetPlaced` that carries the
 request it triggered arrives; another placement of the same asset ending in the
-meantime does not answer the call. The plugin adds
+meantime does not answer the call. With `placements` it triggers one
+`PlaceAsset` per entry and answers once each has its `AssetPlaced`. An
+`AssetPlaced` answers one waiting request and no more, the first that equals
+the one it carries, so two entries alike, or two calls alike, each get the
+entity their own placement made. The plugin adds
 the tool in its `finish`, when the `App` has `McpPlugin`, so the editor without
 `--mcp` has the resource and no tool.
 
@@ -1354,7 +1380,8 @@ become draggable once the scene opens. It finds the tiles by `ContentAsset
 asset. While the front document's game is starting or playing no tile is a
 drag source. Every `ViewportRegion` is a `DropTarget<AssetDrag>`: a drop
 triggers `PlaceAsset` under the scene root with `PlaceAt::Pointer`, the drop
-position less the region's laid-out top-left corner, both in logical pixels.
+position less the region's laid-out top-left corner, both in logical pixels,
+unturned and at the asset's own size.
 The entity lands where `PlaceAt::Pointer` says, is selected, and a refusal
 shows in Chatter as any refused edit does. With no scene as the edit target the
 drop does nothing. The drop and `place_asset` trigger the same signal, so an

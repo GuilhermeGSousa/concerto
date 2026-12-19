@@ -21,7 +21,7 @@ use serde::Deserialize;
 
 use crate::tools::{
     entity_ops::new_parent,
-    placement::world_matrix,
+    placement::local_transform,
     scene::{RevealEntity, SceneRoot, SceneStatus, report_edit, write},
     selection::Select,
 };
@@ -208,22 +208,14 @@ impl PlaceShape {
         let placed =
             Mat4::from_rotation_translation(Quat::from_rotation_y(self.yaw), self.position)
                 * Mat4::from_rotation_translation(Quat::from_rotation_x(parts.pitch), parts.origin);
-        let above = world_matrix(world, parent);
-        let local = if above.determinant().abs() < 1e-12 {
-            placed
-        } else {
-            above.inverse() * placed
-        };
-        let (scale, rotation, translation) = local.to_scale_rotation_translation();
-        let own = if parts.mesh_on_child {
-            scale
-        } else {
-            scale * parts.scale
-        };
+        let mut local = local_transform(world, parent, placed);
+        if !parts.mesh_on_child {
+            local.scale *= parts.scale;
+        }
         let name = self.name.as_deref().unwrap_or(self.shape.name());
         let entity = world.spawn((
             Name::new(name),
-            Transform::from_translation_rotation_scale(translation, rotation, own),
+            local,
             SyncWithRenderWorld,
             SceneNodeId(NodeId::fresh()),
         ));

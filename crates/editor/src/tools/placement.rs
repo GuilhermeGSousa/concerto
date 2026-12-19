@@ -28,7 +28,7 @@ use concerto_scene::{
     node_id::{NodeId, SceneNodeId},
     scene::Scene,
 };
-use glam::{Mat4, Vec2, Vec3};
+use glam::{Mat4, Quat, Vec2, Vec3};
 
 use crate::import_fold::shown_name;
 use crate::tools::{
@@ -47,7 +47,8 @@ const LOAD_CANCELLED: &str = "the asset's load was cancelled; place it again";
 
 /// Places `asset` in the open scene as a new entity under `parent`, or under the scene root.
 ///
-/// Trigger it; [`AssetPlaced`] says how it ended, once the asset has loaded.
+/// Trigger it; [`AssetPlaced`] says how it ended, once the asset has loaded. Where it goes, its
+/// yaw and its scale say how the entity sits in world space, whatever its parent's transform.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlaceAsset {
     /// The asset to place, of a kind the recipe registered as placeable.
@@ -56,9 +57,50 @@ pub struct PlaceAsset {
     pub parent: Option<Entity>,
     /// Where the new entity goes.
     pub at: PlaceAt,
+    /// The turn about world up in radians, as `FlyCamera::yaw` reads it: positive turns left.
+    pub yaw: f32,
+    /// The entity's scale on every axis, in world space.
+    pub scale: f32,
 }
 
 impl Signal for PlaceAsset {}
+
+impl PlaceAsset {
+    /// `asset` at the scene root's origin: under the root, unturned, at the asset's own size.
+    pub fn new(asset: AssetId) -> Self {
+        Self {
+            asset,
+            parent: None,
+            at: PlaceAt::Origin,
+            yaw: 0.0,
+            scale: 1.0,
+        }
+    }
+
+    /// Places the asset under `parent`.
+    pub fn with_parent(mut self, parent: Entity) -> Self {
+        self.parent = Some(parent);
+        self
+    }
+
+    /// Places the asset at `at`.
+    pub fn with_at(mut self, at: PlaceAt) -> Self {
+        self.at = at;
+        self
+    }
+
+    /// Turns the entity by `yaw` radians about world up.
+    pub fn with_yaw(mut self, yaw: f32) -> Self {
+        self.yaw = yaw;
+        self
+    }
+
+    /// Scales the entity by `scale` on every axis.
+    pub fn with_scale(mut self, scale: f32) -> Self {
+        self.scale = scale;
+        self
+    }
+}
 
 /// Where a placed entity goes.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -275,15 +317,14 @@ fn spawn(world: &mut World, placement: &Placement) -> anyhow::Result<Entity> {
     scene_root(world)?;
     refuse_linking_the_root(world, placement.request.asset)?;
     new_parent(world, Some(placement.parent))?;
-    let parent = world_matrix(world, placement.parent);
-    let local = if parent.determinant().abs() < 1e-12 {
-        placement.position
-    } else {
-        parent.inverse().transform_point3(placement.position)
-    };
+    let placed = Mat4::from_scale_rotation_translation(
+        Vec3::splat(placement.request.scale),
+        Quat::from_rotation_y(placement.request.yaw),
+        placement.position,
+    );
     let entity = world.spawn((
         Name::new(placement.name.clone()),
-        Transform::from_translation(local),
+        local_transform(world, placement.parent, placed),
         SyncWithRenderWorld,
         SceneNodeId(NodeId::fresh()),
     ));
@@ -292,7 +333,18 @@ fn spawn(world: &mut World, placement: &Placement) -> anyhow::Result<Entity> {
     Ok(entity)
 }
 
-pub(crate) fn world_matrix(world: &World, entity: Entity) -> Mat4 {
+pub(crate) fn local_transform(world: &World, parent: Entity, placed: Mat4) -> Transform {
+    let above = world_matrix(world, parent);
+    let local = if above.determinant().abs() < 1e-12 {
+        placed
+    } else {
+        above.inverse() * placed
+    };
+    let (scale, rotation, translation) = local.to_scale_rotation_translation();
+    Transform::from_translation_rotation_scale(translation, rotation, scale)
+}
+
+fn world_matrix(world: &World, entity: Entity) -> Mat4 {
     let mut matrix = Mat4::IDENTITY;
     let mut current = Some(entity);
     while let Some(entity) = current {
@@ -406,7 +458,6 @@ mod tests {
         plugin::ScenePlugin,
         scene::{Scene, SceneNode},
     };
-    use glam::Quat;
     use std::path::PathBuf;
 
     use crate::tools::picking::world_to_viewport;
@@ -631,11 +682,7 @@ mod tests {
         let mut f = fixture();
         let (root, anchor, scene, prop) = (f.root, f.anchor, f.scene, f.prop);
 
-        let request = PlaceAsset {
-            asset: scene,
-            parent: None,
-            at: PlaceAt::Position(Vec3::new(1.0, 0.0, 2.0)),
-        };
+        let request = PlaceAsset::new(scene).with_at(PlaceAt::Position(Vec3::new(1.0, 0.0, 2.0)));
         f.world().trigger(request.clone());
         assert_eq!(f.children(root), [anchor], "nothing spawns before the load");
         assert!(!f.dirty());
@@ -670,11 +717,11 @@ mod tests {
 
         let at = Vec3::new(12.0, 1.0, -3.0);
         let lamp = f
-            .place(PlaceAsset {
-                asset: prop,
-                parent: Some(anchor),
-                at: PlaceAt::Position(at),
-            })
+            .place(
+                PlaceAsset::new(prop)
+                    .with_parent(anchor)
+                    .with_at(PlaceAt::Position(at)),
+            )
             .result
             .unwrap();
         assert_eq!(f.name(lamp), "lamp");
@@ -688,11 +735,7 @@ mod tests {
         assert_eq!(f.selected(), Some(lamp));
 
         let hook = f
-            .place(PlaceAsset {
-                asset: prop,
-                parent: Some(anchor),
-                at: PlaceAt::Origin,
-            })
+            .place(PlaceAsset::new(prop).with_parent(anchor))
             .result
             .unwrap();
         assert_eq!(f.parent(hook), Some(anchor));
@@ -788,11 +831,7 @@ mod tests {
             },
         ] {
             let placed = f
-                .place(PlaceAsset {
-                    asset: prop,
-                    parent: None,
-                    at: PlaceAt::Pointer(case.pointer),
-                })
+                .place(PlaceAsset::new(prop).with_at(PlaceAt::Pointer(case.pointer)))
                 .result
                 .unwrap_or_else(|error| panic!("{}: {error}", case.what));
             let position = f.local(placed);
@@ -843,38 +882,22 @@ mod tests {
         let cases = [
             Refusal {
                 what: "an unknown asset",
-                request: PlaceAsset {
-                    asset: AssetId::new(),
-                    parent: None,
-                    at,
-                },
+                request: PlaceAsset::new(AssetId::new()).with_at(at),
                 then: wait,
             },
             Refusal {
                 what: "a kind that is not placeable",
-                request: PlaceAsset {
-                    asset: f.mesh,
-                    parent: None,
-                    at,
-                },
+                request: PlaceAsset::new(f.mesh).with_at(at),
                 then: wait,
             },
             Refusal {
                 what: "an asset whose load fails",
-                request: PlaceAsset {
-                    asset: f.broken,
-                    parent: None,
-                    at,
-                },
+                request: PlaceAsset::new(f.broken).with_at(at),
                 then: wait,
             },
             Refusal {
                 what: "a scene that closed while the asset loaded",
-                request: PlaceAsset {
-                    asset: f.prop,
-                    parent: None,
-                    at,
-                },
+                request: PlaceAsset::new(f.prop).with_at(at),
                 then: close_the_scene,
             },
         ];

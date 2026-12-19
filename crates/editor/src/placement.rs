@@ -151,14 +151,13 @@ fn place_dropped_asset(
         return;
     };
     let dropped = on.signal();
-    scene.trigger(PlaceAsset {
-        asset: dropped.payload.id,
-        parent: None,
-        at: PlaceAt::Pointer(dropped.position - layout.rect.min),
-    });
+    scene.trigger(
+        PlaceAsset::new(dropped.payload.id)
+            .with_at(PlaceAt::Pointer(dropped.position - layout.rect.min)),
+    );
 }
 
-/// Places an asset in the open scene as a new entity named as list_assets and the Asset Browser show the asset, its file's name or for an import's scene its source's, selects it, and answers `placed <name> as entity <id>`.
+/// Places an asset in the open scene as a new entity named as list_assets and the Asset Browser show the asset, its file's name or for an import's scene its source's, selects it, and answers `placed <name> as entity <id>`. With placements it places one entity per entry and answers one line per entry in the order given, that line or `refused: <reason>`, with the last one placed selected.
 #[derive(Deserialize, JsonSchema)]
 pub struct PlaceAssetArgs {
     /// The asset, by id or by content address such as content/props/crate.gasset or content/props/crate/scene.gasset#mesh/0, one list_assets marks placeable.
@@ -167,12 +166,136 @@ pub struct PlaceAssetArgs {
     pub parent: Option<String>,
     /// Where the entity goes, [x, y, z] in world space; the parent's origin without one.
     pub position: Option<[f32; 3]>,
+    /// Radians around world up, as set_camera reads it: a positive yaw turns left. 0 without one.
+    pub yaw: Option<f32>,
+    /// The entity's scale on every axis in world space, a positive number; 1, the asset's own size, without one.
+    pub scale: Option<f32>,
+    /// Several entities of the asset in one call, 1 to 256 entries of {position, yaw, scale}. Give it in place of position, yaw and scale.
+    pub placements: Option<Vec<AssetPlacement>>,
+}
+
+/// Where one entity of `place_asset`'s `placements` goes.
+#[derive(Deserialize, JsonSchema)]
+pub struct AssetPlacement {
+    /// Where the entity goes, [x, y, z] in world space.
+    pub position: [f32; 3],
+    /// Radians around world up, as set_camera reads it: a positive yaw turns left. 0 without one.
+    pub yaw: Option<f32>,
+    /// The entity's scale on every axis in world space, a positive number; 1, the asset's own size, without one.
+    pub scale: Option<f32>,
+}
+
+const MOST_PLACEMENTS: usize = 256;
+
+impl PlaceAssetArgs {
+    fn requests(&self, asset: AssetId, parent: Option<Entity>) -> Result<Vec<PlaceAsset>, String> {
+        let Some(placements) = &self.placements else {
+            return Self::request(asset, parent, self.position, self.yaw, self.scale)
+                .map(|request| vec![request]);
+        };
+        let alone = [
+            self.position.map(|_| "position"),
+            self.yaw.map(|_| "yaw"),
+            self.scale.map(|_| "scale"),
+        ];
+        if let Some(name) = alone.into_iter().flatten().next() {
+            return Err(format!(
+                "placements cannot be given with {name}: put each entity's {name} in its entry of placements, or leave placements out to place one entity."
+            ));
+        }
+        if placements.is_empty() || placements.len() > MOST_PLACEMENTS {
+            return Err(format!(
+                "placements takes 1 to {MOST_PLACEMENTS} entries and got {}; split a longer list over several calls.",
+                placements.len()
+            ));
+        }
+        placements
+            .iter()
+            .enumerate()
+            .map(|(index, entry)| {
+                Self::request(asset, parent, Some(entry.position), entry.yaw, entry.scale)
+                    .map_err(|reason| format!("placements[{index}]: {reason}"))
+            })
+            .collect()
+    }
+
+    fn request(
+        asset: AssetId,
+        parent: Option<Entity>,
+        position: Option<[f32; 3]>,
+        yaw: Option<f32>,
+        scale: Option<f32>,
+    ) -> Result<PlaceAsset, String> {
+        let at = match position.map(Vec3::from_array) {
+            Some(position) if position.is_finite() => PlaceAt::Position(position),
+            Some(_) => {
+                return Err(
+                    "position needs three finite numbers, [x, y, z] in world space.".into(),
+                );
+            }
+            None => PlaceAt::Origin,
+        };
+        let yaw = yaw.unwrap_or(0.0);
+        if !yaw.is_finite() {
+            return Err(
+                "yaw needs a finite number of radians; 0 leaves the asset unturned.".into(),
+            );
+        }
+        let scale = scale.unwrap_or(1.0);
+        if !(scale.is_finite() && scale > 0.0) {
+            return Err("scale needs a positive finite number; 1 is the asset's own size.".into());
+        }
+        Ok(PlaceAsset {
+            asset,
+            parent,
+            at,
+            yaw,
+            scale,
+        })
+    }
 }
 
 #[derive(Component)]
 struct Placing {
     document: Entity,
+    listed: bool,
+    entries: Vec<PlacingEntry>,
+}
+
+struct PlacingEntry {
     request: PlaceAsset,
+    outcome: Option<Result<Entity, String>>,
+}
+
+impl Placing {
+    fn awaits(&self, document: Entity, placed: &AssetPlaced) -> Option<usize> {
+        self.entries.iter().position(|entry| {
+            self.document == document && entry.outcome.is_none() && entry.request == placed.request
+        })
+    }
+
+    fn answer(&self, name: impl Fn(Entity) -> String) -> Option<Result<String, ToolError>> {
+        let outcomes: Vec<&Result<Entity, String>> = self
+            .entries
+            .iter()
+            .map(|entry| entry.outcome.as_ref())
+            .collect::<Option<_>>()?;
+        if let (false, [Err(reason)]) = (self.listed, outcomes.as_slice()) {
+            return Some(Err(WriteRefusal::refused(reason).into()));
+        }
+        let lines: Vec<String> = outcomes
+            .into_iter()
+            .map(|outcome| match outcome {
+                Ok(entity) => format!(
+                    "placed {} as entity {}",
+                    name(*entity),
+                    entity.to_id_string()
+                ),
+                Err(reason) => format!("refused: {reason}"),
+            })
+            .collect();
+        Some(Ok(lines.join("\n")))
+    }
 }
 
 fn place_asset(
@@ -208,46 +331,59 @@ fn place_asset(
             }
             None => None,
         };
-        let at = match arguments.position.map(Vec3::from_array) {
-            Some(position) if position.is_finite() => PlaceAt::Position(position),
-            Some(_) => {
-                reply.err(ToolError::new(
-                    "invalid_arguments",
-                    "position needs three finite numbers, [x, y, z] in world space.",
-                ));
+        let requests = match arguments.requests(asset, parent) {
+            Ok(requests) => requests,
+            Err(reason) => {
+                reply.err(ToolError::new("invalid_arguments", reason));
                 continue;
             }
-            None => PlaceAt::Origin,
         };
-        let request = PlaceAsset { asset, parent, at };
-        scene.trigger(request.clone());
+        for request in &requests {
+            scene.trigger(request.clone());
+        }
         cmd.spawn((
             PendingCall::new(reply, "the asset to be placed"),
-            Placing { document, request },
+            Placing {
+                document,
+                listed: arguments.placements.is_some(),
+                entries: requests
+                    .into_iter()
+                    .map(|request| PlacingEntry {
+                        request,
+                        outcome: None,
+                    })
+                    .collect(),
+            },
         ));
     }
 }
 
 fn answer_placements(
     mut placed: EventReader<Hosted<AssetPlaced>>,
-    waiting: Query<(Entity, &PendingCall, &Placing)>,
+    mut waiting: Query<(Entity, &PendingCall, &mut Placing)>,
     names: EditWorld<Query<&Name>>,
     mut cmd: CommandQueue,
 ) {
     for Hosted { document, event } in placed.read() {
-        for (call, pending, placing) in waiting.iter() {
-            if placing.document != *document || placing.request != event.request {
+        for (call, pending, mut placing) in waiting.iter_mut() {
+            let Some(entry) = placing.awaits(*document, event) else {
                 continue;
+            };
+            placing.entries[entry].outcome = Some(event.result.clone());
+            let name = |entity| {
+                names
+                    .get_entity(entity)
+                    .map_or("it", Name::as_str)
+                    .to_owned()
+            };
+            if let Some(answer) = placing.answer(name) {
+                match answer {
+                    Ok(lines) => pending.reply.ok(lines),
+                    Err(refusal) => pending.reply.err(refusal),
+                }
+                cmd.despawn(call);
             }
-            match &event.result {
-                Ok(entity) => pending.reply.ok(format!(
-                    "placed {} as entity {}",
-                    names.get_entity(*entity).map_or("it", Name::as_str),
-                    entity.to_id_string()
-                )),
-                Err(reason) => pending.reply.err(WriteRefusal::refused(reason).into()),
-            }
-            cmd.despawn(call);
+            break;
         }
     }
 }
@@ -438,10 +574,13 @@ mod tests {
 
     fn placed(answer: &Answer, name: &str) -> Entity {
         assert!(!answer.failed, "{}", answer.text);
-        let id = answer
-            .text
+        placed_by(&answer.text, name)
+    }
+
+    fn placed_by(line: &str, name: &str) -> Entity {
+        let id = line
             .strip_prefix(&format!("placed {name} as entity "))
-            .unwrap_or_else(|| panic!("{}", answer.text));
+            .unwrap_or_else(|| panic!("{line}"));
         Entity::parse_id(id).unwrap()
     }
 
@@ -451,12 +590,10 @@ mod tests {
     }
 
     fn place_the_same_asset_by_pointer(waiting: Query<&Placing>, mut scene: EditWorldSignals) {
-        for placing in waiting.iter() {
-            scene.trigger(PlaceAsset {
-                asset: placing.request.asset,
-                parent: None,
-                at: PlaceAt::Pointer(glam::Vec2::ZERO),
-            });
+        for entry in waiting.iter().filter_map(|placing| placing.entries.first()) {
+            scene.trigger(
+                PlaceAsset::new(entry.request.asset).with_at(PlaceAt::Pointer(glam::Vec2::ZERO)),
+            );
         }
     }
 
@@ -597,6 +734,37 @@ mod tests {
                     tool: "list_assets",
                     arguments: json!({}),
                 },
+                place(json!({
+                    "asset": pair.simple_hex(),
+                    "parent": anchor.to_id_string(),
+                    "position": [4.0, 1.0, 5.0],
+                    "yaw": 0.5,
+                    "scale": 2.0,
+                })),
+                place(json!({
+                    "asset": pair.simple_hex(),
+                    "parent": anchor.to_id_string(),
+                    "placements": [
+                        { "position": [0.0, 0.0, 10.0] },
+                        { "position": [0.0, 0.0, 10.0] },
+                        { "position": [2.0, 0.0, 10.0], "yaw": -1.0, "scale": 0.5 },
+                    ],
+                })),
+                place(json!({
+                    "asset": "content/props/crate.gasset",
+                    "placements": [{ "position": [0.0, 0.0, 0.0] }, { "position": [1.0, 0.0, 0.0] }],
+                })),
+                place(json!({
+                    "asset": pair.simple_hex(),
+                    "position": [0.0, 0.0, 0.0],
+                    "placements": [{ "position": [0.0, 0.0, 0.0] }],
+                })),
+                place(json!({
+                    "asset": pair.simple_hex(),
+                    "placements": vec![json!({ "position": [0.0, 0.0, 0.0] }); 257],
+                })),
+                place(json!({ "asset": pair.simple_hex(), "scale": 0.0 })),
+                place(json!({ "asset": pair.simple_hex(), "yaw": 1e39 })),
             ],
         );
 
@@ -654,9 +822,63 @@ mod tests {
         assert_eq!(parent(second), Some(root));
         assert!(near(local(second), Vec3::new(1.0, 0.0, 2.0)));
 
+        let shows = |entity: Entity, scale: f32, yaw: f32, position: Vec3| {
+            world
+                .get_component_for_entity::<GlobalTransform>(entity)
+                .unwrap()
+                .matrix()
+                .abs_diff_eq(
+                    Mat4::from_scale_rotation_translation(
+                        Vec3::splat(scale),
+                        Quat::from_rotation_y(yaw),
+                        position,
+                    ),
+                    1e-3,
+                )
+        };
+        let turned = placed(&answers[8], "pair");
+        assert!(shows(turned, 2.0, 0.5, Vec3::new(4.0, 1.0, 5.0)));
+        assert!(!answers[9].failed, "{}", answers[9].text);
+        let row: Vec<Entity> = answers[9]
+            .text
+            .lines()
+            .map(|line| placed_by(line, "pair"))
+            .collect();
+        assert_eq!(row.len(), 3, "{}", answers[9].text);
+        assert_ne!(row[0], row[1], "two entries alike are two entities");
+        assert!(shows(row[0], 1.0, 0.0, Vec3::new(0.0, 0.0, 10.0)));
+        assert!(shows(row[1], 1.0, 0.0, Vec3::new(0.0, 0.0, 10.0)));
+        assert!(shows(row[2], 0.5, -1.0, Vec3::new(2.0, 0.0, 10.0)));
+        assert_eq!(
+            world
+                .get_component_for_entity::<Children>(anchor)
+                .map(|children| children.iter().copied().collect::<Vec<_>>()),
+            Some(vec![crated, hung, turned, row[0], row[1], row[2]])
+        );
+        assert!(!answers[10].failed, "{}", answers[10].text);
+        let refusals: Vec<&str> = answers[10].text.lines().collect();
+        assert_eq!(refusals.len(), 2, "{}", answers[10].text);
+        for line in refusals {
+            assert!(line.starts_with("refused: "), "{line}");
+        }
+
         assert_eq!(error(&answers[4])["code"], "unknown_asset");
         assert_eq!(error(&answers[5])["code"], "refused");
         assert_eq!(error(&answers[6])["code"], "unknown_entity");
+        let mixed = error(&answers[11]);
+        assert_eq!(mixed["code"], "invalid_arguments");
+        for named in ["placements", "position"] {
+            assert!(
+                mixed["message"].as_str().unwrap().contains(named),
+                "{mixed}"
+            );
+        }
+        let many = error(&answers[12]);
+        assert_eq!(many["code"], "invalid_arguments");
+        assert!(many["message"].as_str().unwrap().contains("256"), "{many}");
+        for answer in &answers[13..] {
+            assert_eq!(error(answer)["code"], "invalid_arguments");
+        }
         assert_eq!(
             world
                 .get_component_for_entity::<Children>(root)
