@@ -48,7 +48,7 @@ use concerto_ragdoll::RagdollPlugin;
 use concerto_render::{
     assets::material::StandardMaterial, plugin::RenderPlugin,
     shadow_pipeline::ShadowPipelinePlugin, AmbientOcclusionPlugin, AutoExposurePlugin, BloomPlugin,
-    DepthOfFieldPlugin, MaterialPlugin,
+    DepthOfFieldPlugin, MaterialPlugin, ShapesPlugin,
 };
 use concerto_scene::plugin::ScenePlugin;
 use concerto_skybox::plugin::SkyboxPlugin;
@@ -230,6 +230,7 @@ impl Plugin for DefaultPlugins {
         app.register_plugin(TransformPlugin)
             .register_plugin(CameraDirectorPlugin)
             .register_plugin(RenderPlugin)
+            .register_plugin(ShapesPlugin)
             .register_plugin(SkyboxPlugin)
             .register_plugin(ShadowPipelinePlugin)
             .register_plugin(MaterialPlugin::<StandardMaterial>::default())

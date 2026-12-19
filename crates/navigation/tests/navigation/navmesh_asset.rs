@@ -18,7 +18,7 @@ use concerto_foundation::{
     },
     transform::Transform,
 };
-use concerto_mesh::{Mesh, MeshComponent};
+use concerto_mesh::{Mesh, MeshComponent, shapes};
 use concerto_navigation::{
     NavAgent, NavDestination, NavMesh, NavMeshComponent, NavMeshData, NavMeshGeometry,
     NavMeshSettings, NavMeshStatus, NavPoint, NavRoute, NavigationPlugin,
@@ -291,6 +291,22 @@ fn solid_colliders_in_a_scene_are_baked_and_sensor_boxes_are_not() {
                     with(node("ground", Vec3::ZERO, Vec::new()), &MeshCollider),
                     &mesh_component(ground),
                 )])
+            },
+            around: false,
+        },
+        Level {
+            name: "a mesh collider on a built-in mesh",
+            build: |_| {
+                scene(vec![
+                    floor(),
+                    with(
+                        with(
+                            node("crate", Vec3::new(0.0, 0.5, 0.0), Vec::new()),
+                            &MeshCollider,
+                        ),
+                        &mesh_component(shapes::CUBE),
+                    ),
+                ])
             },
             around: false,
         },

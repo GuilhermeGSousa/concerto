@@ -5,7 +5,7 @@ use concerto_foundation::{
     assets::{AssetId, handle::AssetHandle},
     transform::Transform,
 };
-use concerto_mesh::{Mesh, MeshComponent};
+use concerto_mesh::{Mesh, MeshComponent, shapes::BuiltInMesh};
 use concerto_physics::{
     collider::{BoxCollider, CapsuleCollider, SphereCollider},
     sensor::Sensor,
@@ -20,6 +20,7 @@ use crate::navmesh::NavMeshGeometry;
 enum Shape {
     Box { half_extents: Vec3 },
     Mesh { id: AssetId },
+    BuiltIn { mesh: &'static BuiltInMesh },
 }
 
 struct NodeCollider {
@@ -86,7 +87,10 @@ impl NodeCollider {
             Some(_) if sensor => None,
             Some(half_extents) => Some(Shape::Box { half_extents }),
             None if find::<MeshCollider>(node).is_some() => {
-                mesh_id(node).map(|id| Shape::Mesh { id })
+                mesh_id(node).map(|id| match BuiltInMesh::of(id) {
+                    Some(mesh) => Shape::BuiltIn { mesh },
+                    None => Shape::Mesh { id },
+                })
             }
             None => None,
         };
@@ -157,6 +161,11 @@ impl NavMeshGeometry {
                         .with_context(|| format!("the collider mesh {id:?} was not read"))?;
                     self.add_collider_mesh(world, mesh, id, &scene_node.name);
                 }
+                Some(Shape::BuiltIn { mesh }) => log::warn!(
+                    "skipping the MeshCollider of node '{}' in the navmesh: its mesh {} is built in and has no file for the bake to read; give the node a BoxCollider instead",
+                    scene_node.name,
+                    mesh.name
+                ),
                 None => {}
             }
             pending.extend(
