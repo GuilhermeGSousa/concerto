@@ -166,6 +166,44 @@ fn an_authored_collider_builds_its_shape_follows_edits_and_leaves_with_its_compo
             remove: |world, entity| world.remove_component::<BoxCollider>(entity),
             reach_after_removal: Some(Vec3::new(4.0, 5.0, 4.0)),
         },
+        Authored {
+            name: "box sized by its scale",
+            spawn: |world| {
+                world.spawn((
+                    BoxCollider::default(),
+                    Transform::from_scale(Vec3::new(4.0, 3.0, 0.3)),
+                ))
+            },
+            reach: Vec3::new(2.0, 1.5, 0.15),
+            edit: |world, entity| {
+                world
+                    .get_component_for_entity_mut::<BoxCollider>(entity)
+                    .unwrap()
+                    .half_extents = Vec3::ONE;
+            },
+            edited_reach: Vec3::new(4.0, 3.0, 0.3),
+            remove: |world, entity| world.remove_component::<BoxCollider>(entity),
+            reach_after_removal: None,
+        },
+        Authored {
+            name: "capsule under a scale that differs by axis",
+            spawn: |world| {
+                world.spawn((
+                    CapsuleCollider::default(),
+                    Transform::from_scale(Vec3::new(1.0, 2.0, 1.0)),
+                ))
+            },
+            reach: Vec3::new(0.5, 1.5, 0.5),
+            edit: |world, entity| {
+                world
+                    .get_component_for_entity_mut::<CapsuleCollider>(entity)
+                    .unwrap()
+                    .half_height = 1.0;
+            },
+            edited_reach: Vec3::new(0.5, 2.5, 0.5),
+            remove: |world, entity| world.remove_component::<CapsuleCollider>(entity),
+            reach_after_removal: None,
+        },
     ];
 
     for row in rows {

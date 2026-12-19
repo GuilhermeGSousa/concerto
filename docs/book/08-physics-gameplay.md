@@ -46,6 +46,10 @@ bottom of a capsule, where a character's feet are. A `GravityScale` beside the
 that moves only by the velocities it is given, as the first-person walker's
 is.
 
+The entity's scale sizes its shape: a box or a mesh takes it as it is, and a
+sphere or a capsule, which cannot be stretched, takes the largest component on
+every axis, with a warning when the scale differs by axis.
+
 A static collider's `Transform` is yours: the simulation writes poses back
 only to entities with a `RigidBody`. Moving the entity does not move its body,
 though; insert its `Collider` or `BoxCollider` again to rebuild the body where

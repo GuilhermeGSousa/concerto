@@ -38,6 +38,8 @@ enum ColliderShape {
     Mesh(AssetHandle<Mesh>),
 }
 
+const UNIFORM_SCALE_TOLERANCE: f32 = 1.0e-4;
+
 impl Collider {
     /// Creates a collider that owns an already built shape.
     pub fn from_shape(shape: PhysicsShape) -> Self {
@@ -95,6 +97,23 @@ impl Collider {
             ColliderShape::Owned(shape) => Some(shape),
             ColliderShape::Mesh(mesh) => meshes?.get(mesh),
         }
+    }
+
+    fn body_scale(&self, entity: Entity, scale: Vec3) -> Vec3 {
+        if !matches!(
+            self.kind,
+            ShapeKind::Sphere { .. } | ShapeKind::Capsule { .. }
+        ) {
+            return scale;
+        }
+        let size = scale.abs();
+        let largest = size.max_element();
+        if largest - size.min_element() > UNIFORM_SCALE_TOLERANCE * largest {
+            warn!(
+                "Entity {entity:?} has a sphere or capsule collider under a scale of {scale} that differs by axis: using {largest} on every axis"
+            );
+        }
+        Vec3::splat(largest)
     }
 }
 
@@ -312,6 +331,10 @@ pub(crate) fn warn_of_extra_colliders(
 /// [`CollisionLayers`] if present, reports contacts when [`Contacts`] is present, and gets a
 /// [`TransformInterpolation`] when it has a `RigidBody`. A `Sensor` on a mesh collider is ignored,
 /// and a sensor with a dynamic rigid body is made kinematic.
+///
+/// A box or a mesh takes the entity's scale as it is. A sphere or a capsule takes one scale on
+/// every axis, the largest absolute component of the entity's, with a warning when the entity's
+/// scale differs by axis.
 pub fn register_colliders(
     colliders: Query<
         (
@@ -365,9 +388,12 @@ pub fn register_colliders(
             (None, _) => false,
         };
         let transform = global_transform.to_transform();
+        let body_transform = transform
+            .clone()
+            .with_scale(collider.body_scale(entity, transform.scale));
         let body_id = physics_state.create_body(
             shape,
-            &transform,
+            &body_transform,
             rigid_body,
             offset,
             sensor,
