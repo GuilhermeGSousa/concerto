@@ -1,7 +1,7 @@
 //! Placing assets in the open scene: which kinds can be placed, the `place_asset` MCP tool, and dragging a content tile into the viewport.
 use concerto_app::{
     App, PlaceableAssets, Plugin,
-    schedule_groups::{First, LateUpdate, Update},
+    schedule_groups::{LateUpdate, Update},
 };
 use concerto_ecs::{
     Component, Entity, IntoSystemConfig, Query, Res, ResMut, Resource,
@@ -12,15 +12,11 @@ use concerto_ecs::{
     signal::{On, lifecycle::Add, listener::IntoListener},
 };
 use concerto_foundation::assets::{AssetId, registry::AssetRegistry};
-use concerto_mcp::{
-    AppMcpExt, McpTool, Needs, PendingCall, ToolCalls, ToolError, ToolRegistry,
-    expire_pending_calls,
-};
+use concerto_mcp::{AppMcpExt, McpTool, Needs, PendingCall, ToolCalls, ToolError, ToolRegistry};
 use concerto_ui::node::UILayout;
 use glam::Vec3;
 use schemars::JsonSchema;
 use serde::Deserialize;
-use std::time::Instant;
 
 use crate::{
     asset_editor::ActiveEditor,
@@ -31,7 +27,7 @@ use crate::{
     import_fold::shown_name,
     inspector::WriteRefusal,
     scene::SceneOpened,
-    tools::placement::{AbandonPlacement, AssetPlaced, FitReport, GIVEN_UP, PlaceAsset, PlaceAt},
+    tools::placement::{AssetPlaced, FitReport, PlaceAsset, PlaceAt},
     viewport::ViewportRegion,
 };
 
@@ -55,8 +51,7 @@ impl Plugin for AssetPlacementPlugin {
             McpTool::new("place_asset").needs(Needs::Scene),
             place_asset,
         )
-        .add_system(LateUpdate, answer_placements)
-        .add_system(First, refuse_late_placements.before(expire_pending_calls));
+        .add_system(LateUpdate, answer_placements);
     }
 }
 
@@ -448,29 +443,6 @@ fn answer_placements(
     }
 }
 
-fn refuse_late_placements(
-    mut waiting: Query<(Entity, &PendingCall, &mut Placing)>,
-    names: EditWorld<Query<&Name>>,
-    mut scene: EditWorldSignals,
-    mut cmd: CommandQueue,
-) {
-    let now = Instant::now();
-    for (call, pending, mut placing) in waiting.iter_mut() {
-        if !pending.reply.is_open() || now < pending.deadline {
-            continue;
-        }
-        for entry in &mut placing.entries {
-            if entry.outcome.is_none() {
-                scene.trigger(AbandonPlacement(entry.request.clone()));
-                entry.outcome = Some(Err(GIVEN_UP.to_owned()));
-            }
-        }
-        if placing.reply(pending, &names) {
-            cmd.despawn(call);
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::time::{Duration, Instant};
@@ -497,7 +469,7 @@ mod tests {
     use concerto_mesh::{Mesh, MeshComponent, update_mesh_bounds};
     use concerto_render::components::camera::Camera;
     use concerto_scene::node_id::NodeId;
-    use concerto_scene::scene::{Scene, SceneNode};
+    use concerto_scene::scene::{Scene, SceneLinkData, SceneNode};
     use concerto_ui::{
         interaction::UIInputState,
         node::{UIBox, UILayout},
@@ -525,6 +497,7 @@ mod tests {
             EditToolsCorePlugin,
             camera::{EditorCamera, ViewportPointer},
             picking::world_to_viewport,
+            placement::SettleLimit,
             scene::SceneRoot,
         },
         viewport::ViewportRegion,
@@ -552,6 +525,7 @@ mod tests {
     const BLOCK: Vec3 = Vec3::new(1.0, 2.0, 0.5);
     const BLOCK_AT: Vec3 = Vec3::new(0.5, 2.0, 0.0);
     const BLOCK_BOTTOM: Vec3 = Vec3::new(0.5, 1.0, 0.0);
+    const SETTLE_LIMIT: Duration = Duration::from_secs(2);
 
     fn picture_camera() -> Camera {
         Camera {
@@ -592,6 +566,7 @@ mod tests {
 
     fn open_a_scene(app: &mut App) -> Opened {
         app.register_plugin(EditToolsCorePlugin)
+            .insert_resource(SettleLimit(SETTLE_LIMIT))
             .register_asset::<Mesh>()
             .add_system(Update, update_mesh_bounds.at_edit_time())
             .add_listener(show_a_picture.at_edit_time());
@@ -795,6 +770,48 @@ mod tests {
         )
         .unwrap();
 
+        let mut hollow_node = node("hollow");
+        hollow_node
+            .push_component(&MeshComponent {
+                handle: AssetHandle::default(),
+            })
+            .unwrap();
+        let hollow = save_content_asset_into(
+            &Scene {
+                nodes: vec![hollow_node],
+                referenced_assets: vec![],
+            },
+            dir,
+            "content/props/hollow.gasset",
+            &mut registry,
+        )
+        .unwrap();
+        let looped = save_content_asset_into(
+            &Scene {
+                nodes: vec![],
+                referenced_assets: vec![],
+            },
+            dir,
+            "content/props/loop.gasset",
+            &mut registry,
+        )
+        .unwrap();
+        let mut inner = node("inner");
+        inner.link = Some(SceneLinkData {
+            scene: looped,
+            changes: vec![],
+        });
+        save_content_asset_into(
+            &Scene {
+                nodes: vec![inner],
+                referenced_assets: vec![],
+            },
+            dir,
+            "content/props/loop.gasset",
+            &mut registry,
+        )
+        .unwrap();
+
         let mut opened = None;
         let hosted = hosted_now(scene_recipe, |app| opened = Some(open_a_scene(app)));
         let Opened {
@@ -962,6 +979,17 @@ mod tests {
                     "drop": true,
                 })),
                 place(json!({ "asset": pair.simple_hex(), "fit_to": pillar.to_id_string() })),
+                place(json!({ "asset": hollow.simple_hex(), "fit_to": pillar.to_id_string() })),
+                place(json!({
+                    "asset": block.simple_hex(),
+                    "position": [53.0, 20.0, 3.0],
+                    "drop": true,
+                })),
+                place(json!({
+                    "asset": looped.simple_hex(),
+                    "position": [53.0, 20.0, -3.0],
+                    "drop": true,
+                })),
             ],
         );
 
@@ -979,6 +1007,14 @@ mod tests {
                     block_mesh.simple_hex()
                 ),
                 format!("content/props/crate.gasset · Mesh · {}", mesh.simple_hex()),
+                format!(
+                    "content/props/hollow.gasset · Scene · {} · placeable",
+                    hollow.simple_hex()
+                ),
+                format!(
+                    "content/props/loop.gasset · Scene · {} · placeable",
+                    looped.simple_hex()
+                ),
                 format!(
                     "content/props/pair/scene.gasset · Scene · {} · placeable · import of assets/props/pair.glb with no parts",
                     pair.simple_hex()
@@ -1167,12 +1203,36 @@ mod tests {
         assert_eq!(nothing_below["code"], "refused", "{nothing_below}");
         let unmeasured = error(&answers[22]);
         assert_eq!(unmeasured["code"], "refused", "{unmeasured}");
+        let never_measured = error(&answers[23]);
+        assert_eq!(never_measured["code"], "refused", "{never_measured}");
+        let limit = format!("{SETTLE_LIMIT:?}");
+        for said in ["hollow", "no bounds", limit.as_str()] {
+            assert!(
+                never_measured["message"].as_str().unwrap().contains(said),
+                "the edit world gives up at its limit and says what it waited for: {never_measured}"
+            );
+        }
+        let after = placed(&answers[24], "block");
+        assert!(
+            (at(after).y + BLOCK_BOTTOM.y - SLAB_TOP).abs() < 1e-3,
+            "a drop placed after one that was given up is seated: {:?}",
+            at(after)
+        );
+        let looping = error(&answers[25]);
+        assert_eq!(looping["code"], "refused", "{looping}");
+        assert!(
+            looping["message"]
+                .as_str()
+                .unwrap()
+                .contains("links itself"),
+            "{looping}"
+        );
         assert_eq!(
             world
                 .get_component_for_entity::<Children>(root)
                 .map(|children| children.iter().copied().collect::<Vec<_>>())
                 .map(|children| children[6..].to_vec()),
-            Some(vec![upright, stack[0], stack[1]]),
+            Some(vec![upright, stack[0], stack[1], after]),
             "what could not be dropped or measured is gone"
         );
 
@@ -1213,8 +1273,8 @@ mod tests {
                 .get_component_for_entity::<Children>(root)
                 .map(|children| children.iter().copied().collect())
                 .unwrap_or_default();
-            if children.len() == 10 {
-                break children[9];
+            if children.len() == 11 {
+                break children[10];
             }
             assert!(
                 Instant::now() < deadline,

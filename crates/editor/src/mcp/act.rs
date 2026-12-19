@@ -150,7 +150,7 @@ pub struct SetCamera {
     pub fovy: Option<f32>,
 }
 
-/// Puts the editor camera above an entity and everything under it, or above the whole scene, looking down through a 10° lens far enough to hold it with a margin, so the viewport reads as a plan. Answers the pose and, on a second line, `1 px = <metres> m · up is -Z · right is +X`: the scale of the viewport's picture at full size, at the height of the middle of what it shows. frame puts the default lens back.
+/// Puts the editor camera above an entity and everything under it, or above the whole scene, looking down through a 10° lens far enough to hold it with a margin, so the viewport reads as a plan. Answers the pose and, on a second line, `1 px = 0.0340 m · up is -Z · right is +X`: the scale of the viewport's picture at full size, to three significant figures, at the height of the middle of what it shows. frame puts the default lens back.
 #[derive(Deserialize, JsonSchema)]
 pub struct PlanViewArgs {
     /// The entity to look down on, such as 42v3, as scene_tree shows it; the whole scene without one.

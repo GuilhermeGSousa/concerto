@@ -21,7 +21,7 @@ use concerto_mcp::{
     AppMcpExt, McpRead, McpServe, McpTool, Needs, Reply, ToolCalls, ToolError, answer_unanswered,
     host::HostPicture, receive_read_only_calls,
 };
-use concerto_mesh::{Aabb, AabbSource, MeshComponent};
+use concerto_mesh::{Aabb, AabbSource, Mesh, MeshComponent};
 use concerto_reflect::{Reflect, ReflectInternal, TypeRegistry, to_json};
 use concerto_render::{gpu::Gpu, render_asset::render_texture::RenderTexture};
 use concerto_scene::{
@@ -122,7 +122,7 @@ pub struct Inspect {
     pub components: Option<Vec<String>>,
 }
 
-/// The world-space bounds of an entity with everything under it, or of the whole scene, in metres, as `size <x> × <y> × <z> m · centre [x, y, z] · bottom centre [x, y, z]`: the merged boxes of the meshes there. A mesh has its box a frame after it loads, and until then the answer is busy.
+/// The world-space bounds of an entity with everything under it, or of the whole scene, in metres, as `size <x> × <y> × <z> m · centre [x, y, z] · bottom centre [x, y, z]`: the merged boxes of the meshes there. A mesh has its box a frame after it loads, and until then the answer is busy, naming its entity; a MeshComponent that is not set or whose mesh failed to load never gets one and answers mesh_not_loaded.
 #[derive(Deserialize, JsonSchema)]
 pub struct Measure {
     /// The entity to measure with its descendants, such as 42v3, as scene_tree shows it; the whole scene without one.
@@ -978,11 +978,20 @@ pub(super) type BoundsInputs = (
     TopLevel,
     Query<'static, 'static, &'static Children>,
     Query<'static, 'static, (Entity, &'static Aabb, &'static GlobalTransform)>,
-    Query<'static, 'static, Entity, (With<MeshComponent>, Without<Aabb>, Without<AabbSource>)>,
+    Query<
+        'static,
+        'static,
+        (Entity, &'static MeshComponent, Option<&'static Name>),
+        (Without<Aabb>, Without<AabbSource>),
+    >,
+    Option<Res<'static, AssetServer>>,
+    Option<Res<'static, AssetStore<Mesh>>>,
 );
 
 pub(super) fn measured(
-    (roots, top_level, children, bounded, unmeasured): &SystemInputData<BoundsInputs>,
+    (roots, top_level, children, bounded, unmeasured, server, meshes): &SystemInputData<
+        BoundsInputs,
+    >,
     entity: Option<Entity>,
     playing: bool,
 ) -> Result<Aabb, ToolError> {
@@ -992,15 +1001,46 @@ pub(super) fn measured(
     };
     let within = subtree(starts, |entity| children.get_entity(entity));
     let what = entity.map_or_else(|| "the scene".to_owned(), |entity| entity.to_id_string());
-    let waiting = unmeasured
-        .iter()
-        .filter(|entity| within.contains(entity))
-        .count();
-    if waiting > 0 {
+    let without = || {
+        unmeasured
+            .iter()
+            .filter(|(entity, ..)| within.contains(entity))
+    };
+    let named = |entity: Entity, name: Option<&Name>| {
+        let id = entity.to_id_string();
+        name.map_or_else(|| id.clone(), |name| format!("{id} {}", name.as_str()))
+    };
+    let never_loads = |mesh: &MeshComponent| {
+        let id = mesh.handle.id();
+        let stored = meshes
+            .as_deref()
+            .is_some_and(|meshes| meshes.get(&mesh.handle).is_some());
+        let coming = server
+            .as_deref()
+            .is_none_or(|server| server.is_loading_or_loaded(id));
+        id.is_nil() || !(stored || coming)
+    };
+    if let Some((entity, mesh, name)) = without().find(|(_, mesh, _)| never_loads(mesh)) {
+        let why = if mesh.handle.id().is_nil() {
+            "has no mesh set"
+        } else {
+            "names a mesh that is neither loaded nor loading, as one that failed to load is; see the log"
+        };
+        return Err(ToolError::new(
+            "mesh_not_loaded",
+            format!(
+                "Cannot measure {what}: the MeshComponent of entity {} {why}, so it never gets its bounds. Set its handle with set_property, or remove it with remove_component or delete_entity, then measure again.",
+                named(entity, name)
+            ),
+        ));
+    }
+    if let Some((entity, _, name)) = without().next() {
         return Err(ToolError::new(
             "busy",
             format!(
-                "Not every mesh under {what} has its bounds yet, {waiting} without: a mesh gets them a frame after it loads. Try again after a call that runs a frame, such as select; a mesh that failed to load never gets them."
+                "Not every mesh under {what} has its bounds yet, {} without, the first on entity {}: a mesh gets them a frame after it loads. Try again after a call that runs a frame, such as select.",
+                without().count(),
+                named(entity, name)
             ),
         ));
     }

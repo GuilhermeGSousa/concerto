@@ -3334,6 +3334,8 @@ struct ShapeScenario {
     placed: PlacedShapes,
     measured: Vec<String>,
     unmeasured: Value,
+    lamp: String,
+    unset: Value,
     saved: String,
     reopened: PlacedShapes,
 }
@@ -3388,10 +3390,19 @@ fn place_shape_builds_each_shape_at_its_size_with_its_collider_and_a_save_keeps_
             measured.push(ok_with(&client, "measure", json!({ "entity": shape.id })).await);
         }
         measured.push(ok(&client, "measure").await);
-        let unmeasured = error_with(
+        let lamp = scene_id(&ids, "Lamp");
+        let unmeasured = error_with(&client, "measure", json!({ "entity": lamp })).await;
+        ok_with(
             &client,
-            "measure",
-            json!({ "entity": scene_id(&ids, "Lamp") }),
+            "add_component",
+            json!({ "entity": lamp, "component": "MeshComponent" }),
+        )
+        .await;
+        let unset = error(&client, "measure").await;
+        ok_with(
+            &client,
+            "remove_component",
+            json!({ "entity": lamp, "component": "MeshComponent" }),
         )
         .await;
         until(&client, "status", |status| status.contains("unsaved")).await;
@@ -3412,6 +3423,8 @@ fn place_shape_builds_each_shape_at_its_size_with_its_collider_and_a_save_keeps_
             placed,
             measured,
             unmeasured,
+            lamp,
+            unset,
             saved,
             reopened,
         }
@@ -3425,6 +3438,8 @@ fn place_shape_builds_each_shape_at_its_size_with_its_collider_and_a_save_keeps_
         placed,
         measured,
         unmeasured,
+        lamp,
+        unset,
         saved,
         reopened,
     } = served.result;
@@ -3476,6 +3491,14 @@ fn place_shape_builds_each_shape_at_its_size_with_its_collider_and_a_save_keeps_
         "each shape's world bounds, a ramp's by its rise and run, a cylinder's through its child, then the scene's"
     );
     assert_eq!(unmeasured["code"], "nothing_to_measure", "{unmeasured}");
+    assert_eq!(unset["code"], "mesh_not_loaded", "{unset}");
+    assert!(
+        unset["message"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("entity {lamp} Lamp")),
+        "a mesh that is not set stops the scene being measured, and the answer names its entity: {unset}"
+    );
     assert_eq!(saved, "Saved content/level.gasset.");
     reopened.check("saved and opened again");
 

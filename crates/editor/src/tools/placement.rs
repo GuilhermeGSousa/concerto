@@ -1,6 +1,6 @@
 //! Placing an asset in the open scene as an entity.
 use anyhow::{Context, bail};
-use std::collections::HashSet;
+use std::{collections::HashSet, time::Duration};
 
 use concerto_app::{
     App, PlaceableAssets, PlaceableKind,
@@ -24,6 +24,7 @@ use concerto_foundation::{
         asset_store::AssetStore,
         handle::{AssetHandle, AssetLoadFailed},
     },
+    time::Instant,
     transform::{GlobalTransform, Transform, systems::propagate_global_transforms},
 };
 use concerto_mesh::{Aabb, AabbSource, Mesh, MeshComponent, Ray};
@@ -50,8 +51,6 @@ const NO_SCENE: &str = "stop the game and open a scene to place assets";
 const LOAD_FAILED: &str = "the asset failed to load; see the log";
 const LOAD_CANCELLED: &str = "the asset's load was cancelled; place it again";
 const NOTHING_TO_SEAT: &str = "the asset has no mesh to measure, so it can be neither dropped nor fitted; place it without drop and fit_to";
-/// What a placement given up at its caller's deadline ends with.
-pub(crate) const GIVEN_UP: &str = "the asset was not placed in time: it was still loading, its link had not spawned, or a mesh under it had no bounds, which one that failed to load never gets; see the log, then place it again";
 const FLAT: f32 = 1e-6;
 
 /// Places `asset` in the open scene as a new entity under `parent`, or under the scene root.
@@ -63,7 +62,8 @@ const FLAT: f32 = 1e-6;
 ///
 /// With [`drop`](Self::drop) or [`fit_to`](Self::fit_to) the entity is seated once its meshes
 /// have their bounds, and `AssetPlaced` comes then: an asset with no mesh, a drop with nothing
-/// below, or a target with nothing to measure ends it with an error and removes the entity.
+/// below, a target with nothing to measure, or a wait longer than [`SettleLimit`] ends it with
+/// an error and removes the entity.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlaceAsset {
     /// The asset to place, of a kind the recipe registered as placeable.
@@ -254,10 +254,30 @@ struct FinishPlacements {
 
 impl Signal for FinishPlacements {}
 
+/// How long a placement with [`PlaceAsset::drop`] or [`PlaceAsset::fit_to`] may wait to be seated.
+///
+/// Such a placement waits for its link to spawn and for every mesh it measures to get its
+/// bounds, which a mesh that is not set or failed to load never does. One still waiting this
+/// long after its entity was spawned is given up by the edit `App` itself: the entity is removed
+/// and its [`AssetPlaced`] carries an error saying what it waited for. Until then it holds back
+/// the other placements waiting to be seated. The time is the wall clock's, so an entity left
+/// waiting while its `App` was not stepped is given up in the first frame after the limit.
+///
+/// The edit tools insert [`SettleLimit::DEFAULT`] unless the `App` already has one; insert
+/// another to change it.
+#[derive(Resource, Clone, Copy, Debug, PartialEq)]
+pub struct SettleLimit(pub Duration);
+
+impl SettleLimit {
+    /// 20 seconds, less than the 30 seconds the `place_asset` tool waits for its answer, so the tool answers what the placement waited for and not a timeout.
+    pub const DEFAULT: Self = Self(Duration::from_secs(20));
+}
+
 #[derive(Component)]
 struct Settling {
     request: PlaceAsset,
     position: Vec3,
+    since: Instant,
 }
 
 struct Seat {
@@ -276,18 +296,15 @@ struct SettlePlacements {
 
 impl Signal for SettlePlacements {}
 
-/// Ends the [`PlaceAsset`] that equals this one and has not ended yet, removing the entity it made if it is still waiting to be seated; its [`AssetPlaced`] says it was given up.
-pub(crate) struct AbandonPlacement(pub(crate) PlaceAsset);
-
-impl Signal for AbandonPlacement {}
-
 pub(crate) fn build(app: &mut App) {
+    if app.get_resource::<SettleLimit>().is_none() {
+        app.insert_resource(SettleLimit::DEFAULT);
+    }
     app.register_event::<AssetPlaced>()
         .insert_resource(PendingPlacements::default())
         .add_listener(place_asset.at_edit_time())
         .add_listener(finish_placements.at_edit_time())
         .add_listener(settle_placements.at_edit_time())
-        .add_listener(abandon_placement.at_edit_time())
         .add_system(Update, request_finish.at_edit_time())
         .add_system(
             LateUpdate,
@@ -371,6 +388,7 @@ impl Placement {
                 Settling {
                     request: self.request,
                     position: self.position,
+                    since: Instant::now(),
                 },
                 entity,
             ),
@@ -492,9 +510,40 @@ impl Ready<'_> {
     }
 }
 
+enum Awaited {
+    Link(Entity),
+    Bounds(Entity),
+}
+
+impl Awaited {
+    fn given_up(&self, limit: Duration, own: &HashSet<Entity>, names: &Query<&Name>) -> String {
+        let who = |entity: Entity| {
+            let name = names.get_entity(entity).map_or("unnamed", Name::as_str);
+            if own.contains(&entity) {
+                format!("its node {name}")
+            } else {
+                format!(
+                    "entity {} {name}, part of what it is fitted into,",
+                    entity.to_id_string()
+                )
+            }
+        };
+        match self {
+            Awaited::Link(link) => format!(
+                "the asset was not seated within {limit:?}: the link on {} had not spawned, so its scene is still loading or failed to load; see the log, then place it again",
+                who(*link)
+            ),
+            Awaited::Bounds(mesh) => format!(
+                "the asset was not seated within {limit:?}: the mesh on {} had no bounds, which a mesh that is not set or failed to load never gets; see the log, set or fix that mesh, then place it again",
+                who(*mesh)
+            ),
+        }
+    }
+}
+
 enum Wait {
     Refused(String),
-    Waiting,
+    Waiting(Awaited),
     Ready,
 }
 
@@ -510,8 +559,10 @@ impl Wait {
                 Some(SceneLinkState::Refused(reason)) => {
                     return Wait::Refused(format!("its link was refused: {reason}"));
                 }
-                Some(SceneLinkState::Waiting) => wait = Wait::Waiting,
-                _ if unmeasured.get_entity(entity).is_some() => wait = Wait::Waiting,
+                Some(SceneLinkState::Waiting) => wait = Wait::Waiting(Awaited::Link(entity)),
+                _ if unmeasured.get_entity(entity).is_some() => {
+                    wait = Wait::Waiting(Awaited::Bounds(entity));
+                }
                 _ => {}
             }
         }
@@ -524,8 +575,8 @@ fn request_settle(
     (roots, children): (Query<Entity, With<SceneRoot>>, Query<&Children>),
     (links, unmeasured): (Query<&SceneLinkState>, Unmeasured),
     (bounded, surfaces): (Bounded, Surfaces),
-    globals: Globals,
-    meshes: Option<Res<AssetStore<Mesh>>>,
+    (globals, names): (Globals, Query<&Name>),
+    (meshes, limit): (Option<Res<AssetStore<Mesh>>>, Res<SettleLimit>),
     mut cmd: CommandQueue,
 ) {
     if settling.iter().next().is_none() {
@@ -558,7 +609,13 @@ fn request_settle(
                 entity,
                 seat: Err(reason),
             }),
-            Wait::Waiting => waiting = true,
+            Wait::Waiting(awaited) if settling.since.elapsed() >= limit.0 => {
+                settled.push(Settled {
+                    entity,
+                    seat: Err(awaited.given_up(limit.0, &own, &names)),
+                });
+            }
+            Wait::Waiting(_) => waiting = true,
             Wait::Ready => ready.push(Ready {
                 entity,
                 settling,
@@ -604,30 +661,6 @@ fn settle_placements(on: On<SettlePlacements>, world: &mut World) {
             }
         }
     }
-}
-
-fn abandon_placement(on: On<AbandonPlacement>, world: &mut World) {
-    let request = &on.signal().0;
-    let loading = world
-        .get_resource_mut::<PendingPlacements>()
-        .and_then(|pending| {
-            let at = pending
-                .0
-                .iter()
-                .position(|placement| placement.request == *request)?;
-            Some(pending.0.remove(at))
-        });
-    let settling = world
-        .query::<(Entity, &Settling), ()>()
-        .iter(world)
-        .find(|(_, settling)| settling.request == *request)
-        .map(|(entity, _)| entity);
-    match (loading, settling) {
-        (Some(placement), _) => (placement.kind.release)(world, request.asset),
-        (None, Some(entity)) => world.despawn(entity),
-        (None, None) => return,
-    }
-    report(world, request.clone(), Err(GIVEN_UP.to_owned()), None);
 }
 
 fn report(

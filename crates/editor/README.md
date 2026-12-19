@@ -229,9 +229,13 @@ transform, merged into one box on the world's axes, so a shape that is turned
 measures larger than its own size: a ramp reads its run by its rise, not its
 slab. An entity has its box only once its mesh has loaded and a frame has run.
 While a mesh there has none, the answer is `busy`, not a size that leaves the
-mesh out, and says to try again after a call that runs a frame; a mesh that
-failed to load keeps it `busy`. With no mesh there at all it answers
-`nothing_to_measure`. `scene_tree`, `find_entities`, `inspect` of an entity,
+mesh out: it counts the meshes without a box, names the first one's entity by
+id and name, and says to try again after a call that runs a frame. A
+`MeshComponent` whose handle is not set, or names a mesh that is neither
+loaded nor loading, as one that failed to load is, never gets a box, so it
+answers `mesh_not_loaded` instead, naming the entity and saying to set the
+handle or remove the component or the entity. With no mesh there at all it
+answers `nothing_to_measure`. `scene_tree`, `find_entities`, `inspect` of an entity,
 `measure` and `screenshot`'s viewport need an open scene. These seven look.
 
 `open_project` opens `path` and answers once the catalogue is read; the
@@ -299,12 +303,13 @@ everything under the scene's root without one, so the viewport reads as a
 plan: looking down with yaw 0 at the pitch limit, 1.2° off vertical, through a
 10° lens (0.175), from the distance at which what it measures fills the
 picture less a 10% margin, with the camera's far plane raised to reach it, as
-`frame` raises it. It measures as `measure` does, and answers `busy` or
-`nothing_to_measure` as `measure` does, leaving the camera where it was. Its
-answer is the pose and, on a second line,
-`1 px = 0.034 m · up is -Z · right is +X`: what one pixel covers in the
+`frame` raises it. It measures as `measure` does, and answers `busy`,
+`mesh_not_loaded` or `nothing_to_measure` as `measure` does, leaving the
+camera where it was. Its answer is the pose and, on a second line,
+`1 px = 0.0340 m · up is -Z · right is +X`: what one pixel covers in the
 viewport's picture at full size, the size on `status`'s `viewport:` line, at
-the height of the middle of what was measured. The lens is long, not
+the height of the middle of what was measured, to three significant figures
+and at least three decimals. The lens is long, not
 parallel, so what is nearer the camera draws a little larger, and a
 `screenshot` scaled down by `max_edge` scales the pixel with it. `frame` puts
 the default lens back. `frame`, `set_camera` and `plan_view` answer the camera's pose, its
@@ -382,10 +387,19 @@ without: once the asset's link has spawned, links inside it included, and
 every mesh under it has its bounds. An asset with no mesh, a link that is
 refused, a drop with nothing below, and an entity to fit into that has no
 mesh or no size on an axis the asset has one on answer `refused`, and the
-entity the call made is removed. An entry still loading or still waiting for
-its bounds 30 seconds into the call, which is what a mesh that failed to load
-looks like, is given up the same way: it answers `refused` and leaves no
-entity. An address that names nothing
+entity the call made is removed. An entity still waiting for a link to spawn
+or for a mesh's bounds 20 seconds after it was made, which is what a mesh
+that is not set or failed to load looks like, is given up the same way by the
+edit `App`: it is removed, and the call answers `refused` with what it waited
+for, the link or the mesh and the node that holds it, by name, or by id and
+name when it is part of the entity to fit into. Until then it holds back the
+other entities waiting to be dropped or fitted, and no longer: a later call
+is not refused for it. The edit `App` gives up whether or not the call is
+still waiting, so a cancelled call leaves no entity either. A call answers
+`timeout` after 30 seconds only when its asset is still loading, which is
+placed if the load ends later, or when its scene is not the one the viewport
+shows, where the edit `App` does not step and the placement ends once it
+steps again. An address that names nothing
 answers `unknown_asset`; an id the project does not have, a kind that cannot
 be placed, which names the kinds that can, a load that fails, a game that
 is playing, and a scene that is the open one or links it, directly or through
@@ -681,9 +695,11 @@ A failed call is a tool result marked `isError` whose text is
 
 | Code | Meaning |
 | --- | --- |
-| `invalid_arguments` | The arguments do not match the tool's input schema, or `target`, `entity`, `component` and `components`, or `kind` and `always`, are given in a combination the tool does not take |
+| `invalid_arguments` | The arguments do not match the tool's input schema; arguments are given in a combination the tool does not take, such as `target`, `entity`, `component` and `components`, `kind` and `always`, `set_camera`'s two forms, or `place_asset`'s `fit_to` or `placements` with `position`; a value is outside what the tool takes, such as a `fovy` out of range, a `size` or a `scale` that is not positive, a number that is not finite, or a `placements` list that is empty or longer than 256; or `screenshot`'s `path` cannot be written |
 | `no_project`, `no_scene`, `not_playing` | The tool needs an open project, an open scene, or a game playing |
-| `busy` | `open_project` while a project is opening, `save` of a scene still loading, or `screenshot` of a picture not drawn yet |
+| `busy` | `open_project` while a project is opening, `save` of a scene still loading, `screenshot` of a picture not drawn yet, or `measure` or `plan_view` of a mesh that has loaded or is loading and has no bounds yet; the message names its entity |
+| `nothing_to_measure` | `measure` or `plan_view` of an entity, or a scene, with no mesh under it |
+| `mesh_not_loaded` | `measure` or `plan_view` of a `MeshComponent` that never gets bounds: its handle is not set, or names a mesh that is neither loaded nor loading; the message names its entity |
 | `unknown_entity`, `stale_entity` | The id names no live entity of the open scene, such as the editor's camera, or of the game while it plays; or a slot that now holds a newer one |
 | `unknown_component` | The entity does not carry the component, or for `add_component` no registered component has that name; the message lists those it could be |
 | `ambiguous_component` | The short name names several components; the message lists their full paths |
@@ -702,7 +718,7 @@ A failed call is a tool result marked `isError` whose text is
 | `play_failed` | The game did not start; the message is the editor's status |
 | `input_released` | `send_input` while the editor, not the game, has input, with a list that does not start with a click on the picture and holds more than key and button releases and pad events; the releases and pad events, which always go through, were sent |
 | `refused` | The call cannot act in the current state, or the editor refused the edit; the message says why |
-| `timeout` | What the call waited for did not happen within 30 seconds |
+| `timeout` | What the call waited for did not happen within 30 seconds; for `place_asset`, the asset was still loading, or the scene it placed in was not the one stepping |
 | `internal` | No system answered the call: a bug |
 
 A tool system that panics takes the editor down, as any system does.
@@ -1316,10 +1332,20 @@ bounds `measure` reports and the triangle test picking uses, and a listener
 sets the `Transform`, selects the entity and writes `AssetPlaced`. A link
 that is refused, an asset with no mesh, a drop with nothing below and a fit
 that cannot be measured despawn the entity and end the placement with an
-error. Nothing on the edit side gives up on a mesh that never gets its
-bounds; whoever triggered the placement does, with the crate's
-`AbandonPlacement(request)` signal, which removes the entity still waiting
-and ends the placement with an error. It is refused
+error. So does a wait longer than the edit `App`'s `SettleLimit` resource,
+20 seconds unless the recipe or a test inserts another: `Settling` holds the
+`Instant` its entity was spawned at, and an entity still waiting once that
+long has passed is despawned by the same listener, with an error that names the
+link that had not spawned or the node whose mesh had no bounds, which a mesh
+that is not set or failed to load never gets. The limit is measured on the
+wall clock and not in frames, since an edit `App` steps only while the
+viewport shows it and one frame's `Time::delta` is capped at 250 ms: an
+entity left waiting while its `App` was parked under a playing game or sat
+in a background tab is given up in the first frame after the limit. Nothing
+outside the edit `App` has to ask, so a placement ends whether or not
+whoever triggered it still waits, and one entity that can never be measured
+holds the others back no longer than the limit. A placement whose asset is
+still loading has no entity and no limit: it ends when the load does. It is refused
 without an open scene, which is the case while the game plays, and
 `PlaceAt::Pointer` is refused without the viewport's camera. An outcome written by a signal reaches the editor a frame later, as
 any forwarded event does. An edit of a document's value does not pass through a
@@ -1428,11 +1454,13 @@ the one it carries, so two entries alike, or two calls alike, each get the
 entity their own placement made. `drop` goes to every request of the call and
 `fit_to` to its one request, and the `FitReport` an `AssetPlaced` carries
 becomes the answer's `fit scale` line. The call's wait is its `PendingCall`'s
-30 seconds. At that deadline, in a system that runs before
-`expire_pending_calls`, each entry with no `AssetPlaced` yet is abandoned
-with `AbandonPlacement` and counted as refused, so a list answers the lines
-of the entries that were placed and `refused` for the rest in place of a
-`timeout` that names none of them. The plugin adds
+30 seconds, longer than the edit `App`'s `SettleLimit`, so an entry that
+cannot be seated ends on the edit side first and the call answers its
+reason, with the lines of the entries that were placed. The tool gives up
+nothing itself: a call that reaches its deadline answers `timeout`, which
+happens when the asset is still loading, or when the edit `App` it placed in
+is not stepping, parked under a playing game or in a background tab, and
+its placements end on the edit side as they would have. The plugin adds
 the tool in its `finish`, when the `App` has `McpPlugin`, so the editor without
 `--mcp` has the resource and no tool.
 
