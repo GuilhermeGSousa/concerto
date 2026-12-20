@@ -579,6 +579,12 @@ and 6.
 - Docs: the crate's README, and the tool in `crates/editor/README.md`.
 - `test-budget.toml`: the crate's line.
 
+Done in `9d22188`. The tab, the Training block with Refresh, the save that
+keeps the file's trained part, and `learned_model_status` with the new
+`wrong_kind` error. The MCP scenario runs only where a GPU adapter exists,
+so it skips in CI like the editor's other MCP tests; it was run here on
+lavapipe. The block's look in a running editor is not checked.
+
 ### Task 12: the benchmark and the remaining documents
 
 Crates: `concerto-benches`, Markdown.
