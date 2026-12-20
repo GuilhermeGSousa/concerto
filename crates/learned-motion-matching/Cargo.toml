@@ -8,7 +8,7 @@ license.workspace = true
 
 [dependencies]
 anyhow = "1.0.97"
-tract-onnx = "0.23.12"
+tract-onnx = { version = "0.23.12", default-features = false }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 getrandom = { version = "0.4", features = ["wasm_js"] }
