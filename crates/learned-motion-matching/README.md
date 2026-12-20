@@ -10,8 +10,9 @@ The design is in
 This crate holds the model asset, the node that plays it, the training key, the
 export and import of a training, and the script that trains the networks
 between the two. A game runs the export and the import through
-[two flags of its own binary](#the-feature-and-the-flags); the
-`cargo concerto train` command that runs all three steps is not built yet.
+[two flags of its own binary](#the-feature-and-the-flags), and
+[`cargo concerto train`](../project/README.md#train) builds the game and runs
+the export, the script and the import in turn.
 
 `LearnedMotionMatchingPlugin` registers the asset, the types it and the node
 name, and the node. It adds no system, since the node runs inside the

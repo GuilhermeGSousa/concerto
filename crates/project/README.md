@@ -1,8 +1,9 @@
 # cargo concerto
 
 The project tool. It creates Concerto game projects, adds the editor crate to
-an existing game, and builds or runs a game with its derived data cooked. It is a Cargo
-subcommand, a binary named `cargo-concerto`.
+an existing game, builds or runs a game with its derived data cooked, and
+trains a game's learned motion models. It is a Cargo subcommand, a binary named
+`cargo-concerto`.
 
 ```sh
 cargo install --path crates/project
@@ -11,6 +12,7 @@ cargo concerto editor <dir> [--engine <path>]
 cargo concerto editor <dir> --update [--engine <path>]
 cargo concerto build [<dir>] [--cook] [--release] [--target wasm32-unknown-unknown] [--public-url <url>] [--dist <dir>]
 cargo concerto run [<dir>] [--cook] [--release] [-- <game args>]
+cargo concerto train [<dir>] [--model <address>] [--force] [--release] [--python <exe>]
 ```
 
 ## `new`
@@ -262,6 +264,66 @@ stages the tech demo, then opens the sanatorium. The game runs in the working
 directory the command was run from, and finds its content beside its executable
 as a plain run does. A game that exits with a failure fails the command.
 `--target`, `--public-url` and `--dist` are refused: `run` is native only.
+
+## `train`
+
+Trains the learned motion models of the game in `<dir>`, `.` by default; see
+[concerto-learned-motion-matching](../learned-motion-matching/README.md#training).
+The game must be built with concerto's `learned-motion-matching` feature. The
+training directory `<out>` is `<target>/training/<pkg>`, in the target
+directory `cargo metadata` reports. The steps:
+
+1. Cargo: the native build of `build`, with `--release` when given.
+2. Export: runs `<exe> --export-training <out>`, with `--model <address>` and
+   `--force` when given. The game empties `<out>` and writes a directory into
+   it for every model that needs training, or for the one `--model` names; a
+   model that is already fresh is skipped unless `--force` is given.
+3. Training: runs `<python> <out>/train.py <model dir>` for each directory the
+   export left in `<out>`, one after another. `<python>` is `python3`, or the
+   interpreter `--python` names, such as a virtual environment's
+   `.venv/bin/python`. The script's output shows as it runs.
+4. Import: runs `<exe> --import-training <out>`, which writes the trained
+   networks into each model's `.gasset` under `content/`.
+
+The game prints the lines of the export and the import itself. The report
+lists, as written, each `.gasset` under `<dir>/content/` whose bytes the
+import changed.
+
+When the export leaves no model directory, because every model is fresh or
+was skipped, the report says `nothing to train` and the training and the
+import do not run; the command succeeds.
+
+A failing step stops the command:
+
+- A failing export or import fails with an error naming the step and its
+  command line. The game has already printed its own `error:` line, such as
+  the one a game built without the feature prints.
+- An interpreter that cannot be started, and a script that exits with 3
+  because Python lacks one of its packages, fail with the advice to run
+  `pip install -r <out>/requirements.txt`, naming the interpreter tried.
+- Any other failure of the script fails the training of that model, and the
+  error names its directory; the script's own output above says why. Nothing
+  is imported.
+
+`--cook`, `--target`, `--public-url` and `--dist` are refused.
+
+### Training on another machine
+
+The game's two flags can be run by hand, so the script can run on a machine
+with a GPU:
+
+```sh
+cargo build -p <pkg> --bin <pkg>
+target/debug/<pkg> --export-training <out> [--model <address>] [--force]
+pip install -r <out>/requirements.txt
+python3 <out>/train.py <out>/<model id>
+target/debug/<pkg> --import-training <out>
+```
+
+The binary reads the project at the path built into it, so the export and the
+import run on the machine that built it. Copy `<out>` to the other machine,
+install the packages and run the script there for each model directory, copy
+`<out>` back, and run the import.
 
 ## Engine dependencies
 

@@ -1,8 +1,10 @@
-//! `cargo concerto`: creating a game project, adding or updating its editor crate, and building
-//! and running the game, natively or for the web.
+//! `cargo concerto`: creating a game project, adding or updating its editor crate, building
+//! and running the game, natively or for the web, and training its learned motion models.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::fs;
+use std::hash::{DefaultHasher, Hasher};
 use std::io::{BufRead, BufReader};
 use std::path::{Component, Path, PathBuf};
 use std::process::{self, Stdio};
@@ -59,6 +61,7 @@ const ARRAY_WIDTH: usize = 60;
 
 const WASM_TARGET: &str = "wasm32-unknown-unknown";
 const COOK_MARKER: &str = ".concerto-cook";
+const MISSING_PACKAGE: i32 = 3;
 const TRUNK_MISSING: &str = "trunk is not on PATH; install it with `cargo install trunk`";
 
 const OWN_WORKSPACE: &str = "\n[workspace]\nmembers = [\".\", \"editor\"]\n\n[profile.dev]\nopt-level = 1\n\n[profile.dev.package.\"*\"]\nopt-level = 3";
@@ -85,7 +88,7 @@ const RESERVED: &[&str] = &[
 ];
 
 /// How to run the tool.
-pub const USAGE: &str = "usage: cargo concerto new <dir> [--engine <path>]\n       cargo concerto editor <dir> [--update] [--engine <path>]\n       cargo concerto build [<dir>] [--cook] [--release] [--target wasm32-unknown-unknown] [--public-url <url>] [--dist <dir>]\n       cargo concerto run [<dir>] [--cook] [--release] [-- <game args>]";
+pub const USAGE: &str = "usage: cargo concerto new <dir> [--engine <path>]\n       cargo concerto editor <dir> [--update] [--engine <path>]\n       cargo concerto build [<dir>] [--cook] [--release] [--target wasm32-unknown-unknown] [--public-url <url>] [--dist <dir>]\n       cargo concerto run [<dir>] [--cook] [--release] [-- <game args>]\n       cargo concerto train [<dir>] [--model <address>] [--force] [--release] [--python <exe>]";
 
 /// Where a generated project's engine dependencies come from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -327,6 +330,8 @@ pub enum Command {
     Build(BuildOptions),
     /// `run`: builds the game natively and runs it.
     Run(RunOptions),
+    /// `train`: builds the game natively and trains its learned motion models.
+    Train(TrainOptions),
 }
 
 impl Command {
@@ -398,6 +403,37 @@ impl Command {
         })
     }
 
+    fn parse_train(mut args: impl Iterator<Item = String>) -> Result<Command> {
+        let mut dir = None;
+        let mut options = TrainOptions {
+            dir: PathBuf::from("."),
+            model: None,
+            force: false,
+            release: false,
+            python: "python3".to_string(),
+        };
+        while let Some(arg) = args.next() {
+            match arg.as_str() {
+                "--model" => {
+                    options.model = Some(args.next().context("--model needs a model's address")?)
+                }
+                "--force" => options.force = true,
+                "--release" => options.release = true,
+                "--python" => {
+                    options.python = args.next().context("--python needs an interpreter")?
+                }
+                "--engine" => bail!("--engine applies to `new` and `editor`, not `train`"),
+                _ if arg.starts_with('-') => bail!("unknown option `{arg}`"),
+                _ if dir.is_none() => dir = Some(PathBuf::from(arg)),
+                _ => bail!("unexpected argument `{arg}`"),
+            }
+        }
+        if let Some(dir) = dir {
+            options.dir = dir;
+        }
+        Ok(Command::Train(options))
+    }
+
     /// Parses the arguments after the program name, skipping the `concerto` Cargo passes first.
     ///
     /// `default_engine` is the checkout `new` and `editor` use without `--engine`.
@@ -419,6 +455,9 @@ impl Command {
         let command = args.next().context("missing a command")?;
         if command == "build" || command == "run" {
             return Command::parse_build(&command, args);
+        }
+        if command == "train" {
+            return Command::parse_train(args);
         }
         ensure!(
             command == "new" || command == "editor",
@@ -459,7 +498,8 @@ impl Command {
     /// # Errors
     ///
     /// Fails as the function the command runs does: [`Engine::new_project`], [`Engine::add_editor`],
-    /// [`Engine::update_editor`], [`BuildOptions::build`] or [`RunOptions::run`].
+    /// [`Engine::update_editor`], [`BuildOptions::build`], [`RunOptions::run`] or
+    /// [`TrainOptions::train`].
     pub fn run(self) -> Result<Report> {
         match self {
             Command::New(dir, engine) => engine.new_project(dir),
@@ -467,6 +507,7 @@ impl Command {
             Command::UpdateEditor(dir, engine) => Engine::update_editor(dir, engine),
             Command::Build(options) => options.build(),
             Command::Run(options) => options.run(),
+            Command::Train(options) => options.train(),
         }
     }
 }
@@ -594,6 +635,73 @@ impl RunOptions {
     }
 }
 
+/// What `train` was asked for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrainOptions {
+    /// The game's directory, which holds its `Cargo.toml`.
+    pub dir: PathBuf,
+    /// The address of the one model to train (`--model`), every model that needs it when `None`.
+    pub model: Option<String>,
+    /// Whether to train a model that is already fresh (`--force`).
+    pub force: bool,
+    /// Whether to build with Cargo's release profile (`--release`).
+    pub release: bool,
+    /// The Python interpreter that runs the training script (`--python`), `python3` by default.
+    pub python: String,
+}
+
+impl TrainOptions {
+    fn build_options(&self) -> BuildOptions {
+        BuildOptions {
+            dir: self.dir.clone(),
+            cook: false,
+            release: self.release,
+            wasm: false,
+            public_url: None,
+            dist: None,
+        }
+    }
+
+    /// The native Cargo step of [`BuildOptions::plan`], then the export, the training and the
+    /// import, all in `<target_dir>/training/<package>`.
+    pub fn plan(&self, package: &str, target_dir: &Path) -> BuildPlan {
+        let out = target_dir.join("training").join(package);
+        let mut plan = self.build_options().plan(package, target_dir);
+        plan.steps.push(BuildStep::ExportTraining {
+            out: out.clone(),
+            model: self.model.clone(),
+            force: self.force,
+        });
+        plan.steps.push(BuildStep::Train {
+            out: out.clone(),
+            python: self.python.clone(),
+        });
+        plan.steps.push(BuildStep::ImportTraining { out });
+        plan
+    }
+
+    /// Builds the game natively, exports the training of its models, trains each exported model
+    /// with the script and imports the networks into the models' files under `content/`.
+    ///
+    /// When the export leaves no model to train, the report says so and nothing is trained or
+    /// imported.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the directory holds no readable package, when Cargo, the export or the import
+    /// fails, when the interpreter cannot be started or lacks a package the script needs, and
+    /// when the training of a model fails.
+    pub fn train(self) -> Result<Report> {
+        execute(self.build_options(), |build, package, target_dir| {
+            let options = TrainOptions {
+                dir: build.dir.clone(),
+                ..self.clone()
+            };
+            options.plan(package, target_dir)
+        })
+    }
+}
+
 /// The steps `build` runs, in order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BuildPlan {
@@ -632,6 +740,28 @@ pub enum BuildStep {
     Run {
         /// The arguments the game is run with.
         args: Vec<String>,
+    },
+    /// Runs the built executable with `--export-training`, writing a directory per model to train.
+    ExportTraining {
+        /// The training directory.
+        out: PathBuf,
+        /// The address of the one model to export (`--model`), when given.
+        model: Option<String>,
+        /// Whether a fresh model is exported too (`--force`).
+        force: bool,
+    },
+    /// Runs the training script on every model directory the export left in `out`.
+    Train {
+        /// The training directory.
+        out: PathBuf,
+        /// The Python interpreter that runs the script.
+        python: String,
+    },
+    /// Runs the built executable with `--import-training`, writing the trained networks into the
+    /// models' files.
+    ImportTraining {
+        /// The training directory.
+        out: PathBuf,
     },
 }
 
@@ -737,9 +867,105 @@ fn execute(
                 command.args(args);
                 run_step(command)?;
             }
+            BuildStep::ExportTraining { out, model, force } => {
+                let executable = executable
+                    .as_ref()
+                    .context("the export needs the executable a cargo step builds")?;
+                let mut command = process::Command::new(executable);
+                command.arg("--export-training").arg(out);
+                if let Some(model) = model {
+                    command.arg("--model").arg(model);
+                }
+                if *force {
+                    command.arg("--force");
+                }
+                run_step(command).context("the export of the training failed")?;
+            }
+            BuildStep::Train { out, python } => {
+                if !train_models(out, python)? {
+                    report.notes.push(format!(
+                        "nothing to train: the export left no model in {}",
+                        out.display()
+                    ));
+                    break;
+                }
+            }
+            BuildStep::ImportTraining { out } => {
+                let executable = executable
+                    .as_ref()
+                    .context("the import needs the executable a cargo step builds")?;
+                let content = options.dir.join("content");
+                let before = gasset_hashes(&content)?;
+                let mut command = process::Command::new(executable);
+                command.arg("--import-training").arg(out);
+                run_step(command).context("the import of the training failed")?;
+                let after = gasset_hashes(&content)?;
+                report.written.extend(
+                    after
+                        .into_iter()
+                        .filter(|(file, hash)| before.get(file) != Some(hash))
+                        .map(|(file, _)| content.join(file)),
+                );
+            }
         }
     }
     Ok(report)
+}
+
+fn train_models(out: &Path, python: &str) -> Result<bool> {
+    let mut models = Vec::new();
+    for entry in fs::read_dir(out).with_context(|| format!("reading {}", out.display()))? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() {
+            models.push(entry.path());
+        }
+    }
+    models.sort();
+    let requirements = out.join("requirements.txt");
+    for model in &models {
+        let status = process::Command::new(python)
+            .arg(out.join("train.py"))
+            .arg(model)
+            .status();
+        let status = match status {
+            Ok(status) => status,
+            Err(error) => bail!(
+                "could not start `{python}`: {error}; install Python 3 and the packages the training needs with `pip install -r {}`, or name another interpreter with --python",
+                requirements.display()
+            ),
+        };
+        ensure!(
+            status.code() != Some(MISSING_PACKAGE),
+            "`{python}` lacks a package the training needs, named above; install them with `pip install -r {}`",
+            requirements.display()
+        );
+        ensure!(
+            status.success(),
+            "the training of {} failed with {status}; its output is above",
+            model.display()
+        );
+    }
+    Ok(!models.is_empty())
+}
+
+fn gasset_hashes(content: &Path) -> Result<BTreeMap<PathBuf, u64>> {
+    let mut hashes = BTreeMap::new();
+    if !content.is_dir() {
+        return Ok(hashes);
+    }
+    for file in files_under(content)? {
+        if file
+            .extension()
+            .is_some_and(|extension| extension == "gasset")
+        {
+            let path = content.join(&file);
+            let bytes = fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
+            let mut hasher = DefaultHasher::new();
+            hasher.write(&bytes);
+            hashes.insert(file, hasher.finish());
+        }
+    }
+    Ok(hashes)
 }
 
 fn package_name(dir: &Path) -> Result<String> {
@@ -2230,6 +2456,9 @@ mod tests {
             &["run", "--target", "wasm32-unknown-unknown"],
             &["build", "--", "--forest"],
             &["new", "x", "--update"],
+            &["train", "--cook"],
+            &["train", "--python"],
+            &["train", "g", "--model"],
         ] {
             assert!(
                 Command::parse(args.iter().copied(), None).is_err(),
@@ -2307,7 +2536,18 @@ mod tests {
         name: &'static str,
         options: BuildOptions,
         game_args: Option<Vec<String>>,
+        train: Option<TrainOptions>,
         steps: Vec<BuildStep>,
+    }
+
+    fn train_options(dir: &str) -> TrainOptions {
+        TrainOptions {
+            dir: PathBuf::from(dir),
+            model: None,
+            force: false,
+            release: false,
+            python: "python3".to_string(),
+        }
     }
 
     #[test]
@@ -2327,6 +2567,19 @@ mod tests {
         web.push(game.join("dist").display().to_string());
         let mut cooked_web = args(&["build", "--release", "--public-url", "./", "--dist"]);
         cooked_web.push(dist.display().to_string());
+        let training = target.join("training").join("g");
+        let export = |model: Option<&str>, force: bool| BuildStep::ExportTraining {
+            out: training.clone(),
+            model: model.map(str::to_string),
+            force,
+        };
+        let train = |python: &str| BuildStep::Train {
+            out: training.clone(),
+            python: python.to_string(),
+        };
+        let import = || BuildStep::ImportTraining {
+            out: training.clone(),
+        };
         let plans = [
             Plan {
                 name: "a native cooked release",
@@ -2336,6 +2589,7 @@ mod tests {
                     ..build_options("/g")
                 },
                 game_args: None,
+                train: None,
                 steps: vec![cargo_step(game, true), cook(), staged()],
             },
             Plan {
@@ -2345,6 +2599,7 @@ mod tests {
                     ..build_options("/g")
                 },
                 game_args: Some(args(&["--forest"])),
+                train: None,
                 steps: vec![
                     cargo_step(game, false),
                     cook(),
@@ -2361,6 +2616,7 @@ mod tests {
                     ..build_options("/g")
                 },
                 game_args: None,
+                train: None,
                 steps: vec![BuildStep::Trunk {
                     dir: game.to_path_buf(),
                     args: web,
@@ -2377,6 +2633,7 @@ mod tests {
                     ..build_options("/g")
                 },
                 game_args: None,
+                train: None,
                 steps: vec![
                     cargo_step(game, true),
                     cook(),
@@ -2390,15 +2647,46 @@ mod tests {
                     },
                 ],
             },
+            Plan {
+                name: "a training",
+                options: build_options("/g"),
+                game_args: None,
+                train: Some(train_options("/g")),
+                steps: vec![
+                    cargo_step(game, false),
+                    export(None, false),
+                    train("python3"),
+                    import(),
+                ],
+            },
+            Plan {
+                name: "a forced release training of one model with another interpreter",
+                options: build_options("/g"),
+                game_args: None,
+                train: Some(TrainOptions {
+                    model: Some("content/hero/learned.gasset".to_string()),
+                    force: true,
+                    release: true,
+                    python: "/venv/bin/python".to_string(),
+                    ..train_options("/g")
+                }),
+                steps: vec![
+                    cargo_step(game, true),
+                    export(Some("content/hero/learned.gasset"), true),
+                    train("/venv/bin/python"),
+                    import(),
+                ],
+            },
         ];
         for plan in plans {
-            let planned = match &plan.game_args {
-                Some(game_args) => RunOptions {
+            let planned = match (&plan.train, &plan.game_args) {
+                (Some(train), _) => train.plan("g", target),
+                (None, Some(game_args)) => RunOptions {
                     build: plan.options.clone(),
                     args: game_args.to_vec(),
                 }
                 .plan("g", target),
-                None => plan.options.plan("g", target),
+                (None, None) => plan.options.plan("g", target),
             };
             assert_eq!(planned.steps, plan.steps, "{}", plan.name);
         }
