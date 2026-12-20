@@ -15,21 +15,23 @@ use uuid::Uuid;
 
 use crate::{
     database::MotionDatabase,
+    schedule::SearchSettings,
     simulation::TrajectorySample,
     state::{MotionMatchingState, Sources},
 };
 
-/// The blackboard key under which the trajectory is published.
-pub(crate) fn trajectory_key() -> Name {
-    name!("trajectory")
-}
-
-/// The character's simulation transform and predicted path, published on the animation blackboard for the node to match against.
+/// The character's simulation transform and predicted path, published on the animation blackboard for a node to match against.
+///
+/// [`publish_trajectory`](crate::systems::publish_trajectory) writes it each fixed step under
+/// [`key`](Self::key), in world space.
 #[derive(Reflect, Clone, Debug, PartialEq)]
 #[reflect(Default)]
-pub(crate) struct MotionMatchingTrajectory {
+pub struct MotionMatchingTrajectory {
+    /// The simulation's position: the body's.
     pub translation: Vec3,
+    /// The simulation's facing.
     pub rotation: Quat,
+    /// The predicted samples ahead of now, nearest first.
     pub samples: Vec<TrajectorySample>,
 }
 
@@ -40,6 +42,33 @@ impl Default for MotionMatchingTrajectory {
             rotation: Quat::IDENTITY,
             samples: Vec::new(),
         }
+    }
+}
+
+impl MotionMatchingTrajectory {
+    /// The blackboard key the trajectory is published under.
+    pub fn key() -> Name {
+        name!("trajectory")
+    }
+
+    /// The samples in the animation time of a node that plays at `play_rate`.
+    ///
+    /// Each sample's position relative to [`translation`](Self::translation), and its velocity,
+    /// are divided by `play_rate`, and its rotation is kept. At a rate of 1 the samples are
+    /// returned as published. A rate of 0 gives values that are not finite; a node asks only
+    /// while its rate is above 0.
+    pub fn rescaled(&self, play_rate: f32) -> Vec<TrajectorySample> {
+        if play_rate == 1.0 {
+            return self.samples.clone();
+        }
+        self.samples
+            .iter()
+            .map(|sample| TrajectorySample {
+                position: self.translation + (sample.position - self.translation) / play_rate,
+                velocity: sample.velocity / play_rate,
+                rotation: sample.rotation,
+            })
+            .collect()
     }
 }
 
@@ -212,6 +241,14 @@ impl MotionMatchingNode {
     pub fn with_mode(mut self, mode: MatchMode) -> Self {
         self.mode = mode;
         self
+    }
+
+    pub(crate) fn search_settings(&self) -> SearchSettings {
+        SearchSettings {
+            search_period: self.search_period,
+            velocity_change_threshold: self.velocity_change_threshold,
+            rotation_change_threshold: self.rotation_change_threshold,
+        }
     }
 }
 

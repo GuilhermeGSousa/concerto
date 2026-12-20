@@ -159,7 +159,7 @@ definition that is refused before the first span.
 | `ChannelValue` | the stored value does not apply to the channel, or the channel's `validate` failed |
 | `InvalidWeight` | a channel weight, from `check_weights`, that is not finite and positive |
 | `ChannelCountMismatch` | a `FeatureQuery` was used with a database of a different channel count |
-| `TrajectoryTooShort` | `FeatureQuery::build` was given fewer trajectory samples than the database's `sample_count`, or `FeatureQuery::from_pose` was asked of a database with trajectory channels |
+| `TrajectoryTooShort` | `FeatureQuery::build` or `write_trajectory` was given fewer trajectory samples than the `sample_count` of the database or of the settings passed, or `FeatureQuery::from_pose` was asked of a database with trajectory channels |
 | `SmoothedSimulation` | `FeatureQuery::from_pose` was asked of a database whose windows are not both 1 |
 | `RangeTooShort` | a range, or a whole clip, bakes fewer than 2 frames; it names the `entry` and the `range` in it, `None` for a whole clip |
 | `InvalidRange` | a range outside its clip, or with `start >= end`; it names the `entry` and the `range` in it, `None` for a whole clip of no length |
@@ -429,6 +429,25 @@ database has trajectory channels, which a pose has no trajectory for, and
 `new` copies the database's live channels; `channels()` returns them in the
 database's order, which is what `preview_features` takes.
 
+```rust
+let query = FeatureQuery::from_channels(channels);
+query.write_trajectory(&skeleton, &trajectory_settings, &simulation, &trajectory, &mut raw)?;
+```
+
+`from_channels` builds a query from live channels alone, for code that holds a
+feature vector and no database, such as a node that plays a model trained from
+one. `write_trajectory` is the one piece of code that extracts a trajectory:
+it writes the raw values of every `Trajectory` channel into its range of `raw`
+and leaves the rest of `raw` as it was. `raw` is one feature vector in channel
+order, each channel's range following the one before it and as long as its
+`dims()`; the values are not normalised. It returns `TrajectoryTooShort` when
+there is a `Trajectory` channel and `trajectory` holds fewer samples than the
+settings' `sample_count`, and writes nothing then. It panics on a `raw` too
+short for a `Trajectory` channel's range. `FeatureQuery::raw` is a copy of the
+frame's features followed by `write_trajectory` with the database's
+`trajectory` settings, and returns `NotBaked` when the bake did not put a
+`Trajectory` channel where the query's channels do.
+
 ### Layout
 
 The persisted fields of `MotionDatabase` are public. The baked part is read
@@ -575,11 +594,43 @@ search is the next one due while `r` is above 0. The held pose still settles
 through the inertializer.
 
 Each fixed step `publish_trajectory` writes the character's predicted path to
-the blackboard of its `AnimationPlayer`, where only this crate reads it. A
+the blackboard of its `AnimationPlayer` as a `MotionMatchingTrajectory`, under
+the key `MotionMatchingTrajectory::key()`. A
 `CharacterLink` says where both are: `capsule` holds the simulation and
 `skeleton` the player. When the player is on the capsule, both fields name that
 entity. A player no link names, or a preview `App`, has no trajectory; the node
 then plays the database without searching.
+
+`MotionMatchingTrajectory` is public, so a node of another crate matches
+against the same path: `translation` and `rotation` are the simulation's
+position and facing, and `samples` the predicted `TrajectorySample`s, nearest
+first, all in world space. `rescaled(r)` returns the samples in the animation
+time of a node playing at rate `r`, as described above; it is meant for an `r`
+above 0.
+
+`SearchSchedule` holds the timing of the searches, for this node and for any
+other that must search at the same moments: the search timer, the
+forced-search cooldown, and the first sample's velocity and facing it measures
+the change of. A node builds a `SearchSettings` from its own `search_period`,
+`velocity_change_threshold` and `rotation_change_threshold`, and each update
+calls:
+
+- `tick(dt)`, once, which runs both timers down;
+- `forced(&settings, first, dt)`, when a trajectory is published, with its
+  first sample: true when the change per second of the sample's velocity, or
+  the angular speed of its facing, was at or above its threshold on the
+  previous call and is below it now, and no search was forced in the last
+  `search_period`. A `dt` of 0 keeps the previous measure;
+- `timer_due(&settings)`: true when the timer has run out, which restarts it
+  at `search_period`.
+
+`SearchSchedule::new(search_period)` makes the first timed search due after one
+period, and `restart()` makes one due at once, ends the cooldown and forgets
+the change it measured, keeping the sample it last saw; the node calls it when
+it starts playing at a frame.
+The schedule only says that a search is due: what a due search does, and
+dropping it at `r == 0`, stay with the node, so a dropped search has still
+restarted the timer and spent the cooldown.
 
 Each frame the graph walk reaches it, the node's `update` advances the playhead
 at the database `rate` times `r`,

@@ -8,20 +8,17 @@ use concerto_animation::{
     message::ClipEnded,
     pose::{AnimationFrame, FiredEvent, Pose, RootMotion},
 };
-use concerto_foundation::{
-    math::spring_damper::{angular_velocity, from_scaled_angle_axis},
-    transform::Transform,
-};
+use concerto_foundation::{math::spring_damper::from_scaled_angle_axis, transform::Transform};
 use concerto_mesh::{skeleton::Skeleton, JointPose};
-use glam::{Quat, Vec3};
 use log::{error, warn};
 use uuid::Uuid;
 
 use crate::{
     channel::BodyMotion,
     database::{BakeError, MotionDatabase},
-    node::{trajectory_key, MotionMatchingNode, MotionMatchingTrajectory},
+    node::{MotionMatchingNode, MotionMatchingTrajectory},
     query::{FeatureQuery, PoseSample},
+    schedule::SearchSchedule,
     simulation::TrajectorySample,
 };
 
@@ -65,12 +62,7 @@ pub struct MotionMatchingState {
     play_rate: f32,
     frame: usize,
     sub_frame_time: f32,
-    search_timer: f32,
-    forced_search_timer: f32,
-    desired_velocity: Vec3,
-    desired_rotation: Quat,
-    velocity_change: f32,
-    rotation_change: f32,
+    schedule: SearchSchedule,
     pose: Pose,
     velocity: PoseVelocity,
     blended: Pose,
@@ -97,12 +89,7 @@ impl MotionMatchingState {
             play_rate: 1.0,
             frame: 0,
             sub_frame_time: 0.0,
-            search_timer: search_period,
-            forced_search_timer: 0.0,
-            desired_velocity: Vec3::ZERO,
-            desired_rotation: Quat::IDENTITY,
-            velocity_change: 0.0,
-            rotation_change: 0.0,
+            schedule: SearchSchedule::new(search_period),
             pose: Pose::identity(0),
             velocity: PoseVelocity::zero(0),
             blended: Pose::identity(0),
@@ -301,44 +288,12 @@ impl MotionMatchingState {
         self.velocity = velocity;
         self.frame = frame;
         self.sub_frame_time = 0.0;
-        self.search_timer = 0.0;
-        self.forced_search_timer = 0.0;
+        self.schedule.restart();
         self.last_delta = 0.0;
-        self.velocity_change = 0.0;
-        self.rotation_change = 0.0;
         self.root_motion = sources.database.body_motion(frame).unwrap_or_default();
         self.scatter(sources);
         self.initialised = true;
         Ok(())
-    }
-
-    fn forced_search(
-        &mut self,
-        node: &MotionMatchingNode,
-        first: &TrajectorySample,
-        dt: f32,
-    ) -> bool {
-        let (velocity_change, rotation_change) = if dt > 0.0 {
-            (
-                (first.velocity - self.desired_velocity).length() / dt,
-                angular_velocity(first.rotation, self.desired_rotation, dt).length(),
-            )
-        } else {
-            (self.velocity_change, self.rotation_change)
-        };
-        let fired = self.forced_search_timer <= 0.0
-            && ((self.velocity_change >= node.velocity_change_threshold
-                && velocity_change < node.velocity_change_threshold)
-                || (self.rotation_change >= node.rotation_change_threshold
-                    && rotation_change < node.rotation_change_threshold));
-        if fired {
-            self.forced_search_timer = node.search_period;
-        }
-        self.velocity_change = velocity_change;
-        self.rotation_change = rotation_change;
-        self.desired_velocity = first.velocity;
-        self.desired_rotation = first.rotation;
-        fired
     }
 
     fn find_better_frame(
@@ -421,8 +376,7 @@ impl MotionMatchingState {
             .range_of(self.frame)
             .ok_or_else(|| "the state's frame left the database".to_string())?;
 
-        self.search_timer -= dt;
-        self.forced_search_timer -= dt;
+        self.schedule.tick(dt);
         self.sub_frame_time += dt * play_rate;
         let whole = (self.sub_frame_time * rate).floor().max(0.0) as usize;
         self.sub_frame_time -= whole as f32 / rate;
@@ -430,13 +384,11 @@ impl MotionMatchingState {
         self.frame = (self.frame + whole).min(range.end - 1);
         let advanced = self.frame;
 
+        let settings = node.search_settings();
         let forced = trajectory
             .and_then(|trajectory| trajectory.samples.first())
-            .is_some_and(|first| self.forced_search(node, first, dt));
-        let timer_due = self.search_timer <= 0.0;
-        if timer_due {
-            self.search_timer = node.search_period;
-        }
+            .is_some_and(|first| self.schedule.forced(&settings, first, dt));
+        let timer_due = self.schedule.timer_due(&settings);
         let in_range_end = self.frame + node.ignore_range_end >= range.end;
 
         let mut better = None;
@@ -648,7 +600,8 @@ impl MotionMatchingState {
         if self.failed {
             return;
         }
-        let trajectory = blackboard.get::<MotionMatchingTrajectory>(trajectory_key());
+        let trajectory =
+            blackboard.get::<MotionMatchingTrajectory>(MotionMatchingTrajectory::key());
         if let Err(reason) = self.run(node, trajectory, &sources) {
             error!("motion matching stopped: {reason}");
             self.failed = true;
@@ -684,22 +637,6 @@ pub(crate) struct Sources<'a> {
     pub skeleton: &'a Skeleton,
     pub player_skeleton: &'a Skeleton,
     pub clips: Vec<&'a AnimationClip>,
-}
-
-impl MotionMatchingTrajectory {
-    fn rescaled(&self, play_rate: f32) -> Vec<TrajectorySample> {
-        if play_rate == 1.0 {
-            return self.samples.clone();
-        }
-        self.samples
-            .iter()
-            .map(|sample| TrajectorySample {
-                position: self.translation + (sample.position - self.translation) / play_rate,
-                velocity: sample.velocity / play_rate,
-                rotation: sample.rotation,
-            })
-            .collect()
-    }
 }
 
 impl Sources<'_> {
