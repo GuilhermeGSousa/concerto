@@ -15,7 +15,9 @@ Design: `.agents/specs/2026-12-19-level-authoring-skill-design.md`.
 ## Before you start
 
 - Start the session in the engine's repository, where `.mcp.json` registers
-  the editor. Open the game with `open_project`.
+  the editor, with `CONCERTO_GAME` naming the game's directory, such as
+  `CONCERTO_GAME=../tech-demo claude`. The editor then opens that game; check
+  with `status`, or open it with `open_project`.
 - Read the game's `AGENTS.md`, and how its levels get a character and a spawn
   point.
 - Name the level in kebab-case, such as `roadside-chapel`, and confirm the

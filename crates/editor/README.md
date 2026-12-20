@@ -122,15 +122,20 @@ cd ../tech-demo
 cargo run -p tech-demo-editor -- --mcp --project <scratch copy of the tech demo>
 ```
 
-`.mcp.json` at the repository root registers it as the `concerto` server, built
-from the tech demo checked out beside this repository in `../tech-demo`, so an
-agent working in the repository can start its own editor. That entry opens the
-game's own project; an agent that will change anything opens a scratch copy
-with `open_project` first, unless it is authoring a level with the
-`level-authoring` skill, which works in the game's own project on a branch. The entry runs `cargo run`, which compiles the editor
-before it starts and can outlast an MCP client's connect timeout, so build it
-first with
-`cargo build --manifest-path ../tech-demo/Cargo.toml -p tech-demo-editor`.
+A game made with `cargo concerto` has a `.mcp.json` that registers its editor
+as the `concerto` server, so a Claude Code session started in the game's
+directory can start that editor; see the project tool's
+[README](../project/README.md#editor). The engine's own `.mcp.json` names no
+game: it runs the `editor/` crate of the game directory in `CONCERTO_GAME`,
+which a session in this repository is started with, such as
+`CONCERTO_GAME=../tech-demo claude`. A relative path is read from this
+repository's root. Without the variable Claude Code cannot start the server.
+Either entry opens the game's own project; an agent that will change anything
+opens a scratch copy with `open_project` first, unless it is authoring a level
+with the `level-authoring` skill, which works in the game's own project on a
+branch. The entry runs `cargo run`, which compiles the editor before it starts
+and can outlast an MCP client's connect timeout, so build it first with
+`cargo build --manifest-path $CONCERTO_GAME/editor/Cargo.toml`.
 
 The editor draws into a 1600×900 picture unless `--mcp-size <width>x<height>`
 names another size. `--decorated` is ignored there, and `--mcp-size` without
