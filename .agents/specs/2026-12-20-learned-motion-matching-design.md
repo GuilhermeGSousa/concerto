@@ -485,9 +485,11 @@ A model's directory holds three files:
 ### The training script
 
 `crates/learned-motion-matching/training/train.py`, PyTorch, with no
-comments, per the code rules. It needs `torch`, `numpy`, `onnx` and
-`scikit-learn`, uses a GPU when PyTorch finds one, and takes the model
-directory. All of the following are reference values:
+comments, per the code rules. It needs `torch`, `numpy` and `onnx`, uses
+a CUDA GPU when PyTorch finds one, and takes the model directory. The
+Projector's nearest neighbour is an exact search in PyTorch, so no other
+package is needed. The Stepper trains on windows of 20 frames, so a
+database with no span that long cannot be trained. All of the following are reference values:
 
 | Network | Hidden layers | Trained on |
 |---|---|---|

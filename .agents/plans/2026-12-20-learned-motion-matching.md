@@ -464,6 +464,23 @@ Files: `crates/learned-motion-matching/training/train.py` and
   Where it cannot, report that as not run.
 - Raise nothing in `test-budget.toml`.
 
+Done in `7e48c2d`. The script was run end to end here on the fixture
+database with PyTorch 2.16 on a CPU: export, 50 iterations of each
+training, import, and the model read `Fresh`. A second check recomputed
+the report in Python from the written files and got the import's numbers
+exactly. What that leaves open:
+
+- Neither the paper nor the reference repository could be reached, so every
+  training value is from the spec and from memory, as named constants at
+  the top of the script. Frame-to-frame terms are compared as rates
+  (divided by `dt`); if the reference compares raw differences, those
+  weights are far too strong.
+- No GPU run, no real database, no timing of a real training.
+- The script needs `torch`, `numpy` and `onnx` only, and counts only CUDA
+  as a GPU. It needs one span of at least 20 frames.
+- A run that dies part-way leaves the earlier files, and the import then
+  names the missing one. There is no resume.
+
 ### Task 9: the feature, the flags and the cook warning
 
 Crates: `concerto` (root), `concerto-foundation`, `.github/workflows/ci.yml`,
