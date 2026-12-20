@@ -1,0 +1,426 @@
+# Plan: learned motion matching
+
+Spec: `.agents/specs/2026-12-20-learned-motion-matching-design.md` (approved
+2026-12-20). Read the spec before any task; this plan says how the work is
+split and fixes the names the tasks share. It does not repeat the spec's
+behaviour.
+
+Branch: `claude/serene-planck-2hvk1m`. Each task commits on it and does not
+push. Tracking issue: #1232.
+
+Tasks run in order. Task 1 can end the work: if `tract-onnx` cannot pass
+`cargo deny check bans advisories` with `skip` entries alone, it reports
+`BLOCKED` and nothing after it starts.
+
+## Shared names
+
+Every task must agree on these exactly.
+
+### Crates, feature and modules
+
+- `concerto-learned-motion-matching`, in `crates/learned-motion-matching`,
+  engine layer. Modules: `network` (the `tract` wrapper), `model` (the asset
+  and its trained part), `node`, `state`, `plugin`, `key` (the training key
+  and freshness), `training` (export, import and the report; native only).
+- `concerto-learned-motion-matching-editor`, in
+  `crates/learned-motion-matching-editor`, editor layer, with a public
+  `install(app: &mut App)`.
+- Root feature `learned-motion-matching`; re-export
+  `concerto::learned_motion_matching`.
+- Both crates go in `[workspace.dependencies]` of the root `Cargo.toml` like
+  their neighbours, and carry `[lints] workspace = true`.
+
+### Types in `concerto-learned-motion-matching`
+
+| Name | What |
+|---|---|
+| `Network` | One `tract` plan for a batch of one. `from_onnx(bytes, input_width)`, `input_width()`, `output_width()`, `run(&self, input: &[f32], output: &mut [f32])`, the last two fallible |
+| `OnnxNetworks` | The bytes of the three files: `decompressor`, `stepper`, `projector` |
+| `LearnedMotionModel` | The asset: public `database` and `training`, private trained part and live networks. `with_trained(self, TrainedModel) -> Self`, `is_trained()`, `trained() -> Option<&TrainedModel>`, `report()`, and `decompress`, `step`, `project` over slices |
+| `TrainingSettings` | `latent_dims`, `iterations`, `seed`, with `Default` 32, 500 000, 0 |
+| `TrainedSource` | What `source.bin` holds: `model: AssetId`, `key: u64`, `skeleton: AssetHandle<Skeleton>`, `channels: Vec<FeatureChannelData>`, `trajectory: TrajectorySettings`, `rate: f32`, `offset: Vec<f32>`, `divisors: Vec<f32>` |
+| `StartState` | `features: Vec<f32>`, `latent: Vec<f32>` |
+| `TrainedModel` | `new(source: TrainedSource, start: StartState, networks: OnnxNetworks, report: TrainingReport)` |
+| `ErrorStats` | `mean`, `p99`, `max`, all `f32` |
+| `TrainingReport` | `frames`, `pose_error: ErrorStats`, `worst_bone: JointName`, `step_drift: ErrorStats`, `projection_error: ErrorStats`; `lines() -> Vec<String>` gives the three error lines of the spec |
+| `Freshness` | `Untrained`, `Fresh`, `Stale`, `SourceMissing { reason: String }`; `line() -> String` gives the status line, and `needs_training()` is true for `Untrained` and `Stale` |
+| `LearnedMotionMatchingNode`, `LearnedMotionMatchingState`, `LastProjection` | As the spec's "The node" and "State and inspection" |
+| `LearnedMotionMatchingPlugin` | Registers the asset, the types and the node |
+| `TRAINING_VERSION` | `pub const`, a `u32`, starting at 1 |
+
+`ErrorStats::p99` is unused for `step_drift` and `projection_error` in the
+printed lines, which show mean and max only, as the spec's examples do.
+
+### Additions to `concerto-motion-matching`
+
+| Name | What |
+|---|---|
+| `MotionMatchingTrajectory` | Public, re-exported from the crate root, with public fields, a public `rescaled(play_rate)` and `MotionMatchingTrajectory::key() -> Name` in place of the free `trajectory_key()` |
+| `SearchSettings` | `search_period`, `velocity_change_threshold`, `rotation_change_threshold`, built by each node from its own fields |
+| `SearchSchedule` | `new(search_period)`, `restart()`, `tick(dt)`, `timer_due(&SearchSettings) -> bool`, `forced(&SearchSettings, first: &TrajectorySample, dt) -> bool`; in a new module `schedule` |
+| `FeatureQuery::from_channels(channels)` | Builds a query from live channels with no database |
+| `FeatureQuery::write_trajectory(&self, skeleton, settings: &TrajectorySettings, simulation, trajectory, raw: &mut [f32]) -> Result<(), BakeError>` | Writes every `Trajectory` channel's raw values into its range of `raw`; `TrajectoryTooShort` when such a channel exists and `trajectory` holds fewer than `settings.sample_count` samples |
+| `MotionDatabase::trained_hash(&skeleton_bytes, &clip_bytes) -> u64` | `weightless_hash` plus each channel's top-level `weight` |
+| `MotionDatabase::divisors()` | Public |
+| `MotionDatabase::derived_with(self, inputs: &DerivedInputs, cache: Option<&DerivedDataCache>, progress) -> anyhow::Result<Self>` | Key, cached blob or derive and store, `apply_derived` |
+
+### Files of a training directory
+
+`<out>` is `<target>/training/<pkg>`. It holds the marker file
+`.concerto-training`, `train.py`, `requirements.txt`, and one directory per
+exported model named by the model's asset id.
+
+`manifest.json`, read by the script:
+
+```json
+{
+  "version": 1,
+  "frames": 48210,
+  "bones": 65,
+  "features": 27,
+  "rate": 60.0,
+  "parents": [-1, 0, 1],
+  "bone_names": ["Hips", "Spine", "Spine1"],
+  "spans": [{ "start": 0, "end": 1200 }],
+  "settings": { "latent_dims": 32, "iterations": 500000, "seed": 0 },
+  "arrays": [
+    { "name": "features", "width": 27 },
+    { "name": "translations", "width": 195 },
+    { "name": "rotations", "width": 260 },
+    { "name": "linear_velocities", "width": 195 },
+    { "name": "angular_velocities", "width": 195 },
+    { "name": "root_velocity", "width": 3 },
+    { "name": "root_angular_velocity", "width": 3 }
+  ]
+}
+```
+
+- `version` is `TRAINING_VERSION`. `parents` uses -1 for a parentless bone.
+  A span's `end` is exclusive.
+- `dataset.bin` holds the arrays in that order, one whole array after
+  another, each `frames × width` little-endian `f32`, one row per frame.
+  Rotations are quaternions as `x, y, z, w`. Angular velocities are scaled
+  axes in radians per database second.
+- `source.bin` is a bincode `TrainedSource`. Only the import reads it.
+- The script writes `decompressor.onnx`, `stepper.onnx`, `projector.onnx`
+  and `latent.bin` (`frames × latent_dims` little-endian `f32`).
+
+Every ONNX file: opset 17, one input named `input` and one output named
+`output`, both `[batch, width]` with a symbolic first axis, normalisation
+inside the graph.
+
+| Network | Input | Output |
+|---|---|---|
+| Decompressor | `x` then `z` | translations (`3 B`), rotations (`6 B`: per bone, column 0 then column 1 of its matrix), linear velocities (`3 B`), angular velocities (`3 B`), root velocity (3), root angular velocity (3) |
+| Stepper | `x` then `z` | the rate of `x` then of `z`, per database second |
+| Projector | the query `x` | `x` then `z` |
+
+`train.py` exits with 3 when a package is missing, and with 1 for any other
+failure.
+
+### Command line
+
+- Game binary: `--export-training <out> [--model <address>] [--force]` and
+  `--import-training <dir>`.
+- Tool: `cargo concerto train [<dir>] [--model <address>] [--force] [--release] [--python <exe>]`.
+- Export lines: `exported <address>: <n> frames, <b> bones, <f> features`,
+  `fresh <address>`, `skipped <address>: <reason>`.
+- Import lines: `trained <address>`, then `TrainingReport::lines()` indented
+  by two spaces.
+- Cook line: `warning: <address>: <message>`.
+
+### Editor
+
+- MCP tool `learned_model_status`, parameter `asset`; error codes
+  `unknown_asset` and the new `wrong_kind`.
+- The Training block and the tool both print
+  `Source: <address>`, `Freshness::line()`, `Run: cargo concerto train
+  <project dir>` when `needs_training()`, then `TrainingReport::lines()` when
+  trained.
+
+## Tasks
+
+### Task 1: add `tract-onnx` and the `Network` wrapper
+
+Crates: `concerto-learned-motion-matching` (new), the root `Cargo.toml`,
+`deny.toml`.
+
+- Create the crate with `//!` at its root and the `network` module holding
+  `Network`.
+- The `tract` 0.23 calls, checked in a scratch crate: build with
+  `tract_onnx::onnx().model_for_read(&mut Cursor::new(bytes))`,
+  `.with_input_fact(0, f32::fact([1, width]).into())`, `.into_optimized()`,
+  `.into_runnable()`. Feed
+  `tract_ndarray::Array2::from_shape_vec((1, width), values)?.into_tensor()`
+  through `plan.run(tvec!(tensor.into()))`, and read the result with
+  `to_plain_array_view::<f32>()`. The plan is an `Arc<TypedSimplePlan>`; hold
+  it as `tract` returns it and clone it nowhere.
+- `Network::run` returns an error for a slice of the wrong length and for a
+  `tract` error; it never panics.
+- Run `cargo metadata --format-version 1 > /dev/null`, then
+  `cargo deny check bans advisories`. Add a `skip` entry with a `reason`
+  naming `tract-onnx` for each second version it reports. Candidates from a
+  scratch resolve: `itertools`, `parking_lot`, `parking_lot_core`,
+  `lock_api`, `walkdir`. If an advisory or a duplicate cannot be handled
+  with `skip` or `cargo update -p`, report `BLOCKED` with the output.
+- Also run
+  `cargo build --locked --target wasm32-unknown-unknown -p concerto-learned-motion-matching`
+  and report it. `getrandom`'s `wasm_js` feature is already set by
+  `crates/color/Cargo.toml`.
+- Tests: none. Task 3's table is the first to run a network.
+- `test-budget.toml`: add the crate's line at the count the script asks for.
+
+### Task 2: the runtime seams in `concerto-motion-matching`
+
+Crate: `concerto-motion-matching`. Independent of Task 1.
+
+- Make `MotionMatchingTrajectory` public as Shared names says. Replace
+  `trajectory_key()` at its three call sites (`node.rs`, `state.rs`,
+  `systems.rs`).
+- Move the search timing out of `MotionMatchingState` into `SearchSchedule`:
+  the fields `search_timer`, `forced_search_timer`, `desired_velocity`,
+  `desired_rotation`, `velocity_change` and `rotation_change`, and the logic
+  of `forced_search` and of the timer in `run` (`state.rs`). `start_at`
+  calls `restart()`. Behaviour must not change, including a due search being
+  dropped at a play rate of 0 and the forced-search cooldown being spent.
+- Add `FeatureQuery::from_channels` and `write_trajectory`, and rewrite
+  `FeatureQuery::raw` (`query.rs`) as a copy of the frame's features followed
+  by `write_trajectory`.
+- Tests: none added. The scenarios in `src/state/tests.rs` and
+  `tests/motion-matching/` cover the timer, the settle, rate 0 and the
+  query; they must pass unchanged.
+- Docs: `crates/motion-matching/README.md`: the public trajectory,
+  `SearchSchedule` and `write_trajectory`.
+
+### Task 3: the model asset
+
+Crate: `concerto-learned-motion-matching`. Depends on Task 1.
+
+- Add the `model` module with every type of the Shared names table from
+  `OnnxNetworks` to `TrainingReport`. `TrainedModel`, `TrainingSettings` and
+  `TrainingReport` derive `Tagged`. `LearnedMotionModel` implements `Asset`
+  by hand with its fields stored by name, as `MotionDatabase` does
+  (`crates/motion-matching/src/database.rs`), and is `Reflect` with the
+  trained part and the live networks under `#[reflect(skip)]`, as `NavMesh`
+  is (`crates/navigation/src/asset.rs`).
+- `on_load`: as the spec's "The asset". The skeleton is requested with
+  `server.load`; the channels are loaded as `MotionDatabase::on_load` loads
+  its own; the three `Network`s are built and their widths checked.
+- `decompress`, `step` and `project` return an error when the model is
+  untrained.
+- Fixtures: `tests/fixtures/make_fixtures.py`, using the `onnx` package, and
+  the three files it writes, committed. Two bones, five features (one
+  `TrajectoryPositions` sample and one `BonePositions` bone), two latent
+  dimensions: a Decompressor of 7 to 36, a Stepper of 7 to 7 and a Projector
+  of 5 to 7. Each is one `Gemm` whose weights and bias the script names as
+  constants, chosen so that the scenario of Task 4 gets exact numbers: a
+  Stepper with a constant rate, a Decompressor whose root velocity and one
+  bone's translation read `z`, and a Projector that returns the query as `x`
+  with a constant `z`. A fourth file, a Decompressor of the wrong width,
+  serves the table. The script has no comments.
+- Tests: start the table of refusals in `tests/` with the rows that need no
+  node: an untrained model loads and `decompress` refuses, and a model with
+  the wrong-width network fails its load naming the network. Build the small
+  skeleton as `crates/motion-matching/tests/motion-matching/bake.rs` builds
+  its own.
+- Docs: start `crates/learned-motion-matching/README.md` with the asset.
+
+### Task 4: the node
+
+Crate: `concerto-learned-motion-matching`. Depends on Tasks 2 and 3.
+
+- Add `node`, `state` and `plugin`. The state's update follows the spec's
+  "One update" step by step and uses `SearchSchedule`,
+  `MotionMatchingTrajectory` and `FeatureQuery::write_trajectory` from
+  Task 2. The classic state (`crates/motion-matching/src/state.rs`) is the
+  model for bone matching by id (`prepare`, `scatter`), for the inertializer
+  calls in `run`, and for `write_output` and `delta`.
+- Rebuilding a rotation from two columns is a method on a small private
+  type or an associated function, not a free helper beside the state.
+- The plugin calls `register_inspected_asset::<LearnedMotionModel>()`,
+  registers the reflected types, and `register_animation_node`.
+- `EditorAnimationNode::describe` gives the spec's three lines.
+- Tests:
+  - the scenario of the spec's Tests section, one test, through a graph and
+    an `AnimationPlayer`, with the trajectory written to the blackboard under
+    `MotionMatchingTrajectory::key()`;
+  - the remaining rows of Task 3's table: no model, a model whose bones are
+    not the player's, a trajectory with too few samples, and a network that
+    returns a NaN (a fifth fixture, or a query value that makes the affine
+    Stepper overflow);
+  - one unit test of the rotation rebuild.
+- Docs: the README's node section, including "What it does not do".
+
+### Task 5: the offline seams in `concerto-motion-matching`
+
+Crates: `concerto-motion-matching`, `concerto-motion-matching-editor`.
+Independent of Tasks 1 to 4.
+
+- Add `trained_hash` beside `weightless_hash` (`staleness.rs`), sharing its
+  code, and make `divisors()` public (`database.rs`).
+- Add `derived_with`, and make `DeriveInput::derived_database` in
+  `crates/motion-matching-editor/src/derive.rs` call it. The editor keeps
+  its progress line by passing the callback, and its
+  `discarding the cached … blob` warning moves into the method.
+- Tests: add `trained_hash` rows to the existing staleness table
+  (`tests/motion-matching/staleness.rs`): a weight change changes
+  `trained_hash` and not `weightless_hash`, and every row that changes
+  `weightless_hash` changes `trained_hash`. No new test.
+- Docs: the README's sections on the derived key and on normalisation.
+
+### Task 6: the training key and freshness
+
+Crate: `concerto-learned-motion-matching`. Depends on Tasks 3 and 5.
+
+- Add the `key` module, native only: the one function that computes the key
+  from the database's stored record, `Freshness`, and
+  `LearnedMotionModel::freshness`. It takes the content root and the
+  registry, reads the database's record and decodes it without `on_load`,
+  and reads the skeleton and clips with `DerivedInputs::read`.
+- `Freshness::line()` gives `Fresh`, `Stale: the database, its clips or its
+  weights changed since training.`, `Not trained` and
+  `Source missing: <reason>`.
+- Tests: start the export scenario in `tests/` with the freshness half, on a
+  project in a temporary directory: an untrained model is `Untrained`; with
+  a trained part whose key is the computed one it is `Fresh`; after a
+  channel weight in the database file changes it is `Stale`; with the clip
+  removed from the registry it is `SourceMissing` naming the clip.
+- Docs: the README's key and freshness section.
+
+### Task 7: export and import
+
+Crate: `concerto-learned-motion-matching`. Depends on Task 6.
+
+- Add the `training` module, native only, with two public functions that
+  take the `AssetServer`, the type registry and a directory, and return
+  reports of named structs, one entry per model, that print as the lines in
+  Shared names. The export takes the `--model` filter and the force flag in
+  an options struct.
+- Export: as the spec's "Export". It empties `<out>` behind
+  `.concerto-training` as `concerto::cook` does behind its own marker
+  (`src/lib.rs`), derives each database with `derived_with` and
+  `load_channels`, and writes the three files. The pose parts come from
+  `MotionDatabase::pose`, `PoseVelocity::between` of two frames at
+  `1 / rate` as `Sources::sample` pairs them, `body_motion` and
+  `simulation_bone`. It warns once per model when a frame's scale differs
+  from the rest pose's, and prints the count of events on the source clips.
+- Import: as the spec's "Import" and "The report". It reads `source.bin`,
+  the networks and `latent.bin`, computes the report through `Network`,
+  builds the `TrainedModel`, and rewrites the model's file with the
+  definition the file holds now. A model directory that fails leaves its
+  file untouched.
+- Neither function writes `train.py`; Task 8 adds that.
+- Tests: extend Task 6's scenario: export a small baked database and assert
+  the manifest's counts and that frame `k` of `dataset.bin` is
+  `database.pose(k)`; write the fixture networks and a `latent.bin` into the
+  directory, import, and assert the model is `Fresh` and its report holds
+  the numbers the fixtures give. The temporary project is the only content
+  the test writes to.
+- Docs: the README's training and report sections.
+
+### Task 8: the training script
+
+Files: `crates/learned-motion-matching/training/train.py` and
+`requirements.txt`, and the export in `training`.
+
+- Before writing, read the paper and `train_decompressor.py`,
+  `train_stepper.py` and `train_projector.py` in orangeduck/Motion-Matching.
+  Where they differ from the spec's reference values, follow them and report
+  each difference. If neither can be reached, write from the spec's values
+  and say so under `CONCERNS`.
+- The script takes a model directory, reads `manifest.json` and
+  `dataset.bin`, and writes the four files of Shared names. It checks its
+  imports first and exits with 3 when one is missing. It seeds from
+  `settings.seed`, uses a GPU when PyTorch finds one, and prints its
+  progress and final losses. Windows never cross a span. No comments.
+- The export writes both files into `<out>` from `include_str!`.
+- Tests: none; nothing in CI has PyTorch. Where PyTorch can be installed,
+  run the script by hand on the directory Task 7's scenario exports, with
+  `iterations` at 50, then run the import on the result, and report both.
+  Where it cannot, report that as not run.
+- Raise nothing in `test-budget.toml`.
+
+### Task 9: the feature, the flags and the cook warning
+
+Crates: `concerto` (root), `concerto-foundation`, `.github/workflows/ci.yml`,
+`AGENTS.md`. Depends on Task 7.
+
+- Root `Cargo.toml`: the optional dependency and the feature. `src/lib.rs`:
+  the re-export and the plugin in `DefaultPlugins`, both under the feature.
+- Replace `CookArg` (`src/lib.rs`) with one parse of the three modes, cook,
+  export and import, each with its directory, and the export's `--model`
+  and `--force`. Without the feature the two training flags print
+  `this game was built without concerto's learned-motion-matching feature`
+  and exit 1. With it they build the headless `App` as `cook` does and call
+  Task 7's functions.
+- `CookReport` (`crates/foundation/src/assets/derived.rs`) gets `warnings`,
+  a list of the new `CookWarning { address, message }`. `concerto::cook`,
+  under the feature, adds one for each model that is not `Fresh`, and
+  `report_cook` prints them after the `cooked N files` line.
+- Tests: one new root test under the feature, in the existing `cook_tests`
+  module: a graph holding the node loads live, and a cook of a project with
+  a stale model succeeds with the warning in its report. The existing table
+  for the cook flag gains rows for the two new flags. Root budget 3 to 4.
+- Gate: add the four lines of the spec's "The gate" to `ci.yml`, each beside
+  its Rapier counterpart, and to the done gate in `AGENTS.md`.
+- Docs: `docs/asset-importing.md`, cook warnings under Cooking.
+
+### Task 10: `cargo concerto train`
+
+Crate: `concerto-project`. Depends on Task 9 for the flag names only.
+
+- Add `Command::Train` and its options, parsed as `parse_build` parses its
+  own, and three steps beside the existing ones in `BuildStep`: the export,
+  the training and the import. The training step lists the directories in
+  `<out>` when it runs, since the plan is built before the export.
+- An exit code of 3 from the script, or a `<python>` that cannot be started,
+  prints the `pip install -r` advice; any other failure prints the script's
+  output.
+- Add `train` to `USAGE`.
+- Tests: rows in
+  `each_build_and_run_plans_its_cargo_cook_trunk_overlay_and_run_steps` for
+  `train`, with and without `--model` and `--force`. No new test.
+- Docs: `crates/project/README.md`.
+
+### Task 11: the editor crate
+
+Crate: `concerto-learned-motion-matching-editor` (new). Depends on Tasks 4
+and 6.
+
+- `install`: as the spec's "The editor", following
+  `crates/motion-matching-editor/src/lib.rs` for `name_asset` and
+  `crates/ragdoll-editor/src/tab.rs` for registering the asset's types.
+- `LearnedMotionModelEditor::build` calls `InspectedAssetEditor { record }`
+  with a record copied from `InspectedAsset::of::<LearnedMotionModel>()`
+  whose `save` is replaced: it reads the trained part from the file at the
+  address and saves the tab's definition with it.
+- The Training block, its worker, `BackgroundWork` and Refresh, built from
+  the lines in Shared names. The block and the tool call one function for
+  their text.
+- `learned_model_status`, added with `add_tool` and
+  `McpTool::read_only(..).needs(Needs::Project)`.
+- Tests: the spec's one MCP scenario. No widget test.
+- Docs: the crate's README, and the tool in `crates/editor/README.md`.
+- `test-budget.toml`: the crate's line.
+
+### Task 12: the benchmark and the remaining documents
+
+Crates: `concerto-benches`, Markdown.
+
+- One benchmark, `learned_motion_matching`: an update of the node for one
+  character on networks of the reference sizes, generated at bench time
+  with random weights by a small ONNX writer in the bench, or read from
+  files written by a script beside it.
+- Docs: `docs/testing.md` (the benchmark), `AGENTS.md` (`train` under
+  Commands, Python and the script's packages under Prerequisites as needed
+  for training only, a row for the crate's README in "Read when relevant"),
+  `.agents/reference/architecture.md` and `docs/book/11-crate-map.md` (the
+  two crates), `docs/book/07-animation.md` (the learned node).
+
+## After the last task
+
+Run the full done gate from `AGENTS.md`, including its four new lines, then
+run `branch-reviewer` over the branch against the spec. List for the owner
+the three steps of the spec's "What the owner checks", which need PyTorch,
+hours of training and a display. #1232 tracks this plan and blocks the
+follow-up issues #1233 to #1237; it is closed when the branch merges.

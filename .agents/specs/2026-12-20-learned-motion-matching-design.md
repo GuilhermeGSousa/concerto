@@ -758,18 +758,19 @@ session's; a cloud session has no display and no GPU.
 
 ## Follow-ups
 
-Agreed with the owner as later work. Each becomes an issue once this spec is
-approved:
+Agreed with the owner as later work, and filed. Each is blocked by #1232,
+the tracking issue for this spec, so the issue pipeline leaves them alone
+until the feature is on `master`:
 
-- Clip events on a learned node, as extra Decompressor outputs trained from
-  the clips' events.
-- A cook that leaves out the clips and databases that only a learned model's
-  training reads, so the package shrinks as the memory does.
-- Crowds: batched stepping of many characters, and GPU inference.
-- A gizmo that draws a learned node's query beside its projection, from
-  `last_projection()`.
-- A Train button and MCP tool in the editor, running `train` as background
-  work.
+- #1233: clip events on a learned node, as extra Decompressor outputs
+  trained from the clips' events.
+- #1234: a cook that leaves out the clips and databases that only a learned
+  model's training reads, so the package shrinks as the memory does.
+- #1235: crowds, with batched stepping of many characters and GPU inference.
+- #1236: a gizmo that draws a learned node's query beside its projection,
+  from `last_projection()`.
+- #1237: a Train button and MCP tool in the editor, running `train` as
+  background work.
 
 ## Risks
 
