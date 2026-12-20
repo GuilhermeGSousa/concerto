@@ -367,6 +367,26 @@ Crate: `concerto-learned-motion-matching`. Depends on Tasks 3 and 5.
   removed from the registry it is `SourceMissing` naming the clip.
 - Docs: the README's key and freshness section.
 
+Done in `d2808cf`. What Tasks 7, 9 and 11 use from it:
+
+- `LearnedMotionModel::training_key(&root, &registry) -> anyhow::Result<u64>`
+  is the one key function; the export writes its value into `source.bin`.
+  `freshness(&root, &registry) -> Freshness` never fails. Both are native
+  only.
+- An untrained model is `Untrained` whatever its source. The export learns
+  that an untrained model's source cannot be read from `training_key`'s
+  error.
+- Only the database is decoded for the key; the skeleton and clips are
+  hashed as bytes. A clip that reads but does not decode is found by the
+  export's derive.
+- `TrainingSource`, the database with its `DerivedInputs`, is private in
+  `key.rs`; Task 7 makes it reachable for the export's derive instead of
+  reading the files a second time.
+- The test `Project` in `fixture.rs` is a temporary project with a
+  skeleton, a clip, a database (60 frames, B = 2, F = 5, matching the
+  fixture networks) and an untrained model. Task 7 adds saving a model into
+  it and whatever server or registry the export needs.
+
 ### Task 7: export and import
 
 Crate: `concerto-learned-motion-matching`. Depends on Task 6.
