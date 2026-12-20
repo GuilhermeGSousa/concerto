@@ -35,6 +35,12 @@ from, and `training`, its `latent_dims`, `iterations` and `seed`. It opens,
 marks unsaved, saves and discards as any inspected asset's tab does. The trained
 part is not in the form and the tab never owns it.
 
+The editor gives this tab only when the game's editor lists this crate. A game
+built with the feature whose editor does not list it opens a model in the
+generic inspected-asset tab, whose save writes back the trained part it read
+on opening, so a training that finished while that tab was open is lost.
+List the crate in any editor used on learned models.
+
 Above the form, a Training block shows plain lines:
 
 ```

@@ -402,9 +402,10 @@ fields. Other crates read `is_initialised()`, `has_failed()`, `features()`
 search's raw query, the raw projected features, the simulation transform and
 trajectory it was built from, the distance and whether it jumped.
 
-The node holds the rest pose with `RootMotion::IDENTITY` while its model or
-the model's skeleton is missing or not loaded, or the model is untrained, and
-logs one warning for an untrained one. A model whose `B` differs from its
+The node holds the pose it has with `RootMotion::IDENTITY` while its model
+or the model's skeleton is missing or not loaded, or the model is untrained,
+which is the rest pose until it has first played, and logs one warning for an
+untrained one. A model whose `B` differs from its
 skeleton's bone count, or none of whose bones is in the player's skeleton,
 marks the state failed, as on the classic node.
 

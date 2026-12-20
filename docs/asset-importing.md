@@ -1108,6 +1108,8 @@ after such a change.
 directory without one, so `--cook` never empties a directory it didn't write.
 An `<out>` that starts with `-` is refused as a flag, so `--cook --sanatorium` fails
 instead of cooking into `./--sanatorium`.
+The cook needs no GPU: a plugin that needs the `Gpu` must reach it in `finish`,
+not in `build`.
 
 #### Cook warnings
 
@@ -1138,8 +1140,6 @@ writes it: it ships as the build's own copy of `content/`. A model file that
 does not decode fails the cook. See
 [the learned motion matching README](../crates/lmm/README.md)
 for what makes a model stale.
-The cook needs no GPU: a plugin that needs the `Gpu` must reach it in `finish`,
-not in `build`.
 
 ## Editor-authored assets
 

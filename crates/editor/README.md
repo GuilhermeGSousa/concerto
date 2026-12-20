@@ -792,8 +792,8 @@ app.register_asset_icon(AnimationClip::name(), glyph::WAVEFORM);
 ```
 
 `concerto-animation-editor` registers `AnimationClip`, `AnimationGraph`,
-`BoneMask` and `RetargetRig`, and `concerto-motion-matching-editor` registers
-`MotionDatabase`.
+`BoneMask` and `RetargetRig`, `concerto-motion-matching-editor` registers
+`MotionDatabase`, and `concerto-lmm-editor` registers `LearnedMotionModel`.
 
 The recipe is the `recipe: fn(&mut App)` field of `EditorPlugin`.
 `concerto_editor::run` passes the game's recipe, such as `tech_demo::game`, the

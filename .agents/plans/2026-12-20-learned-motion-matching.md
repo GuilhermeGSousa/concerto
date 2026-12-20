@@ -599,6 +599,21 @@ Crates: `concerto-benches`, Markdown.
   `.agents/reference/architecture.md` and `docs/book/11-crate-map.md` (the
   two crates), `docs/book/07-animation.md` (the learned node).
 
+Done in `7b86f5e` and `ac07ed8`. The benchmark, on networks of the
+reference sizes with random weights and one character, on the 4-core
+container this branch was built in: 0.18 ms for an update with no search and
+0.38 ms for one that searches. The networks dominate, as batch-1
+matrix-vector work limited by memory. That settles the spec's inference-cost
+risk for a few characters and leaves it open for crowds (#1235).
+
+The crates were renamed afterwards, at the owner's request, to
+`concerto-lmm` (`crates/lmm`) and `concerto-lmm-editor` (`crates/lmm-editor`),
+with the re-export `concerto::lmm`, in `df5d5b4`. The feature, the types and
+the tool kept their names.
+
+A node whose model goes missing after it has played keeps its last pose rather
+than snapping to the rest pose, as the classic node does; the spec now says so.
+
 ## After the last task
 
 Run the full done gate from `AGENTS.md`, including its four new lines, then

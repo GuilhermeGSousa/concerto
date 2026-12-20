@@ -574,6 +574,12 @@ are separate work. The simulation does not rotate the capsule.
 
 ## Playing a database
 
+A `MotionMatchingNode` can be replaced in a graph by a
+`LearnedMotionMatchingNode`, which plays networks distilled from the same
+database and loads neither the database nor its clips; see
+[`concerto-lmm`](../lmm/README.md).
+
+
 `MotionMatchingNode` is an animation graph node that plays a `MotionDatabase`.
 `MotionMatchingPlugin` registers it with `register_animation_node`, and its
 systems; the plugin is in `DefaultPlugins`, so a game needs nothing more than a
