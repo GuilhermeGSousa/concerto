@@ -1117,6 +1117,9 @@ dependencies = [
  "concerto-color",
  "concerto-ecs",
  "concerto-foundation",
+ "concerto-learned-motion-matching",
+ "concerto-mesh",
+ "concerto-motion-matching",
  "concerto-physics",
  "concerto-ragdoll",
  "concerto-render",
@@ -1124,6 +1127,8 @@ dependencies = [
  "concerto-window",
  "criterion",
  "glam 0.33.12",
+ "prost",
+ "tract-onnx",
  "uuid",
 ]
 
