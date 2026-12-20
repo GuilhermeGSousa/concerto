@@ -305,6 +305,22 @@ Crate: `concerto-learned-motion-matching`. Depends on Tasks 2 and 3.
   - one unit test of the rotation rebuild.
 - Docs: the README's node section, including "What it does not do".
 
+Done in `da1b233`. What the later tasks use from it, and what it decided
+where the spec was silent:
+
+- The update that starts a state only starts: it shows the start pose with
+  identity root motion and neither advances nor searches.
+- A start that cannot be decompressed stops the node, since there is
+  nothing to restart to.
+- A NaN in the Decompressor's output is not checked at runtime. Task 7's
+  import refuses a model whose networks give a non-finite value on the
+  dataset, which is where such a model would come from.
+- The plugin registers no feature channel types; a model's channels become
+  live only beside `MotionMatchingPlugin`, which `DefaultPlugins` has.
+- The test `Stage` runs `Update` and `LateUpdate` by hand on a
+  single-threaded executor so that `ErrorLog` sees the node's log lines,
+  and passes the `AssetServer` to `make_live` so the model stays alive.
+
 ### Task 5: the offline seams in `concerto-motion-matching`
 
 Crates: `concerto-motion-matching`, `concerto-motion-matching-editor`.
@@ -365,7 +381,8 @@ Crate: `concerto-learned-motion-matching`. Depends on Task 6.
   the networks and `latent.bin`, computes the report through `Network`,
   builds the `TrainedModel`, and rewrites the model's file with the
   definition the file holds now. A model directory that fails leaves its
-  file untouched.
+  file untouched, and one whose networks give a NaN or an infinity for any
+  frame of the dataset fails, naming the network.
 - Neither function writes `train.py`; Task 8 adds that.
 - Tests: extend Task 6's scenario: export a small baked database and assert
   the manifest's counts and that frame `k` of `dataset.bin` is
