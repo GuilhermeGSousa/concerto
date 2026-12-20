@@ -552,6 +552,12 @@ Crate: `concerto-project`. Depends on Task 9 for the flag names only.
   `train`, with and without `--model` and `--force`. No new test.
 - Docs: `crates/project/README.md`.
 
+Done in `f72c17b`. `cargo concerto train` prints `note: nothing to train:
+the export left no model in <out>` and exits 0 when everything is fresh or
+skipped, lists the `.gasset` files the import changed as `wrote <path>`, and
+fails with an error naming the step otherwise. It was checked against a
+stand-in game binary, not a real game built with the feature.
+
 ### Task 11: the editor crate
 
 Crate: `concerto-learned-motion-matching-editor` (new). Depends on Tasks 4
