@@ -1,8 +1,10 @@
+use std::path::Path;
 use std::sync::{Mutex, Once};
 use std::thread::ThreadId;
 use std::time::Duration;
 
 use concerto_animation::{
+    clip::{AnimationChanelOutput, AnimationChannel, AnimationClip},
     graph::AnimationGraph,
     player::{AnimationHandleComponent, AnimationPlayer},
     plugin::AnimationPlugin,
@@ -22,7 +24,14 @@ use concerto_ecs::{
     Entity,
 };
 use concerto_foundation::{
-    assets::{asset_server::AssetServer, asset_store::AssetStore, handle::AssetHandle, AssetId},
+    assets::{
+        asset_server::AssetServer,
+        asset_store::AssetStore,
+        content::{decode_content_asset, save_content_asset_into},
+        handle::AssetHandle,
+        registry::AssetRegistry,
+        Asset, AssetId, ContentAssetRoot,
+    },
     time::Time,
     transform::Transform,
 };
@@ -32,11 +41,13 @@ use concerto_learned_motion_matching::{
 };
 use concerto_mesh::{skeleton::SkeletonComponent, JointPose, Skeleton};
 use concerto_motion_matching::{
-    BonePositions, FeatureChannelData, MotionMatchingTrajectory, TrajectoryPositions,
+    BonePositions, FeatureChannelData, JointAxis, MotionDatabase, MotionEntry,
+    MotionMatchingTrajectory, SimulationBoneSettings, SimulationFacing, TrajectoryPositions,
     TrajectorySettings,
 };
 use concerto_name::Name;
 use glam::{Mat4, Vec3};
+use tempfile::TempDir;
 use uuid::Uuid;
 
 pub const FEATURES: usize = 5;
@@ -70,6 +81,31 @@ fn skeleton_of(bone_ids: [Uuid; 2]) -> Skeleton {
     .unwrap()
 }
 
+pub fn channels(trajectory_weight: f32) -> Vec<FeatureChannelData> {
+    vec![
+        FeatureChannelData::live(TrajectoryPositions {
+            samples: vec![0],
+            weight: trajectory_weight,
+        }),
+        FeatureChannelData::live(BonePositions {
+            bones: vec!["Child".into()],
+            weight: 1.0,
+        }),
+    ]
+}
+
+pub fn walk_clip() -> AnimationClip {
+    let mut clip = AnimationClip::default();
+    clip.add_channel(
+        Uuid::from_u128(1),
+        AnimationChannel::new(
+            vec![0.0, 2.0],
+            AnimationChanelOutput::Translation(vec![Vec3::ZERO, Vec3::new(0.0, 0.0, -2.0)]),
+        ),
+    );
+    clip
+}
+
 pub fn networks() -> OnnxNetworks {
     OnnxNetworks {
         decompressor: include_bytes!("../fixtures/decompressor.onnx").to_vec(),
@@ -93,20 +129,19 @@ pub fn nan_stepper_networks() -> OnnxNetworks {
 }
 
 pub fn trained(skeleton: AssetHandle<Skeleton>, networks: OnnxNetworks) -> TrainedModel {
+    trained_from(0, skeleton, networks)
+}
+
+pub fn trained_from(
+    key: u64,
+    skeleton: AssetHandle<Skeleton>,
+    networks: OnnxNetworks,
+) -> TrainedModel {
     let source = TrainedSource {
         model: AssetId::nil(),
-        key: 0,
+        key,
         skeleton,
-        channels: vec![
-            FeatureChannelData::live(TrajectoryPositions {
-                samples: vec![0],
-                weight: 1.0,
-            }),
-            FeatureChannelData::live(BonePositions {
-                bones: vec!["Child".into()],
-                weight: 1.0,
-            }),
-        ],
+        channels: channels(1.0),
         trajectory: TrajectorySettings::default(),
         rate: 60.0,
         offset: vec![1.0, -1.0, 0.0, 0.0, 0.0],
@@ -136,6 +171,90 @@ pub fn trained(skeleton: AssetHandle<Skeleton>, networks: OnnxNetworks) -> Train
         },
     };
     TrainedModel::new(source, start, networks, report)
+}
+
+const SKELETON_ADDRESS: &str = "content/skeleton.gasset";
+const CLIP_ADDRESS: &str = "content/walk.gasset";
+const DATABASE_ADDRESS: &str = "content/locomotion.gasset";
+const MODEL_ADDRESS: &str = "content/locomotion-learned.gasset";
+
+pub struct Project {
+    directory: TempDir,
+    pub registry: AssetRegistry,
+    pub skeleton: AssetId,
+    pub clip: AssetId,
+    pub database: AssetId,
+    pub model: AssetId,
+}
+
+impl Project {
+    pub fn new() -> Self {
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(directory.path().join("content")).unwrap();
+        let mut project = Self {
+            directory,
+            registry: AssetRegistry::new(),
+            skeleton: AssetId::nil(),
+            clip: AssetId::nil(),
+            database: AssetId::nil(),
+            model: AssetId::nil(),
+        };
+        project.skeleton = project.save(&skeleton(), SKELETON_ADDRESS);
+        project.clip = project.save(&walk_clip(), CLIP_ADDRESS);
+        project.save_database(1.0);
+        project.model = project.save(
+            &LearnedMotionModel::new(AssetHandle::weak(project.database)),
+            MODEL_ADDRESS,
+        );
+        project
+    }
+
+    pub fn root(&self) -> &Path {
+        self.directory.path()
+    }
+
+    pub fn content_root(&self) -> ContentAssetRoot {
+        ContentAssetRoot::Directory(self.root().to_path_buf())
+    }
+
+    fn save<A: Asset>(&mut self, value: &A, address: &str) -> AssetId {
+        save_content_asset_into(value, self.directory.path(), address, &mut self.registry).unwrap()
+    }
+
+    pub fn save_database(&mut self, trajectory_weight: f32) {
+        let database = MotionDatabase {
+            skeleton: AssetHandle::weak(self.skeleton),
+            entries: vec![MotionEntry {
+                clip: AssetHandle::weak(self.clip),
+                ranges: Vec::new(),
+                mirrored: false,
+            }],
+            rate: 30.0,
+            speed: 1.0,
+            simulation: SimulationBoneSettings {
+                position_joint: "Root".into(),
+                facing_joint: "Root".into(),
+                facing: SimulationFacing::Along(JointAxis::Z),
+                position_window: 5,
+                facing_window: 5,
+            },
+            channels: channels(trajectory_weight),
+            ..Default::default()
+        };
+        self.database = self.save(&database, DATABASE_ADDRESS);
+    }
+
+    pub fn model(&self) -> LearnedMotionModel {
+        let record = self
+            .registry
+            .get(self.model)
+            .unwrap()
+            .read_record(self.root())
+            .unwrap();
+        decode_content_asset::<LearnedMotionModel>(&record)
+            .unwrap()
+            .1
+    }
 }
 
 pub struct Character {

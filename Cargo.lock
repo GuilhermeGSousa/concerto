@@ -1390,6 +1390,8 @@ dependencies = [
  "getrandom 0.4.3",
  "glam 0.33.12",
  "log",
+ "pollster",
+ "tempfile",
  "tract-onnx",
  "uuid",
 ]

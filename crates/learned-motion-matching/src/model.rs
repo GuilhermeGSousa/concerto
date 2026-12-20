@@ -165,6 +165,11 @@ impl TrainedModel {
         }
     }
 
+    /// The training key the networks were trained from, as the export recorded it.
+    pub fn key(&self) -> u64 {
+        self.source.key
+    }
+
     fn feature_dims(&self) -> usize {
         self.source.offset.len()
     }

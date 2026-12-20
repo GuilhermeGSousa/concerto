@@ -7,8 +7,8 @@ natively and on the web.
 
 The design is in
 [.agents/specs/2026-12-20-learned-motion-matching-design.md](../../.agents/specs/2026-12-20-learned-motion-matching-design.md).
-This crate holds the model asset and the node that plays it so far; the
-training key, and the export and import of a training, are not built yet.
+This crate holds the model asset, the node that plays it and the training key
+so far; the export and import of a training are not built yet.
 
 `LearnedMotionMatchingPlugin` registers the asset, the types it and the node
 name, and the node. It adds no system, since the node runs inside the
@@ -241,6 +241,76 @@ the projected features in normalised feature space, and whether the node
 it did not jump, or `waiting for its model`, or `its model is not trained`. It
 shows none for a node that has stopped or has not searched yet.
 
+## Training key and freshness
+
+The `key` module says whether a model's networks are still the ones a training
+would produce. It reads the project's files, so it is native only: `key`,
+`Freshness` and `TRAINING_VERSION` do not exist on `wasm32`.
+
+```rust
+let key: u64 = model.training_key(&root, &registry)?;
+let freshness: Freshness = model.freshness(&root, &registry);
+```
+
+Both take the `ContentAssetRoot` and the `AssetRegistry` that
+`DerivedInputs::read` takes, and both are synchronous and read files, so they
+are called from a command, a cook or a worker thread, never from a frame.
+
+### The key
+
+`LearnedMotionModel::training_key` is the one place the key is computed. It is
+a `u64`, FNV-1a and so stable across builds and platforms, over:
+
+- `TRAINING_VERSION`, a constant of this crate, starting at 1. Raise it when
+  the export or the training script changes what a training produces; every
+  trained model then reads as stale;
+- `MotionDatabase::DERIVED_VERSION`;
+- the model's `TrainingSettings`, as reflection stores them;
+- `database.trained_hash(&skeleton_bytes, &clip_bytes)`, which covers
+  everything a bake reads and each channel's top-level `weight`.
+
+The database is decoded from its file and never loaded, so its channels are
+hashed as the file stores them; a derived database's live channels can hash
+differently for a file saved before a channel's type gained a field. The
+skeleton's and the clips' bytes come from `DerivedInputs`, in the order the
+database's own `derived_key` passes them: the skeleton, then the clip of each
+entry. As with a derived key, the code of a game's own `FeatureChannel` is in
+no key.
+
+An export records this value in the trained part's `TrainedSource::key`, and
+`TrainedModel::key()` reads it back.
+
+`training_key` returns an error when the model's `database` is not set, when
+the database, its skeleton or one of its clips is not in the registry, when
+one of their files cannot be read, or when the database's file does not
+decode. The skeleton and the clips are hashed as bytes and not decoded. The
+message names the asset, by its address when the registry holds it and by its
+id otherwise:
+
+```
+the model names no database
+the clip 5f0c2d9e4b7a4c1e9a3b6d8f0e1c2a3b is not in the content registry
+the database content/hero/locomotion.gasset cannot be read: no content asset at 'content/hero/locomotion.gasset'
+entry 2 of the database content/hero/locomotion.gasset has no clip
+```
+
+### Freshness
+
+`LearnedMotionModel::freshness` compares the key with the trained part's and
+never fails:
+
+| State | When | `line()` | `needs_training()` |
+|---|---|---|---|
+| `Untrained` | the model has no trained part, whatever its source | `Not trained` | yes |
+| `Fresh` | the keys are equal | `Fresh` | no |
+| `Stale` | they differ | `Stale: the database, its clips or its weights changed since training.` | yes |
+| `SourceMissing { reason }` | the model is trained and `training_key` returned an error, which is the reason | `Source missing: <reason>` | no |
+
+A trained model whose source is missing still plays; it cannot be trained
+again until the source is back. An untrained model reads `Untrained` even when
+its source is missing, so code that is about to train one, such as the export,
+calls `training_key` itself and reports its error.
+
 ## Test fixtures
 
 `tests/fixtures/make_fixtures.py` writes the five ONNX files beside it, with
@@ -255,3 +325,11 @@ features and two latent values, with the constants the script names:
 | `stepper_nan.onnx` | a rate that is not a number for every value |
 | `projector.onnx` | the query as the features, and the latent `(0.5, 2)` |
 | `decompressor_wrong_width.onnx` | 35 zeros, which is no whole number of bones |
+
+`fixture.rs` also holds `Project`, a project in a temporary directory with a
+registry and four `.gasset` files under `content/`: the two-bone skeleton, a
+two-second walk clip, a `MotionDatabase` of that clip with the fixtures' two
+channels, which derives to 60 frames of five features, and an untrained
+`LearnedMotionModel` of it. `save_database(weight)` writes the database again
+with another weight on its trajectory channel, and `model()` decodes the model
+from its file.
