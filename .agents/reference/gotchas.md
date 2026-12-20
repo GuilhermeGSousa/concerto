@@ -503,12 +503,12 @@ fix the entry in the same commit as the change that made it false.
   `ExclusiveCamera` naming it at `Startup`, and `extract_cameras` skips every
   other camera while the resource exists, so a scene camera never gets a render
   camera. Nothing removes one afterwards. The scene `MainCamera`'s `Sky`,
-  `CameraEnvironment`, `Exposure`, `AutoExposure`, `Bloom` and
-  `ScreenSpaceAmbientOcclusion` reach the viewport only because
-  `ViewportEnvironmentPlugin` copies them onto the editor camera; another
-  camera's are ignored, and another per-camera setting, such as `Tonemapping`
-  or `DepthOfField`, does not show while editing unless it is mirrored the same
-  way.
+  `CameraEnvironment`, `Exposure`, `AutoExposure`, `Bloom`,
+  `ScreenSpaceAmbientOcclusion`, `Tonemapping` and `Msaa` reach the viewport
+  only because `ViewportEnvironmentPlugin` copies them onto the editor camera;
+  another camera's are ignored, and another per-camera setting does not show
+  while editing unless it is mirrored the same way. `DepthOfField` is left out
+  on purpose, so the viewport stays sharp; it shows only in Play.
 - **The scene root in the hierarchy is the editor's wrapper,** not part of the
   scene. It cannot be deleted, duplicated, or renamed.
 - **Entity edits pick their rules from whether the world has a `SceneRoot`.**

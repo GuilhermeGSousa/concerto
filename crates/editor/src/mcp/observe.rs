@@ -1044,7 +1044,7 @@ pub(super) fn measured(
             ),
         ));
     }
-    scene_bounds(bounded, Some(&within)).ok_or_else(|| {
+    scene_bounds(bounded, &within).ok_or_else(|| {
         ToolError::new(
             "nothing_to_measure",
             format!(

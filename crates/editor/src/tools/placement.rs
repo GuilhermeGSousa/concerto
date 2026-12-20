@@ -459,7 +459,7 @@ impl Ready<'_> {
     }
 
     fn dropped(&self, around: &Surroundings, global: Mat4) -> Result<Seat, String> {
-        let bounds = scene_bounds(around.bounded, Some(&self.own)).ok_or(NOTHING_TO_SEAT)?;
+        let bounds = scene_bounds(around.bounded, &self.own).ok_or(NOTHING_TO_SEAT)?;
         let from = self.settling.position;
         let ground = around.below(from).ok_or_else(|| {
             format!(
@@ -485,12 +485,12 @@ impl Ready<'_> {
             .ok_or("the entity to fit into is no longer in the scene; scene_tree shows what is")?
             .to_scale_rotation_translation();
         let frame = Mat4::from_rotation_translation(rotation, translation);
-        let room = bounds_in(around.bounded, Some(room), frame.inverse()).ok_or(
+        let room = bounds_in(around.bounded, room, frame.inverse()).ok_or(
             "the entity to fit into has no mesh under it to measure; fit into one that measure answers a size for",
         )?;
         let asset = Some(global)
             .filter(|global| global.determinant().abs() > 1e-12)
-            .and_then(|global| bounds_in(around.bounded, Some(&self.own), global.inverse()))
+            .and_then(|global| bounds_in(around.bounded, &self.own, global.inverse()))
             .ok_or(NOTHING_TO_SEAT)?;
         let fit = Fit::of(asset, room).ok_or_else(|| {
             let [width, height, depth] = room.extent().to_array();

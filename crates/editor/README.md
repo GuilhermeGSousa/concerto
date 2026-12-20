@@ -291,7 +291,9 @@ if nothing had been unsaved. A save that fails answers `save_failed` with the
 editor's message, and the documents keep their changes. A call that would lose
 nothing ignores `unsaved`.
 `select` selects `entity`, or clears the selection without one. `frame` selects
-`entity` and frames it, or frames the whole scene without one. `set_camera`
+`entity` and frames it, or frames the whole scene without one: everything under
+the scene root while editing, and every top-level entity while a game plays,
+never the editor's grid, camera or gizmos. `set_camera`
 places the camera at `position`, `[x, y, z]`, facing the point `look_at`, or
 turned by `yaw` and `pitch` given together: radians, where yaw 0 faces -Z and a
 positive yaw turns left, and pitch is up from level, kept within ±1.55. `fovy`
@@ -765,10 +767,11 @@ steps, and drops. The crate has three parts:
   scene needs no renderer; the viewport half is added when the recipe has one.
   In that half, `ViewportEnvironmentPlugin` mirrors the scene's environment
   onto the editor camera: each frame it copies `Sky`, `CameraEnvironment`,
-  `Exposure`, `AutoExposure`, `Bloom` and `ScreenSpaceAmbientOcclusion`
-  from the scene's `MainCamera` (the one with the lowest entity index), and
-  removes each copy when that camera lacks it or the scene has no
-  `MainCamera`. It writes only when the value differs, so the viewport is lit
+  `Exposure`, `AutoExposure`, `Bloom`, `ScreenSpaceAmbientOcclusion`,
+  `Tonemapping` and `Msaa` from the scene's `MainCamera` (the one with the
+  lowest entity index), and removes each copy when that camera lacks it or
+  the scene has no `MainCamera`. Its `DepthOfField` is not copied, so what
+  you work on stays sharp; it shows in Play. It writes only when the value differs, so the viewport is lit
   and drawn as the level's camera sees it in Play, and an agent changes it
   through `add_component`, `set_property` and `remove_component` on that
   camera. A scene with no `Light` and no `Sky`, such as one holding a lone

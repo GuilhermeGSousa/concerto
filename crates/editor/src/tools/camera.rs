@@ -5,9 +5,9 @@ use concerto_app::{
     schedule_groups::{LateUpdate, Startup, Update},
 };
 use concerto_color::Color;
-use concerto_ecs::entity::hierarchy::Children;
+use concerto_ecs::entity::hierarchy::{ChildOf, Children};
 use concerto_ecs::{
-    Component, Entity, IntoSystemConfig, Query, Res, ResMut, Resource,
+    Component, Entity, IntoSystemConfig, Query, Res, ResMut, Resource, Without,
     command::CommandQueue,
     events::event_reader::EventReader,
     query::{change_detection::Mut, filter::With},
@@ -285,7 +285,7 @@ fn plan_view(
         None => roots.iter().collect(),
     };
     let within = subtree(starts, |entity| children.get_entity(entity));
-    let Some(bounds) = scene_bounds(&bounded, Some(&within)) else {
+    let Some(bounds) = scene_bounds(&bounded, &within) else {
         return;
     };
     for (_, mut camera, mut transform) in cameras.iter_mut() {
@@ -452,9 +452,26 @@ pub(crate) fn subtree<'a>(
     found
 }
 
+fn framed_scene(
+    roots: &Query<(Entity, &SceneRoot)>,
+    top_level: &Query<Entity, (Without<ChildOf>, Without<EditorHelper>)>,
+    children: &Query<&Children>,
+) -> HashSet<Entity> {
+    let tops: Vec<Entity> = if roots.iter().next().is_some() {
+        roots.iter().map(|(root, _)| root).collect()
+    } else {
+        top_level.iter().collect()
+    };
+    subtree(tops, |entity| children.get_entity(entity))
+}
+
 fn frame_requested_bounds(
     bounded: Query<(Entity, &Aabb, &GlobalTransform)>,
     children: Query<&Children>,
+    (roots, top_level): (
+        Query<(Entity, &SceneRoot)>,
+        Query<Entity, (Without<ChildOf>, Without<EditorHelper>)>,
+    ),
     mut cameras: Query<(&EditorCamera, &mut Camera, &mut Transform)>,
     selection: Res<Selection>,
     mut commands: ResMut<ViewportCommands>,
@@ -462,12 +479,12 @@ fn frame_requested_bounds(
 ) {
     let requested = commands.frame_all || commands.frame_selection;
     let bounds = if commands.frame_all {
-        scene_bounds(&bounded, None)
+        scene_bounds(&bounded, &framed_scene(&roots, &top_level, &children))
     } else if commands.frame_selection {
         selection
             .entity()
             .map(|entity| subtree([entity], |entity| children.get_entity(entity)))
-            .and_then(|set| scene_bounds(&bounded, Some(&set)))
+            .and_then(|set| scene_bounds(&bounded, &set))
     } else {
         None
     };
@@ -498,19 +515,19 @@ fn frame_requested_bounds(
 
 pub(crate) fn scene_bounds(
     nodes: &Query<(Entity, &Aabb, &GlobalTransform)>,
-    subtree: Option<&HashSet<Entity>>,
+    within: &HashSet<Entity>,
 ) -> Option<Aabb> {
-    bounds_in(nodes, subtree, Mat4::IDENTITY)
+    bounds_in(nodes, within, Mat4::IDENTITY)
 }
 
 pub(crate) fn bounds_in(
     nodes: &Query<(Entity, &Aabb, &GlobalTransform)>,
-    subtree: Option<&HashSet<Entity>>,
+    within: &HashSet<Entity>,
     from_world: Mat4,
 ) -> Option<Aabb> {
     let mut result: Option<Aabb> = None;
     for (entity, bounds, transform) in nodes.iter() {
-        if subtree.is_some_and(|set| !set.contains(&entity)) {
+        if !within.contains(&entity) {
             continue;
         }
         let bounds = bounds.transformed(from_world * transform.matrix());
@@ -605,25 +622,33 @@ mod tests {
     }
 
     #[test]
-    fn framing_looks_at_the_selection_or_everything_and_keeps_it_inside_the_far_plane() {
+    fn framing_looks_at_the_selection_or_the_scene_without_the_editors_helpers_and_keeps_it_inside_the_far_plane()
+     {
         let mut world = World::new();
+        world.register_component::<ChildOf>();
+        world.register_component::<Children>();
         world.insert_resource(ViewportCommands::default());
         world.insert_resource(FlyCamera::default());
         world.insert_resource(Selection::default());
         world.add_listener(frame_selection);
         world.add_listener(frame_all);
         world.spawn((EditorCamera, Camera::default(), Transform::IDENTITY));
-        let mut bounded = |x: f32| {
-            world.spawn((
+        let root = world.spawn(SceneRoot);
+        let bounds_at = |x: f32, z: f32| {
+            (
                 Aabb {
                     min: Vec3::splat(-1.0),
                     max: Vec3::splat(1.0),
                 },
-                GlobalTransform::new(Mat4::from_translation(Vec3::new(x, 0.0, 0.0))),
-            ))
+                GlobalTransform::new(Mat4::from_translation(Vec3::new(x, 0.0, z))),
+            )
         };
-        let near = bounded(40.0);
-        bounded(-40.0);
+        let near = world.spawn(bounds_at(40.0, 0.0));
+        let other = world.spawn(bounds_at(-40.0, 0.0));
+        world.entity_mut(root).add_child(near);
+        world.entity_mut(root).add_child(other);
+        world.spawn((bounds_at(0.0, 200.0), EditorHelper));
+        world.spawn(bounds_at(0.0, -300.0));
         let looks_at = |world: &World, point: Vec3| {
             let fly = world.get_resource::<FlyCamera>().unwrap();
             ((point - fly.position).normalize() - fly.forward()).length() < 1e-3
@@ -659,6 +684,14 @@ mod tests {
             far_plane(&mut world),
             all,
             "framing less never clips the rest"
+        );
+
+        world.remove_component::<SceneRoot>(root);
+        world.trigger(FrameAll);
+        run(&mut world, frame_requested_bounds);
+        assert!(
+            looks_at(&world, Vec3::new(0.0, 0.0, -150.0)),
+            "while a game plays, everything but the editor's helpers is framed"
         );
     }
 

@@ -194,9 +194,9 @@ beside final, the reviewer's last report and every piece still `blocked`.
   Its rotation is the time of day.
 - The `MainCamera` carries `Sky` (its `sun` names the sun's entity),
   `CameraEnvironment` for fog and ambient, `Exposure` or `AutoExposure`,
-  `Bloom` and `ScreenSpaceAmbientOcclusion`. The viewport mirrors these six.
-  It does not mirror `Tonemapping`, `DepthOfField` or `Msaa` (#1228), so do
-  not rely on them for the look.
+  `Bloom` and `ScreenSpaceAmbientOcclusion`, and may carry `Tonemapping` and
+  `Msaa`. The viewport mirrors all of these. It leaves out `DepthOfField` on
+  purpose, which shows only in Play, so do not rely on it for a capture.
 - Every other light sits beside its source's piece and is named for it. A
   light with no visible source is removed or given one.
 - The key comes from one direction, the brief's.
