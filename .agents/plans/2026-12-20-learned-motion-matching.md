@@ -258,6 +258,27 @@ Crate: `concerto-learned-motion-matching`. Depends on Task 1.
   its own.
 - Docs: start `crates/learned-motion-matching/README.md` with the asset.
 
+Done in `fdf3869`. What the later tasks use from it:
+
+- The fixtures, with B = 2, F = 5, Z = 2, and the helpers in
+  `tests/learned-motion-matching/fixture.rs` (`Stage`, `skeleton()`,
+  `networks()`, `trained(skeleton, networks)`, `ErrorLog`). The README's
+  fixtures section says what each file computes.
+- The Stepper fixture ignores its input and the Projector is the identity
+  on the query, so neither can produce a NaN; Task 4 writes a fifth fixture
+  for that row.
+- A failing `on_load` is visible only as a `log::error!` and a handle that
+  never resolves. Task 7's import needs the same width checks as an error
+  it can return, so Task 7 moves them into a public
+  `TrainedModel::validate()` that `on_load` and the import both call.
+- `TrainedModel`'s fields are private and it has no accessor for the key;
+  Task 6 adds `TrainedModel::key()`.
+- A decoded trained part does not equal the one saved while that one holds
+  a strong skeleton handle. Compare after a decode on both sides, or by
+  field.
+- `TrainingReport::lines()` gives capitalised lines, and the import prints
+  them as they are, indented.
+
 ### Task 4: the node
 
 Crate: `concerto-learned-motion-matching`. Depends on Tasks 2 and 3.
@@ -337,6 +358,9 @@ Crate: `concerto-learned-motion-matching`. Depends on Task 6.
   `1 / rate` as `Sources::sample` pairs them, `body_motion` and
   `simulation_bone`. It warns once per model when a frame's scale differs
   from the rest pose's, and prints the count of events on the source clips.
+- Move the load's width checks into a public `TrainedModel::validate()`,
+  called by `on_load` and by the import, so a directory with a network of
+  the wrong width fails with a returned error.
 - Import: as the spec's "Import" and "The report". It reads `source.bin`,
   the networks and `latent.bin`, computes the report through `Network`,
   builds the `TrainedModel`, and rewrites the model's file with the

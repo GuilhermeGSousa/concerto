@@ -525,9 +525,9 @@ prints, for each model:
 
 ```
 trained characters/hero/locomotion-learned.gasset
-  pose error: mean 0.4 cm · p99 1.9 cm · max 6.2 cm at LeftHand
-  step drift after 0.2 s: mean 0.03 · max 0.41
-  projection error: mean 0.01 · max 0.22
+  Pose error: mean 0.4 cm · p99 1.9 cm · max 6.2 cm at LeftHand
+  Step drift after 0.2 s: mean 0.03 · max 0.41
+  Projection error: mean 0.01 · max 0.22
 ```
 
 A directory with a missing or unreadable file, or a network of the wrong
