@@ -208,6 +208,18 @@ Crate: `concerto-motion-matching`. Independent of Task 1.
 - Docs: `crates/motion-matching/README.md`: the public trajectory,
   `SearchSchedule` and `write_trajectory`.
 
+Done in `fff3166`. What Tasks 3 and 4 use from it:
+
+- Call order per update: `tick(dt)` once, then `forced(..)` only when a
+  trajectory with a first sample is published, then `timer_due(..)`. Both
+  mutate whether or not the node then searches. `new` makes the first timed
+  search due one period later; `restart()` makes one due at once.
+- `rescaled(0.0)` gives non-finite values; call it only above a rate of 0.
+- `write_trajectory` lays channels out by cumulative `dims()`, leaves `raw`
+  untouched on `TrajectoryTooShort`, and panics on a `raw` shorter than the
+  channels' total. So the model must know that its `F` is the sum of its
+  live channels' `dims()` before a node calls it.
+
 ### Task 3: the model asset
 
 Crate: `concerto-learned-motion-matching`. Depends on Task 1.
@@ -224,6 +236,11 @@ Crate: `concerto-learned-motion-matching`. Depends on Task 1.
   its own; the three `Network`s are built and their widths checked.
 - `decompress`, `step` and `project` return an error when the model is
   untrained.
+- `on_load` also fails, naming both numbers, when every channel is live and
+  the sum of their `dims()` is not `F`, or when `offset` or `divisors` is
+  not `F` long. A model with a channel that could not be made live loads
+  with a warning, as a database does, and reports through a method that it
+  cannot build queries, which Task 4's node treats as a failed state.
 - Fixtures: `tests/fixtures/make_fixtures.py`, using the `onnx` package, and
   the three files it writes, committed. Two bones, five features (one
   `TrajectoryPositions` sample and one `BonePositions` bone), two latent
