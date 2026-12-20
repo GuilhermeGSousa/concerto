@@ -59,6 +59,10 @@ fn a_model_is_exported_imported_and_fresh_until_its_database_or_its_clips_change
             "  Clip events a learned node will not fire: 0".to_owned(),
         ]
     );
+    assert!(
+        out.join("train.py").is_file() && out.join("requirements.txt").is_file(),
+        "an export writes the training script and its requirements beside the model directories"
+    );
     let directory = out.join(project.model.simple_hex());
     let files = TrainingDirectory::read(directory.clone());
     assert_eq!(

@@ -7,9 +7,9 @@ natively and on the web.
 
 The design is in
 [.agents/specs/2026-12-20-learned-motion-matching-design.md](../../.agents/specs/2026-12-20-learned-motion-matching-design.md).
-This crate holds the model asset, the node that plays it, the training key, and
-the export and import of a training. The training script and the commands that
-run the three steps are not built yet.
+This crate holds the model asset, the node that plays it, the training key, the
+export and import of a training, and the script that trains the networks
+between the two. The commands that run the three steps are not built yet.
 
 `LearnedMotionMatchingPlugin` registers the asset, the types it and the node
 name, and the node. It adds no system, since the node runs inside the
@@ -321,7 +321,9 @@ calls `training_key` itself and reports its error.
 A training has three steps: an export of the database's frames, a script that
 trains the networks from them, and an import that writes the networks into the
 model's file. The `training` module holds the first and the last. Both read and
-write the project's files, so the module is native only.
+write the project's files, so the module is native only. The script is
+[`training/train.py`](training/train.py), which the export copies into the
+training directory; see [The training script](#the-training-script).
 
 ```rust
 use concerto_learned_motion_matching::training::{
@@ -341,9 +343,10 @@ the `App`'s `TypeRegistry`, which makes the feature channels live.
 
 ### The training directory
 
-`<out>` holds the marker file `.concerto-training` and one directory per
-exported model, named by the model's asset id. The export writes three files
-into a model's directory, and the script adds four:
+`<out>` holds the marker file `.concerto-training`, the script `train.py` with
+its `requirements.txt`, and one directory per exported model, named by the
+model's asset id. The export writes three files into a model's directory, and
+the script adds four:
 
 | File | Written by | Holds |
 |---|---|---|
@@ -398,7 +401,10 @@ Scale is in no array: a learned node plays each bone at its rest pose's scale.
 `export_training` empties `out` first. It refuses a directory that is not
 empty and holds no `.concerto-training` file, so it never empties a directory
 it did not write, and afterwards the directories in `out` are exactly the
-models this call exported.
+models this call exported. It then writes the marker, `train.py` and
+`requirements.txt`. The last two are embedded in this crate when it is built,
+so the script in a training directory always reads the files that export
+wrote.
 
 It then takes every `LearnedMotionModel` of the registry in address order, or
 only the one whose address `ExportOptions::model` gives, and returns an
@@ -434,6 +440,89 @@ rest pose's.
 not a directory, when `ExportOptions::model` is the address of no
 `LearnedMotionModel`, when `out` is not one it may empty, or when a file cannot
 be written.
+
+### The training script
+
+```sh
+pip install -r <out>/requirements.txt
+python3 <out>/train.py <out>/<model id>
+```
+
+`train.py` takes one model directory. It needs Python 3 with `torch`, `numpy`
+and `onnx`, which `requirements.txt` lists, and uses a CUDA GPU when PyTorch
+finds one and the CPU otherwise. It reads `manifest.json` and `dataset.bin`,
+and writes `decompressor.onnx` and `latent.bin` when the first training ends,
+`stepper.onnx` when the second does and `projector.onnx` when the third does.
+It prints the mean of each loss term every 1000 iterations and at the end of
+each training.
+
+| Exit code | When |
+|---|---|
+| 0 | the four files are written |
+| 3 | Python lacks one of the packages; the message names it. Nothing was read |
+| 1 | anything else: no directory given, a file that is missing or is not what the manifest says, a manifest of another `version`, a span layout no window fits, a loss that is not finite |
+
+Everything it needs from the model is in the manifest's `settings`:
+`latent_dims` is the width of the latent, `iterations` is the number of steps
+of each of the three trainings, and `seed` seeds Python's, numpy's and
+PyTorch's generators before anything is drawn. A run on a GPU is not
+guaranteed to repeat bit for bit.
+
+It trains four networks of fully connected layers, 512 wide:
+
+| Network | Hidden layers | Input | Output |
+|---|---|---|---|
+| Compressor | 4, ELU | a frame's pose in local space and in character space | the latent |
+| Decompressor | 1, ReLU | the features, then the latent | the pose |
+| Stepper | 2, ReLU | the features, then the latent | their rate of change per database second |
+| Projector | 4, ReLU | a query | the features, then the latent |
+
+The Compressor is used only while training and is not written. Character
+space is the pose after forward kinematics from the parentless bones, which
+the dataset holds relative to the simulation bone. A predicted rotation is
+rebuilt from its two columns as the engine rebuilds it, before the forward
+kinematics.
+
+The three trainings run one after another, each with RAdam at a learning rate
+of 0.001 that is multiplied by 0.99 every 1000 iterations, on batches of 32.
+Every loss is a mean absolute difference times a weight:
+
+1. **Compressor and Decompressor together**, on windows of 2 consecutive
+   frames. The Decompressor's pose is compared with the dataset's in local
+   space and in character space, and so is the change between the window's two
+   frames divided by `1 / rate`. The latent pays for its square, its absolute
+   value and its change between the two frames. `latent.bin` is the
+   Compressor's output for every frame.
+2. **Stepper**, on windows of 20 consecutive frames. It starts from the first
+   frame's features and latent and is fed its own output, each step adding its
+   rate times `1 / rate`, as a node does. The features and the latent of every
+   frame of the rollout are compared with the dataset's, and so are their
+   frame-to-frame changes.
+3. **Projector**, on frames drawn at random. The query is a frame's features
+   plus Gaussian noise scaled by a number drawn between 0 and 1 for each
+   query. The target is the features and latent of the exact nearest frame to
+   the noisy query, found by distance over every frame, as the classic search
+   compares features. The distance from the query to the output is also
+   compared with the distance from the query to that frame.
+
+The features in `dataset.bin` are already normalised and weighted, and the
+script adds the noise, searches the nearest frame and measures every feature
+loss in that space. A window never crosses a span. A span shorter than a
+training's window is left out of that training with a printed note, and the
+script fails when no span is long enough: a database needs one span of at
+least 20 frames.
+
+Each ONNX file is written from the trained layers with the `onnx` package, as
+opset 17: a `Gemm` for each layer with `Relu` between, a `Sub` and a `Div`
+before them where the network normalises its input, and a `Mul` and an `Add`
+after them for its output. The Decompressor's input is not normalised again;
+the Stepper and the Projector normalise theirs by each value's mean and
+standard deviation over the dataset. A standard deviation below `1e-5`, as of
+a feature that never changes, counts as 1.
+
+The loss weights, the layer counts and the other numbers above are named
+constants at the top of the script. They are reference values that no real
+training has tuned yet.
 
 ### Import
 

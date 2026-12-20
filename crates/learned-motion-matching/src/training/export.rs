@@ -21,6 +21,26 @@ use crate::{
 
 const SCALE_TOLERANCE: f32 = 1.0e-4;
 
+struct SharedFile {
+    name: &'static str,
+    text: &'static str,
+}
+
+const SHARED_FILES: [SharedFile; 3] = [
+    SharedFile {
+        name: MARKER,
+        text: "",
+    },
+    SharedFile {
+        name: "train.py",
+        text: include_str!("../../training/train.py"),
+    },
+    SharedFile {
+        name: "requirements.txt",
+        text: include_str!("../../training/requirements.txt"),
+    },
+];
+
 /// Writes the training data of the project's [`LearnedMotionModel`]s into `out`.
 ///
 /// `server` gives the project: its content root, which must be a directory, its registry and its
@@ -28,7 +48,9 @@ const SCALE_TOLERANCE: f32 = 1.0e-4;
 /// channels are made live against `types`, and it is derived as a load would derive it.
 ///
 /// `out` is emptied first, and must be missing, empty or a directory an earlier export wrote,
-/// which holds a `.concerto-training` file. Each model of the registry, in address order, or
+/// which holds a `.concerto-training` file. It then gets that file, and the training script
+/// `train.py` with its `requirements.txt`, both as this crate was built with them, so the script
+/// always reads the files this export writes. Each model of the registry, in address order, or
 /// only the one [`ExportOptions::model`] names, then gets one entry in the report:
 ///
 /// - a model that is [`Fresh`](crate::Freshness::Fresh) is left out, unless
@@ -89,8 +111,12 @@ fn empty(out: &Path) -> anyhow::Result<()> {
         fs::remove_dir_all(out).with_context(|| format!("failed to remove '{}'", out.display()))?;
     }
     fs::create_dir_all(out).with_context(|| format!("failed to create '{}'", out.display()))?;
-    fs::write(out.join(MARKER), "")
-        .with_context(|| format!("failed to write '{}'", out.join(MARKER).display()))
+    for file in &SHARED_FILES {
+        let path = out.join(file.name);
+        fs::write(&path, file.text)
+            .with_context(|| format!("failed to write '{}'", path.display()))?;
+    }
+    Ok(())
 }
 
 impl Content {
