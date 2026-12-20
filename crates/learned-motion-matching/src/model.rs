@@ -12,8 +12,8 @@ use concerto_reflect::{Reflect, ReflectDefault};
 
 use crate::network::Network;
 
-const POSE_VALUES_PER_BONE: usize = 15;
-const ROOT_VALUES: usize = 6;
+pub(crate) const POSE_VALUES_PER_BONE: usize = 15;
+pub(crate) const ROOT_VALUES: usize = 6;
 
 /// The bytes of the three ONNX files a training writes.
 ///

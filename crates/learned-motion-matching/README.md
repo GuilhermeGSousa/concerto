@@ -7,8 +7,13 @@ natively and on the web.
 
 The design is in
 [.agents/specs/2026-12-20-learned-motion-matching-design.md](../../.agents/specs/2026-12-20-learned-motion-matching-design.md).
-This crate holds the model asset so far; the node that plays it, the training
-key, and the export and import of a training are not built yet.
+This crate holds the model asset and the node that plays it so far; the
+training key, and the export and import of a training, are not built yet.
+
+`LearnedMotionMatchingPlugin` registers the asset, the types it and the node
+name, and the node. It adds no system, since the node runs inside the
+animation player's update, and it needs an `AssetServer` and the
+`AnimationPlugin`. The root `concerto` crate does not add it yet.
 
 ## The model
 
@@ -131,9 +136,114 @@ Nothing clones a network out of the asset, and nothing rebuilds one after the
 load. `Network` is `Send + Sync`, so many characters read one model at once.
 Each call builds its input and its run state, so it allocates.
 
+## The node
+
+`LearnedMotionMatchingNode` plays a trained model. It goes in an animation
+graph by hand where a `MotionMatchingNode` would: it reads the same
+`MotionMatchingTrajectory` from the blackboard and gives a pose and root
+motion. It loads the model and the model's skeleton, and never the database or
+its clips.
+
+```rust
+let node = LearnedMotionMatchingNode::new(model)
+    .with_search_period(0.1)
+    .with_play_rate_param(name!("speed"));
+```
+
+| Field | Meaning | Default |
+|---|---|---|
+| `model` | the `LearnedMotionModel` to play | none |
+| `search_period` | seconds between searches, and the least time between two forced ones | 0.1 |
+| `velocity_change_threshold`, `rotation_change_threshold` | the change of the trajectory's first sample whose settling forces a search | 50, 50 |
+| `same_state_tolerance` | the squared distance, in normalised feature space, a projection must be from the node's features for the node to jump to it | 0.1 |
+| `blend_halflife` | the halflife, in seconds, of the inertialization that hides a jump | 0.1 |
+| `play_rate`, `play_rate_param` | how many times faster than trained the model plays, and the `f32` blackboard param it is multiplied by | 1, none |
+
+Every field but `same_state_tolerance` means what it means on
+`MotionMatchingNode`, and the searches are timed by the same `SearchSchedule`.
+The bones of the model's skeleton are matched to the player's by bone id.
+
+### One update
+
+The node's state for a player is the model's normalised features `x` and
+latent `z`. With `r` the effective play rate and `dt` the frame's delta:
+
+1. **Start.** The first update with a trained model loaded sets `x` and `z` to
+   the model's `start` and shows the pose decompressed from them. Nothing
+   blends, nothing advances and the root does not move in that update. A
+   search is due at the next one.
+2. **Advance.** `x` and `z` move by the Stepper's rates times `dt * r`, in
+   `ceil(dt * r * rate)` equal substeps, at most 8, since the Stepper is
+   trained on steps of `1 / rate`. At `r == 0` nothing advances.
+3. **Search**, when the `SearchSchedule` says one is due and `r > 0`. The
+   query is `x` with the ranges of the `Trajectory` channels replaced by the
+   published trajectory's values, rescaled by `r` and normalised with the
+   model's `offset` and `divisors`. The Projector maps the query to a
+   candidate. A search due while `r == 0` is dropped.
+4. **Jump**, when the candidate is nearer the query than `x` is and its
+   squared distance from `x` is above `same_state_tolerance`. The inertializer
+   takes the transition from the blended pose to the candidate's pose, and `x`
+   and `z` become the candidate.
+5. **Decompress** `x` and `z` into the pose, its velocities and the root's.
+   Each rotation is rebuilt from its two columns by orthonormalising them, and
+   each scale is the rest pose's. The inertializer blends, and the root
+   motion is the root velocity times `dt * r` and the turn of the root angular
+   velocity times `dt * r`.
+
+With no published trajectory, as in a preview, the query is `x` itself and the
+node jumps whenever the candidate's squared distance from `x` is above the
+tolerance, so projecting its own state pulls the Stepper back when it drifts
+off the data. A published trajectory with fewer samples than the model's
+`trajectory.sample_count` skips the search.
+
+### When it cannot play
+
+| What | The node |
+|---|---|
+| The model or its skeleton is missing or still loading | holds the pose it has, the rest pose at first, with no root motion |
+| The model is untrained | the same, with one warning |
+| The Decompressor's bone count is not its skeleton's, none of its bones is in the player's skeleton, a channel of the model is not live, or the model's `start` cannot be decompressed | logs an error and stops: `has_failed()` is true until the state is reset |
+| A network fails to run, `x` or `z` stops being finite after a step or a jump, or the model was reloaded with other widths or another bone count | starts again from the model's `start` with one warning, blending from the pose it was showing |
+
+### What it does not do
+
+- It fires no clip events.
+- It has no `MatchMode`. A get-up matched from the drawn pose stays a
+  `MotionMatchingNode` with `FromDrawnPose`.
+- It has no frame, so no `frame()`, no span and no clip time, and none of
+  `ignore_surrounding`, `ignore_range_end` and `same_frame_tolerance`. At the
+  end of a clip the Stepper keeps going and the next projection decides where
+  to.
+- It reproduces no animated scale.
+
+### Inspecting it
+
+`LearnedMotionMatchingState` is the node's state for one player, read through
+`AnimationPlayer::for_each_state::<LearnedMotionMatchingNode>`:
+
+| Method | Gives |
+|---|---|
+| `is_initialised()` | whether the node has started and plays |
+| `has_failed()` | whether it stopped on a model it cannot play |
+| `features()` | `x`; empty until the node starts |
+| `pose()` | the decompressed pose on the model's skeleton, before blending |
+| `last_projection()` | the last search as a `LastProjection`; `None` before the first, and after one skipped for a short trajectory |
+
+A `LastProjection` holds the search's raw `query` and the raw `projected`
+features, both before normalisation and in channel order, the `simulation`
+transform and the rescaled `trajectory` the query was built from (the identity
+and none when no trajectory was published), the `distance` from the query to
+the projected features in normalised feature space, and whether the node
+`jumped`.
+
+`graph_inspect` shows one line for the node:
+`projected 0.04 s ago · distance 0.031 · jumped`, without the last part when
+it did not jump, or `waiting for its model`, or `its model is not trained`. It
+shows none for a node that has stopped or has not searched yet.
+
 ## Test fixtures
 
-`tests/fixtures/make_fixtures.py` writes the four ONNX files beside it, with
+`tests/fixtures/make_fixtures.py` writes the five ONNX files beside it, with
 the `onnx` and `numpy` packages: `python3 make_fixtures.py`. The files are
 committed, so no test needs Python. Each is one `Gemm` over two bones, five
 features and two latent values, with the constants the script names:
@@ -142,5 +252,6 @@ features and two latent values, with the constants the script names:
 |---|---|
 | `decompressor.onnx` | the second bone's translation is `(latent[0], 1, 0)` and its rotation a quarter turn about Z; the root velocity is `(0, 0, latent[1])` and the root angular velocity `(0, 0.5, 0)`; everything else is the first bone at the origin, unrotated, and zero velocities |
 | `stepper.onnx` | the constant rate `(0.25, -0.5, 1, 2, -1)` for the features and `(0.5, -0.25)` for the latent |
+| `stepper_nan.onnx` | a rate that is not a number for every value |
 | `projector.onnx` | the query as the features, and the latent `(0.5, 2)` |
 | `decompressor_wrong_width.onnx` | 35 zeros, which is no whole number of bones |

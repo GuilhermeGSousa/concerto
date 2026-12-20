@@ -9,17 +9,20 @@ license.workspace = true
 [dependencies]
 concerto-asset-format.workspace = true
 anyhow = "1.0.97"
+concerto-animation.workspace = true
+concerto-app.workspace = true
+concerto-ecs.workspace = true
 concerto-foundation.workspace = true
 concerto-mesh.workspace = true
 concerto-motion-matching.workspace = true
 concerto-reflect.workspace = true
+glam.workspace = true
 log = "0.4"
 tract-onnx = { version = "0.23.12", default-features = false }
+uuid = "1.18.1"
 
 [dev-dependencies]
-concerto-app.workspace = true
-glam.workspace = true
-uuid = "1.18.1"
+concerto-name.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 getrandom = { version = "0.4", features = ["wasm_js"] }

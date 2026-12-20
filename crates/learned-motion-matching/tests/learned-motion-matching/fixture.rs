@@ -1,22 +1,41 @@
 use std::sync::{Mutex, Once};
 use std::thread::ThreadId;
+use std::time::Duration;
 
+use concerto_animation::{
+    graph::AnimationGraph,
+    player::{AnimationHandleComponent, AnimationPlayer},
+    plugin::AnimationPlugin,
+    pose::RootMotion,
+    root::AnimationRootBone,
+};
 use concerto_app::{
-    main_schedule::MainSchedulePlugin,
-    plugins::{AssetManagerPlugin, TimePlugin},
+    plugins::AssetManagerPlugin,
+    schedule_groups::{LateUpdate, Update},
     App,
 };
-use concerto_foundation::assets::{
-    asset_server::AssetServer, asset_store::AssetStore, handle::AssetHandle, AssetId,
+use concerto_ecs::{
+    component::scene::SceneEntityRef,
+    reflect::AppTypeRegistry,
+    system::{executor::single_thread::SingleThreadedExecutor, schedule::Schedules},
+    world::World,
+    Entity,
+};
+use concerto_foundation::{
+    assets::{asset_server::AssetServer, asset_store::AssetStore, handle::AssetHandle, AssetId},
+    time::Time,
+    transform::Transform,
 };
 use concerto_learned_motion_matching::{
-    ErrorStats, LearnedMotionModel, OnnxNetworks, StartState, TrainedModel, TrainedSource,
-    TrainingReport,
+    ErrorStats, LearnedMotionMatchingNode, LearnedMotionMatchingPlugin, LearnedMotionMatchingState,
+    LearnedMotionModel, OnnxNetworks, StartState, TrainedModel, TrainedSource, TrainingReport,
 };
-use concerto_mesh::{JointPose, Skeleton};
+use concerto_mesh::{skeleton::SkeletonComponent, JointPose, Skeleton};
 use concerto_motion_matching::{
-    BonePositions, FeatureChannelData, TrajectoryPositions, TrajectorySettings,
+    BonePositions, FeatureChannelData, MotionMatchingTrajectory, TrajectoryPositions,
+    TrajectorySettings,
 };
+use concerto_name::Name;
 use glam::{Mat4, Vec3};
 use uuid::Uuid;
 
@@ -24,7 +43,17 @@ pub const FEATURES: usize = 5;
 pub const LATENT: usize = 2;
 pub const POSE: usize = 36;
 
+pub const CHILD: usize = 1;
+
 pub fn skeleton() -> Skeleton {
+    skeleton_of([Uuid::from_u128(1), Uuid::from_u128(2)])
+}
+
+pub fn stranger_skeleton() -> Skeleton {
+    skeleton_of([Uuid::from_u128(11), Uuid::from_u128(12)])
+}
+
+fn skeleton_of(bone_ids: [Uuid; 2]) -> Skeleton {
     Skeleton::new(
         vec![Mat4::IDENTITY; 2],
         vec![None, Some(0)],
@@ -36,7 +65,7 @@ pub fn skeleton() -> Skeleton {
                 ..JointPose::IDENTITY
             },
         ],
-        vec![Uuid::from_u128(1), Uuid::from_u128(2)],
+        bone_ids.to_vec(),
     )
     .unwrap()
 }
@@ -52,6 +81,13 @@ pub fn networks() -> OnnxNetworks {
 pub fn wrong_width_networks() -> OnnxNetworks {
     OnnxNetworks {
         decompressor: include_bytes!("../fixtures/decompressor_wrong_width.onnx").to_vec(),
+        ..networks()
+    }
+}
+
+pub fn nan_stepper_networks() -> OnnxNetworks {
+    OnnxNetworks {
+        stepper: include_bytes!("../fixtures/stepper_nan.onnx").to_vec(),
         ..networks()
     }
 }
@@ -102,6 +138,11 @@ pub fn trained(skeleton: AssetHandle<Skeleton>, networks: OnnxNetworks) -> Train
     TrainedModel::new(source, start, networks, report)
 }
 
+pub struct Character {
+    entity: Entity,
+    bones: Vec<Entity>,
+}
+
 pub struct Stage {
     app: App,
     server: AssetServer,
@@ -111,12 +152,14 @@ pub struct Stage {
 impl Stage {
     pub fn new() -> Self {
         let mut app = App::new();
-        app.register_plugin(MainSchedulePlugin)
-            .register_plugin(TimePlugin)
-            .register_plugin(AssetManagerPlugin);
-        app.register_asset::<Skeleton>()
-            .register_asset::<LearnedMotionModel>();
-        app.finish_plugin_build();
+        app.register_plugin(AssetManagerPlugin)
+            .register_plugin(AnimationPlugin)
+            .register_plugin(LearnedMotionMatchingPlugin);
+        app.insert_resource(Time::new());
+        let world = app.main_mut().world_mut();
+        let schedules = world.remove_resource::<Schedules>().unwrap();
+        let compiled = schedules.compile::<SingleThreadedExecutor>(world);
+        world.insert_resource(compiled);
         let server = app.get_resource::<AssetServer>().unwrap().clone();
         let skeleton = server.add(skeleton());
         Self {
@@ -128,8 +171,18 @@ impl Stage {
 
     pub fn add(&mut self, model: LearnedMotionModel) -> AssetHandle<LearnedMotionModel> {
         let handle = self.server.add(model);
-        self.app.update();
+        self.update();
         handle
+    }
+
+    fn update(&mut self) {
+        let world = self.world();
+        world.run_schedule(Update);
+        world.run_schedule(LateUpdate);
+    }
+
+    pub fn add_skeleton(&mut self, skeleton: Skeleton) -> AssetHandle<Skeleton> {
+        self.server.add(skeleton)
     }
 
     pub fn model(&self, handle: &AssetHandle<LearnedMotionModel>) -> Option<&LearnedMotionModel> {
@@ -137,6 +190,96 @@ impl Stage {
             .get_resource::<AssetStore<LearnedMotionModel>>()
             .unwrap()
             .get(handle)
+    }
+
+    fn world(&mut self) -> &mut World {
+        self.app.main_mut().world_mut()
+    }
+
+    pub fn play(
+        &mut self,
+        node: LearnedMotionMatchingNode,
+        skeleton: AssetHandle<Skeleton>,
+    ) -> Character {
+        let mut graph = AnimationGraph::from_node(node);
+        {
+            let registry = self.app.get_resource::<AppTypeRegistry>().unwrap().read();
+            graph.make_live(&registry, Some(&self.server)).unwrap();
+        }
+        let world = self.world();
+        let graph_handle = AssetHandle::<AnimationGraph>::weak(AssetId::new());
+        world
+            .get_resource_mut::<AssetStore<AnimationGraph>>()
+            .unwrap()
+            .insert(graph_handle.id(), graph);
+        let bones: Vec<Entity> = (0..2).map(|_| world.spawn(Transform::IDENTITY)).collect();
+        world.insert(AnimationRootBone::default(), bones[0]);
+        let entity = world.spawn((
+            AnimationPlayer::new(2),
+            AnimationHandleComponent::new(graph_handle),
+            SkeletonComponent::new(
+                skeleton,
+                bones.iter().copied().map(SceneEntityRef::Entity).collect(),
+                None,
+            ),
+        ));
+        let character = Character { entity, bones };
+        self.advance(Duration::ZERO);
+        self.advance(Duration::ZERO);
+        character
+    }
+
+    pub fn advance(&mut self, delta: Duration) {
+        let time = self.world().get_resource_mut::<Time>().unwrap();
+        time.set_frame_delta(Some(delta));
+        time.update();
+        self.update();
+    }
+
+    fn player(&mut self, character: &Character) -> &mut AnimationPlayer {
+        self.world()
+            .get_component_for_entity_mut::<AnimationPlayer>(character.entity)
+            .unwrap()
+    }
+
+    pub fn publish(&mut self, character: &Character, trajectory: MotionMatchingTrajectory) {
+        self.player(character)
+            .set_param(MotionMatchingTrajectory::key(), trajectory);
+    }
+
+    pub fn set_float(&mut self, character: &Character, key: Name, value: f32) {
+        self.player(character).set_float_param(key, value);
+    }
+
+    pub fn bone(&mut self, character: &Character, bone: usize) -> Transform {
+        self.world()
+            .get_component_for_entity::<Transform>(character.bones[bone])
+            .unwrap()
+            .clone()
+    }
+
+    pub fn root_motion(&mut self, character: &Character) -> RootMotion {
+        self.world()
+            .get_component_for_entity::<AnimationRootBone>(character.bones[0])
+            .unwrap()
+            .root_motion
+    }
+
+    pub fn state<R>(
+        &mut self,
+        character: &Character,
+        mut read: impl FnMut(&LearnedMotionMatchingState) -> R,
+    ) -> R {
+        let world = self.world();
+        let graphs = world.get_resource::<AssetStore<AnimationGraph>>().unwrap();
+        let mut result = None;
+        world
+            .get_component_for_entity::<AnimationPlayer>(character.entity)
+            .unwrap()
+            .for_each_state::<LearnedMotionMatchingNode>(graphs, |_, state, _| {
+                result = Some(read(state));
+            });
+        result.expect("the player plays a learned motion matching node")
     }
 }
 
@@ -183,10 +326,18 @@ impl ErrorLog {
     }
 
     pub fn errors(&self) -> Vec<String> {
+        self.at(log::Level::Error)
+    }
+
+    pub fn warnings(&self) -> Vec<String> {
+        self.at(log::Level::Warn)
+    }
+
+    fn at(&self, level: log::Level) -> Vec<String> {
         let me = std::thread::current().id();
         RECORDS.lock().unwrap()[self.from..]
             .iter()
-            .filter(|record| record.thread == me && record.level == log::Level::Error)
+            .filter(|record| record.thread == me && record.level == level)
             .map(|record| record.message.clone())
             .collect()
     }

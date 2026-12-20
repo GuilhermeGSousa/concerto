@@ -34,6 +34,7 @@ DECOMPRESSOR_BIAS = {
 }
 
 STEPPER_RATE = [0.25, -0.5, 1.0, 2.0, -1.0, 0.5, -0.25]
+STEPPER_NAN_RATE = [float("nan")] * STATE
 
 PROJECTED_LATENT = [0.5, 2.0]
 
@@ -74,6 +75,11 @@ def main():
         "stepper",
         numpy.zeros((STATE, STATE), dtype=numpy.float32),
         numpy.array(STEPPER_RATE, dtype=numpy.float32),
+    )
+    write(
+        "stepper_nan",
+        numpy.zeros((STATE, STATE), dtype=numpy.float32),
+        numpy.array(STEPPER_NAN_RATE, dtype=numpy.float32),
     )
     write(
         "projector",

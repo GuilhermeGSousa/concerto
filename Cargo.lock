@@ -1378,11 +1378,14 @@ name = "concerto-learned-motion-matching"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "concerto-animation",
  "concerto-app",
  "concerto-asset-format",
+ "concerto-ecs",
  "concerto-foundation",
  "concerto-mesh",
  "concerto-motion-matching",
+ "concerto-name",
  "concerto-reflect",
  "getrandom 0.4.3",
  "glam 0.33.12",
