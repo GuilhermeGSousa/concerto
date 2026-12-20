@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use concerto_editor::hosted::testing::SceneFixture;
+use concerto_foundation::assets::Asset;
 use concerto_motion_matching::{BonePositions, FeatureChannelData, MotionDatabase};
 use serde_json::json;
 

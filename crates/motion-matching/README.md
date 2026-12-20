@@ -73,6 +73,24 @@ test or an `AssetServer::add` caller, attaches it with
 `database.with_baked(database.bake(&skeleton, &clips)?)`; `add` derives
 nothing.
 
+Code that has the definition and no load, such as the database editor's derive
+worker or an offline tool, derives it as a load does with `derived_with`:
+
+```rust
+let inputs = DerivedInputs::read(&root, &registry, &database.derived_inputs()).await?;
+let database = database.derived_with(&inputs, Some(&cache), &mut |_, _| {})?;
+```
+
+It computes `derived_key`, applies the blob `cache` holds under it when that
+blob fits, and otherwise derives the blob, stores it in `cache` and applies
+it, with a warning when a cached blob was refused. With `None` for the cache
+it derives every time and stores nothing. `progress(finished, total)` is
+called only when the blob is derived: once with 0 and `planned_spans()` before
+the derive starts, then after each span, as `bake_with_progress` calls it. The
+channels must be live, as for a bake. It returns the database and does not
+load the skeleton or the clips: decode those from the same inputs with
+`inputs.decode`.
+
 A database loaded through the `AssetServer`, or added with
 `AssetServer::add`, loads its skeleton and clips in `on_load` and holds them
 by strong handles, as `StandardMaterial` does its textures. A game loads only
@@ -360,6 +378,11 @@ search give `None` while a channel is not live, a weight is not finite and
 positive, or the channel count differs from the bake's.
 
 - `offset()`, `scales()`: per feature dimension.
+- `divisors()`: what `normalise` divides each feature dimension by. It is the
+  dimension's scale, except in a group whose deviation is below `1e-6`, where
+  it is infinite, so `(x - offset) / divisor` is 0 there. `scales()` holds
+  `1e-6 / weight` for such a group and does not say it normalises to 0. It is
+  `None` when `scales()` is.
 - `normalise(&mut features)`, `normalised_features(frame)`.
 
 ### Derived key
@@ -377,7 +400,17 @@ name and value with its top-level `weight` field left out.
 
 `MotionDatabase::weights` gives each live channel's `weight()`, in order.
 
-A stored and a live channel with the same value hash the same.
+```rust
+let key = database.trained_hash(&skeleton_bytes, &clip_bytes);
+```
+
+`trained_hash` takes the same arguments and covers what `weightless_hash`
+covers plus each channel's top-level `weight` field, so it changes whenever
+`weightless_hash` does, and also when a search weight does. It is the hash for
+data computed from the normalised features, which the weights scale; it is not
+a derived key.
+
+A stored and a live channel with the same value hash the same, under both.
 
 The key covers the definition and the inputs' bytes, not the code of a
 channel. Changing the `extract` of a channel a game registers changes no key,

@@ -13,7 +13,7 @@ use concerto_editor::{
     project::{AssetsWritten, ProjectState},
 };
 use concerto_foundation::assets::{
-    Asset, AssetId, ContentAssetRoot,
+    AssetId, ContentAssetRoot,
     asset_server::AssetServer,
     derived::{DerivedData, DerivedDataCache, DerivedInputs},
     registry::{AssetEntry, AssetRegistry},
@@ -156,22 +156,11 @@ struct DeriveInput {
 
 impl DeriveInput {
     fn derived_database(&self, inputs: &DerivedInputs) -> anyhow::Result<MotionDatabase> {
-        let (name, version) = (MotionDatabase::name(), MotionDatabase::DERIVED_VERSION);
-        let mut database = self.definition.clone();
-        let key = database.derived_key(inputs)?;
-        if let Some(blob) = self.cache.get(name, version, key) {
-            match database.apply_derived(&blob) {
-                Ok(()) => return Ok(database),
-                Err(error) => log::warn!("discarding the cached {name} blob {key:016x}: {error:#}"),
-            }
-        }
-        *self.progress.lock().unwrap() = Some((0, database.planned_spans()));
-        let blob = database.derive(inputs, &mut |finished, total| {
-            *self.progress.lock().unwrap() = Some((finished, total));
-        })?;
-        self.cache.put(name, version, key, &blob);
-        database.apply_derived(&blob)?;
-        Ok(database)
+        self.definition
+            .clone()
+            .derived_with(inputs, Some(&self.cache), &mut |finished, total| {
+                *self.progress.lock().unwrap() = Some((finished, total));
+            })
     }
 
     fn run_derive(self) -> anyhow::Result<Derived> {
