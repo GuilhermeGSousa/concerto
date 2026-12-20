@@ -422,6 +422,26 @@ Crate: `concerto-learned-motion-matching`. Depends on Task 6.
   the test writes to.
 - Docs: the README's training and report sections.
 
+Done in `e503824`. What Tasks 8 to 11 use from it:
+
+- `training::export_training(server, types, out, &ExportOptions)` and
+  `training::import_training(server, types, directory)`, both returning
+  reports with `lines()` and `Display`. `types` is the reflect
+  `TypeRegistry`; the derived cache is the server's own.
+- An address is the registry's `AssetEntry::location()`, so it carries the
+  `content/` prefix, and `--model` must equal it.
+- Lines beyond the ones in Shared names: after `exported …`, always
+  `  Clip events a learned node will not fire: <n>`, and for animated scale
+  `warning: <address>: a frame's scale differs from the rest pose's, and a
+  learned node plays the rest pose's scale`; and `failed <address>:
+  <reason>` for a model directory the import refuses.
+- The import refuses a manifest whose `version` is not `TRAINING_VERSION`,
+  arrays other than this layout, and files of the wrong length, and runs
+  all three networks on every frame to find a non-finite value.
+- `AssetServer::content_root()` is new and public in `concerto-foundation`.
+- The README says the script and the commands are not built yet; Tasks 8 to
+  10 update that sentence as they land.
+
 ### Task 8: the training script
 
 Files: `crates/learned-motion-matching/training/train.py` and
