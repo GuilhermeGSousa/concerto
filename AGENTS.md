@@ -91,16 +91,24 @@ of these pass, in this order. They are the CI jobs, with CI's flags.
 cargo fmt --all -- --check
 python3 .github/scripts/test_budget.py
 python3 .github/scripts/dependencies.py
-cargo deny check bans advisories
+cargo deny --all-features check bans advisories
 CARGO_BUILD_WARNINGS=deny cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo clippy --locked --workspace -- -A clippy::all -D clippy::cognitive_complexity
 CARGO_BUILD_WARNINGS=deny cargo clippy --locked -p concerto-physics --no-default-features --features force-rapier -- -D warnings
+CARGO_BUILD_WARNINGS=deny cargo clippy --locked -p concerto --features learned-motion-matching -- -D warnings
 RUSTDOCFLAGS="-D warnings" CARGO_BUILD_WARNINGS=deny cargo doc --locked --workspace --no-deps --features concerto-editor/testing,concerto-animation/test-support,concerto-ragdoll/test-support
 RUSTDOCFLAGS="-D warnings" CARGO_BUILD_WARNINGS=deny cargo doc --locked --no-deps -p concerto-physics --no-default-features --features force-rapier
+RUSTDOCFLAGS="-D warnings" CARGO_BUILD_WARNINGS=deny cargo doc --locked --no-deps -p concerto --features learned-motion-matching
 cargo test --locked --workspace
 cargo test --locked -p concerto-physics --no-default-features --features force-rapier
+cargo test --locked -p concerto --features learned-motion-matching
 cargo build --locked --target wasm32-unknown-unknown
+cargo build --locked --target wasm32-unknown-unknown --features learned-motion-matching
 ```
+
+The four `learned-motion-matching` lines are there because no `--workspace`
+command compiles the root crate's code under that feature, and because
+`tract` reaches a web build only through it.
 
 CI installs the latest stable Rust, and each clippy release adds lints, so
 run `rustup update stable` before the gate; an older local toolchain passes
@@ -120,13 +128,18 @@ score in the workspace, lowered as those functions are split and never raised.
 and `type_complexity`, as thresholds set too high to reach; the clippy lines
 carry no `-A` flags for them.
 
-`cargo deny check bans` fails when the lockfile holds two
+`cargo deny --all-features check bans` fails when the lockfile holds two
 versions of one crate. When an upstream crate brings the second version, add
 it to `skip` in `deny.toml` with a `reason` naming that crate; delete the entry
-once cargo-deny reports it unmatched.
+once cargo-deny reports it unmatched. `--all-features` is what CI's
+`cargo-deny-action` passes by default. It makes the check see the crates an
+optional dependency of the root crate brings, such as `tract-onnx` under
+`learned-motion-matching`; without it those crates go unchecked and their
+`skip` entries are reported unmatched.
 
-`cargo deny check advisories` fails when a dependency in the lockfile has a
-RustSec advisory: a vulnerability, or a crate marked unmaintained or unsound.
+`cargo deny --all-features check advisories` fails when a dependency in the
+lockfile has a RustSec advisory: a vulnerability, or a crate marked
+unmaintained or unsound.
 Update the dependency (`cargo update -p <crate>`). When no fixed version
 exists, add the advisory's id to `ignore` under `[advisories]` in `deny.toml`
 with a `reason`, and open an issue for getting off the crate.
@@ -150,7 +163,8 @@ While a plan is in progress, each task runs a gate scoped to the crates it
 touched: `cargo fmt --all -- --check`, the test budget and the dependency
 layers, then the clippy and test lines above
 with `-p <crate>` for each crate in place of `--workspace` (and the Rapier
-lines when physics is one of them), and
+lines when physics is one of them, and the `learned-motion-matching` lines
+when the root crate is), and
 `RUSTDOCFLAGS="-D warnings" CARGO_BUILD_WARNINGS=deny cargo doc --locked --no-deps -p <crate>` for each
 crate. The full gate runs once, after the last
 task and before the branch review.

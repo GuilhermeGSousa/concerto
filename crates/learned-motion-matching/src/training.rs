@@ -8,11 +8,13 @@ use concerto_foundation::assets::{
 
 use crate::model::{LearnedMotionModel, TrainingReport};
 
+mod cook;
 mod export;
 mod files;
 mod import;
 mod measure;
 
+pub use cook::cook_warnings;
 pub use export::export_training;
 pub use import::import_training;
 

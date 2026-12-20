@@ -9,12 +9,54 @@ The design is in
 [.agents/specs/2026-12-20-learned-motion-matching-design.md](../../.agents/specs/2026-12-20-learned-motion-matching-design.md).
 This crate holds the model asset, the node that plays it, the training key, the
 export and import of a training, and the script that trains the networks
-between the two. The commands that run the three steps are not built yet.
+between the two. A game runs the export and the import through
+[two flags of its own binary](#the-feature-and-the-flags); the
+`cargo concerto train` command that runs all three steps is not built yet.
 
 `LearnedMotionMatchingPlugin` registers the asset, the types it and the node
 name, and the node. It adds no system, since the node runs inside the
 animation player's update, and it needs an `AssetServer` and the
-`AnimationPlugin`. The root `concerto` crate does not add it yet.
+`AnimationPlugin`. It registers no feature channel type; those come from the
+`MotionMatchingPlugin`.
+
+## The feature and the flags
+
+A game gets all of this through the root crate's `learned-motion-matching`
+feature, which is off by default so that a game that does not use it does not
+compile `tract`:
+
+```toml
+concerto = { path = "../concerto", features = ["learned-motion-matching"] }
+```
+
+With the feature, `concerto::learned_motion_matching` is this crate,
+`DefaultPlugins` registers `LearnedMotionMatchingPlugin` right after
+`MotionMatchingPlugin`, natively and on the web, and a native
+`concerto::run` binary takes two more flags beside `--cook`. Each builds the
+recipe's `App` with no window, as the cook does, with the project's
+`content/` and `derived-cache/`, does its work and exits:
+
+| Flag | Does | Prints to stdout | Exits with |
+|---|---|---|---|
+| `--export-training <out> [--model <address>] [--force]` | [`export_training`](#export) into `<out>`; `--model` is `ExportOptions::model` and `--force` is `ExportOptions::force` | the export's lines | 0 |
+| `--import-training <dir>` | [`import_training`](#import) from `<dir>` | the import's lines | 0, or 1 when a model directory failed, after every line is printed |
+
+An error of either function, such as a `--model` that names no model or an
+`<out>` that the export may not empty, is printed to stderr as
+`error: <reason>` with exit status 1. So is a flag with no value after it, or
+with another flag where its value should be. `--model` and `--force` mean
+something only beside `--export-training`, and the first of `--cook`,
+`--export-training` and `--import-training` on the command line is the one
+that runs.
+
+Without the feature, a graph that holds a `LearnedMotionMatchingNode` loads
+with that node as a placeholder and a warning, as any unregistered node type
+does, and the two flags print
+`error: this game was built without concerto's learned-motion-matching feature`
+to stderr and exit with 1.
+
+With the feature, `concerto::cook` also warns of every model that is not
+`Fresh`; see [Cook warnings](#cook-warnings).
 
 ## The model
 
@@ -316,6 +358,27 @@ again until the source is back. An untrained model reads `Untrained` even when
 its source is missing, so code that is about to train one, such as the export,
 calls `training_key` itself and reports its error.
 
+### Cook warnings
+
+`training::cook_warnings(&server)` reads the freshness of every
+`LearnedMotionModel` of the registry, in address order, and returns a
+`CookWarning { address, message }` of `concerto-foundation` for each that is
+not `Fresh`. `concerto::cook` adds them to its `CookReport` under the
+`learned-motion-matching` feature, and `--cook` prints each as
+`warning: <address>: <message>` after its `cooked <n> files` line. None of
+them fails the cook, since such a model still ships as it is.
+
+| State | Message |
+|---|---|
+| `Stale` | `trained from an older <database address>; run cargo concerto train <project dir>` |
+| `Untrained` | `not trained, so a LearnedMotionMatchingNode holds its pose in place of playing it; run cargo concerto train <project dir>` |
+| `SourceMissing { reason }` | `what it was trained from cannot be read, so it plays as it is and cannot be checked or trained again: <reason>` |
+
+`<project dir>` is the server's content root. Each model is decoded from its
+file without being loaded, and one whose file cannot be read or decoded is an
+error, which fails the cook. Like the export, it is native only and needs a
+content root that is a directory.
+
 ## Training
 
 A training has three steps: an export of the database's frames, a script that
@@ -339,7 +402,9 @@ println!("{imported}");
 `server` is an `AssetServer` whose content root is the project's directory,
 with the project's registry and derived cache, as `concerto::cook` sets one
 up. Neither function loads anything through it or runs a schedule. `types` is
-the `App`'s `TypeRegistry`, which makes the feature channels live.
+the `App`'s `TypeRegistry`, which makes the feature channels live. A game
+built with the `learned-motion-matching` feature calls both through
+[the flags of its binary](#the-feature-and-the-flags).
 
 ### The training directory
 

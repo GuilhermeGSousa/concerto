@@ -941,6 +941,7 @@ dependencies = [
  "concerto-ecs",
  "concerto-foundation",
  "concerto-gameplay",
+ "concerto-learned-motion-matching",
  "concerto-mesh",
  "concerto-motion-matching",
  "concerto-name",
@@ -961,11 +962,13 @@ dependencies = [
  "console_error_panic_hook",
  "console_log",
  "env_logger",
+ "glam 0.33.12",
  "log",
  "pollster",
  "profiling",
  "serde",
  "tempfile",
+ "uuid",
 ]
 
 [[package]]

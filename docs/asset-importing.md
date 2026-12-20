@@ -1069,7 +1069,8 @@ after `--`.
    a window. That builds the recipe's `App` with no `Gpu`, `Window` or
    `DrawTarget`, runs each plugin's `build` and never its `finish`, and runs no
    frame. It points the `AssetServer` at the project's `content/` and its
-   `derived-cache/`, and calls `AssetServer::cook`.
+   `derived-cache/`, calls `AssetServer::cook`, and then adds its
+   [warnings](#cook-warnings) to the report.
 3. `AssetServer::cook` takes every file of the registry, in address order,
    and reads its header from disk. A file with no uncooked section and no
    asset whose kind is a registered derived type is skipped without being
@@ -1107,6 +1108,36 @@ after such a change.
 directory without one, so `--cook` never empties a directory it didn't write.
 An `<out>` that starts with `-` is refused as a flag, so `--cook --sanatorium` fails
 instead of cooking into `./--sanatorium`.
+
+#### Cook warnings
+
+A `CookReport` also holds `warnings`, a list of `CookWarning { address,
+message }`: something wrong with an asset that the cook still ships as it is.
+The command prints each after the `cooked <n> files` line, as
+`warning: <address>: <message>`, and its exit status is unchanged.
+`AssetServer::cook` adds none; `concerto::cook` adds its own after it.
+
+The one check there is needs the root crate's `learned-motion-matching`
+feature. It reads every `LearnedMotionModel` of the registry and warns for
+each whose trained part is not the one a training would produce now:
+
+| The model is | Message |
+|---|---|
+| stale | `trained from an older <database address>; run cargo concerto train <project dir>` |
+| not trained | `not trained, so a LearnedMotionMatchingNode holds its pose in place of playing it; run cargo concerto train <project dir>` |
+| missing its database, skeleton or a clip | `what it was trained from cannot be read, so it plays as it is and cannot be checked or trained again: <reason>` |
+
+```
+cooked content/hero/locomotion.gasset
+cooked 1 files
+warning: content/hero/locomotion-learned.gasset: trained from an older content/hero/locomotion.gasset; run cargo concerto train /home/me/games/hero
+```
+
+A model's file has no uncooked section and does not derive, so the cook never
+writes it: it ships as the build's own copy of `content/`. A model file that
+does not decode fails the cook. See
+[the learned motion matching README](../crates/learned-motion-matching/README.md)
+for what makes a model stale.
 The cook needs no GPU: a plugin that needs the `Gpu` must reach it in `finish`,
 not in `build`.
 

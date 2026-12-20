@@ -459,7 +459,8 @@ impl AssetServer {
     /// Each file goes to `<out>/<address>`, in address order, without its
     /// uncooked sections: every file whose asset derives, with its derived
     /// blob, and every other file that has an uncooked section. Other files
-    /// are not written. The report lists only the files written.
+    /// are not written. The report lists only the files written, and holds no
+    /// warnings.
     ///
     /// # Errors
     ///

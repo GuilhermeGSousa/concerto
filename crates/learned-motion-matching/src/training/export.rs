@@ -120,7 +120,7 @@ fn empty(out: &Path) -> anyhow::Result<()> {
 }
 
 impl Content {
-    fn models(&self, only: Option<&str>) -> anyhow::Result<Vec<&AssetEntry>> {
+    pub(super) fn models(&self, only: Option<&str>) -> anyhow::Result<Vec<&AssetEntry>> {
         let mut entries: Vec<&AssetEntry> = self.registry.of_type::<LearnedMotionModel>().collect();
         entries.sort_by_key(|entry| entry.location());
         let Some(only) = only else {

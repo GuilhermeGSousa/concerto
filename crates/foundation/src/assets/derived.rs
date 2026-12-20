@@ -349,7 +349,7 @@ pub(crate) type CookFuture = Pin<Box<dyn Future<Output = anyhow::Result<Option<V
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) type CookHook = fn(id: AssetId, file: Vec<u8>, server: AssetServer) -> CookFuture;
 
-/// The files a cook wrote, in the order it wrote them.
+/// The files a cook wrote, in the order it wrote them, and what it found worth a warning.
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CookReport {
@@ -358,6 +358,20 @@ pub struct CookReport {
     /// A file is written when its asset derives, with its blob, or when it had
     /// an uncooked section, without that section.
     pub cooked: Vec<String>,
+    /// What the cook found wrong with content it still cooked, in the order it was found.
+    ///
+    /// [`AssetServer::cook`] adds none; the code that runs a cook adds its own checks here.
+    pub warnings: Vec<CookWarning>,
+}
+
+/// Something wrong with one asset that does not stop a cook.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CookWarning {
+    /// The registry address of the asset the warning is about.
+    pub address: String,
+    /// What is wrong, and what to run where running something fixes it.
+    pub message: String,
 }
 
 pub(crate) struct CookedBlob {
