@@ -1,0 +1,35 @@
+[package]
+name = "concerto-learned-motion-matching-editor"
+version.workspace = true
+edition = "2024"
+description.workspace = true
+repository.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow = "1"
+concerto-app.workspace = true
+concerto-ecs.workspace = true
+concerto-editor.workspace = true
+concerto-foundation.workspace = true
+concerto-learned-motion-matching.workspace = true
+concerto-mcp.workspace = true
+concerto-motion-matching.workspace = true
+concerto-reflect.workspace = true
+concerto-ui.workspace = true
+schemars = "1"
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+concerto-animation.workspace = true
+concerto-mesh.workspace = true
+concerto-render.workspace = true
+glam.workspace = true
+rmcp = { version = "3.5", features = ["client", "transport-io"] }
+serde_json = "1"
+tempfile = "3"
+tokio = { version = "1", features = ["rt", "io-util", "macros", "time"] }
+uuid = "1.18.1"
+
+[lints]
+workspace = true

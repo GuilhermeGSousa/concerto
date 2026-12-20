@@ -472,6 +472,17 @@ edit the tab refuses, such as a connection that would close a cycle or opening
 a node whose graph is not set, answers `refused` with the reason and what to
 do.
 
+`learned_model_status` comes with
+[`concerto-learned-motion-matching-editor`](../learned-motion-matching-editor/README.md#the-tool).
+It takes `asset`, a `LearnedMotionModel` by address or id, reads its file, so
+the model need not be open, and answers `<address> · LearnedMotionModel`
+followed by the lines of the model tab's Training block: `Source:` and the
+database's address, or `none`; `Fresh`, `Stale: …`, `Not trained` or
+`Source missing: <reason>`; `Run: cargo concerto train <project dir>` for a
+model that is untrained or stale; and the pose error, step drift and projection
+error once it is trained. An asset of another kind answers `wrong_kind`, naming
+its kind.
+
 `save` writes `document`, or the active document without one, to its file as
 Ctrl+S does, and answers `Saved <address>.` once it is written, naming every
 file the save wrote, `Saved <address>, <address>.`, when a tab such as an
@@ -597,6 +608,7 @@ A failed call is a tool result marked `isError` whose text is
 | `not_a_list` | `list_push` or `list_remove` on a path that is not a list, or on a `Vec` with an editor registered for its exact type |
 | `index_out_of_range` | `list_remove` with an index past the end; the message names the length |
 | `unknown_asset` | The asset is not in the catalogue |
+| `wrong_kind` | The asset is of another kind than the tool reads; the message names its kind |
 | `unknown_gizmo` | The scene has no gizmo kind of that name; the message lists those it has |
 | `open_failed` | The project or asset did not open; the message is the editor's status |
 | `unsaved_changes` | The call would discard unsaved edits; retry with `unsaved` |

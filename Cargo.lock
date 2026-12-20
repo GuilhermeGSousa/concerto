@@ -1403,6 +1403,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "concerto-learned-motion-matching-editor"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "concerto-animation",
+ "concerto-app",
+ "concerto-ecs",
+ "concerto-editor",
+ "concerto-foundation",
+ "concerto-learned-motion-matching",
+ "concerto-mcp",
+ "concerto-mesh",
+ "concerto-motion-matching",
+ "concerto-reflect",
+ "concerto-render",
+ "concerto-ui",
+ "glam 0.33.12",
+ "rmcp",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "concerto-mcp"
 version = "0.1.0"
 dependencies = [
