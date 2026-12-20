@@ -517,6 +517,24 @@ Crates: `concerto` (root), `concerto-foundation`, `.github/workflows/ci.yml`,
   its Rapier counterpart, and to the done gate in `AGENTS.md`.
 - Docs: `docs/asset-importing.md`, cook warnings under Cooking.
 
+Done in `f927941`. What Tasks 10 to 12 use from it:
+
+- A native game binary takes `--export-training <out> [--model <address>]
+  [--force]` and `--import-training <dir>`. Both print their report's lines
+  to stdout. The export exits 0 also when a model is `fresh` or `skipped`;
+  the import exits 1 after printing every line when any model `failed`. A
+  returned error, and a game built without the feature, print
+  `error: <reason>` to stderr and exit 1.
+- The cook's warnings come from `training::cook_warnings(server)` in the
+  learned crate; the root only appends them to `CookReport::warnings`.
+- `deny.toml` has four `skip` entries for `tract-onnx`, and the gate's deny
+  line is `cargo deny --all-features check bans advisories`, which is what
+  CI's action runs.
+- The disk is nearly full. Builds from here on run with
+  `CARGO_INCREMENTAL=0`, and `target/debug/incremental` and
+  `target/wasm32-unknown-unknown/debug/incremental` can be deleted whenever
+  space runs low.
+
 ### Task 10: `cargo concerto train`
 
 Crate: `concerto-project`. Depends on Task 9 for the flag names only.
