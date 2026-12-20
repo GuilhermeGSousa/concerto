@@ -338,6 +338,16 @@ Independent of Tasks 1 to 4.
   `weightless_hash` changes `trained_hash`. No new test.
 - Docs: the README's sections on the derived key and on normalisation.
 
+Done in `9e6e386`. What Tasks 6 and 7 use from it:
+
+- `derived_with(self, inputs, cache, progress: &mut dyn FnMut(usize, usize))`
+  needs live channels, so a database decoded without `on_load` must have
+  `load_channels` run first. It returns only the database; the caller reads
+  the inputs and decodes the skeleton and the clips from them.
+- `trained_hash` reads channels through their stored value, so a stored and
+  a live channel of the same value hash the same.
+- `divisors()` returns `Option<Vec<f32>>`, `None` where `scales()` is.
+
 ### Task 6: the training key and freshness
 
 Crate: `concerto-learned-motion-matching`. Depends on Tasks 3 and 5.
