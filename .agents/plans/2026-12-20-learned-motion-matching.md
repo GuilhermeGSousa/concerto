@@ -27,8 +27,11 @@ Every task must agree on these exactly.
   `install(app: &mut App)`.
 - Root feature `learned-motion-matching`; re-export
   `concerto::learned_motion_matching`.
-- Both crates go in `[workspace.dependencies]` of the root `Cargo.toml` like
-  their neighbours, and carry `[lints] workspace = true`.
+- Both crates carry `[lints] workspace = true`. The engine crate gets its
+  `[workspace.dependencies]` entry in Task 9, the first task that depends on
+  it: cargo warns about a workspace dependency nothing uses, and
+  `CARGO_BUILD_WARNINGS=deny` makes that a failure. The editor crate gets no
+  entry, since no workspace member depends on it.
 
 ### Types in `concerto-learned-motion-matching`
 
@@ -169,6 +172,19 @@ Crates: `concerto-learned-motion-matching` (new), the root `Cargo.toml`,
   `crates/color/Cargo.toml`.
 - Tests: none. Task 3's table is the first to run a network.
 - `test-budget.toml`: add the crate's line at the count the script asks for.
+
+Done in `01cb109`, with three findings the later tasks use:
+
+- `Network`'s fallible functions are `from_onnx` and `run`. `from_onnx`
+  refuses a model without exactly one `f32` input and output.
+- `cargo deny` roots its graph at `concerto`, which does not reach the crate
+  until Task 9, so Task 1 could not exercise the stop condition. Simulated
+  with the root depending on the crate, advisories pass and bans reports
+  four second versions, all from `tract`: `itertools` 0.14 and 0.15, `walkdir`
+  2 and 3, `bit-set` 0.10 and 0.11, `bit-vec` 0.9 and 0.10.
+- The crate carries its own wasm-only `getrandom` dependency with `wasm_js`,
+  and `tract-onnx` is built with `default-features = false`, which drops
+  `tract-transformers`.
 
 ### Task 2: the runtime seams in `concerto-motion-matching`
 
@@ -345,8 +361,19 @@ Files: `crates/learned-motion-matching/training/train.py` and
 Crates: `concerto` (root), `concerto-foundation`, `.github/workflows/ci.yml`,
 `AGENTS.md`. Depends on Task 7.
 
-- Root `Cargo.toml`: the optional dependency and the feature. `src/lib.rs`:
-  the re-export and the plugin in `DefaultPlugins`, both under the feature.
+- Root `Cargo.toml`: the crate's `[workspace.dependencies]` entry, the
+  optional dependency and the feature. `src/lib.rs`: the re-export and the
+  plugin in `DefaultPlugins`, both under the feature.
+- `deny.toml`: with the feature in place, run
+  `cargo deny --all-features check bans advisories` and add a `skip` entry
+  naming `tract-onnx` for each second version it reports; Task 1 expects
+  `itertools`, `walkdir`, `bit-set` and `bit-vec`. CI's `cargo-deny-action`
+  is reported to run with `--all-features` by default while the line in
+  `AGENTS.md` does not, so the local line cannot see a feature that is off
+  by default. Confirm that from the action's inputs, and if it holds, change
+  the `AGENTS.md` line to `cargo deny --all-features check bans advisories`
+  and say so in the report. If a duplicate or an advisory cannot be handled
+  with `skip` or `cargo update -p`, report `BLOCKED`.
 - Replace `CookArg` (`src/lib.rs`) with one parse of the three modes, cook,
   export and import, each with its directory, and the export's `--model`
   and `--force`. Without the feature the two training flags print
