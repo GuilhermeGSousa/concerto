@@ -34,6 +34,7 @@ game adds itself when it needs them.
 | Simulation | `physics` | bodies, colliders, ray casts, character movement, over Jolt or Rapier | `physics` |
 | | `jolt-ffi` | the bindings to Jolt, built from the submodule | |
 | | `animation` | clips, skeletons, animation graphs, the animation player, retarget rigs, pose retargeting, and `RetargetNode`, which plays an inner graph made for another skeleton on the player's | `animation` |
+| | `learned-motion-matching` | the `LearnedMotionModel` asset, three networks distilled from a `MotionDatabase` and run by `tract`; the `LearnedMotionMatchingNode` that plays one in place of a `MotionMatchingNode`; the export and import of a training | `learned_motion_matching`, with the `learned-motion-matching` feature |
 | | `ragdoll` | the `Ragdoll` asset, a skeleton's physical body of parts and joints, and its fitting to a skeleton into a physics ragdoll; the `PhysicsAmount` and `MotorCommand` pose attributes and the `HoldNode`, `LimpNode`, `FlinchNode`, `DyingNode`, `BalanceNode`, `StaggerNode` and `ShotNode` graph nodes that drive a character's body from its animation graph, and the messages they exchange | `ragdoll` |
 | | `procedural-animation` | procedural animation graph nodes: `FootPlacementNode`, which reads physics to put a character's feet on the ground, `FootLockNode`, which holds a planted foot where it was planted so it does not slide, `LookAtNode`, which turns its spine, head and eyes toward a point, `AimNode`, which turns its spine so a weapon's barrel points at a target, and `ProceduralMotionNode`, which adds seeded sway, tremor and breathing rotations to masked bones | `procedural_animation` |
 | | `navigation` | hand-placed nav points and their links, the `NavGraph` built from them with nearest-point and shortest-path queries, the `NavMesh` baked from colliders with its path queries, and `NavAgent`s that route on a loaded navmesh or else the graph, steer toward a `NavDestination` and report `NavArrived` or `NavUnreachable` | `navigation` |
@@ -46,6 +47,7 @@ game adds itself when it needs them.
 | | `ui` | the UI: layout, text, theme, widgets | `ui` |
 | Tooling | `editor` | the editor, as a library | add `concerto-editor` in the `editor/` crate |
 | | `animation-editor` | the editor's tab for an animation clip | list it in the game's `Cargo.toml` |
+| | `learned-motion-matching-editor` | the `LearnedMotionModel` tab, with its Training block, and the `learned_model_status` tool | list it in the game's `Cargo.toml` |
 | | `navigation-editor` | the editor's navmesh gizmo, drawn while a navmesh's entity is selected | list it in the game's `Cargo.toml` |
 | | `physics-editor` | the editor's gizmo kinds for colliders, sensors, contacts and ragdolls | list it in the game's `Cargo.toml` |
 | | `ragdoll-editor` | the `Ragdoll` tab (a part tree, the selected part's form, and a preview that drops, pokes and plays the body), its tools `ragdoll_parts`, `set_ragdoll_part`, `test_ragdoll` and `preview_ragdoll`, and the `create_ragdoll` tool and Create ragdoll button that generate a humanoid `Ragdoll` from a retarget rig | list it in the game's `Cargo.toml` |
