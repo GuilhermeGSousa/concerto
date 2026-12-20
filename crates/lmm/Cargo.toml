@@ -1,5 +1,5 @@
 [package]
-name = "concerto-learned-motion-matching"
+name = "concerto-lmm"
 version.workspace = true
 edition = "2021"
 description.workspace = true

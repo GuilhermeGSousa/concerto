@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use concerto_foundation::assets::handle::AssetHandle;
-use concerto_learned_motion_matching::{LearnedMotionMatchingNode, LearnedMotionModel};
+use concerto_lmm::{LearnedMotionMatchingNode, LearnedMotionModel};
 use concerto_mesh::Skeleton;
 use concerto_motion_matching::{MotionMatchingTrajectory, TrajectorySample};
 use glam::Vec3;

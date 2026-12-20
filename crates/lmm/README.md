@@ -1,4 +1,4 @@
-# concerto-learned-motion-matching
+# concerto-lmm
 
 Learned motion matching (Holden et al., SIGGRAPH 2020): three small networks,
 trained from a `MotionDatabase`, that play its motion without the database or
@@ -30,7 +30,7 @@ compile `tract`:
 concerto = { path = "../concerto", features = ["learned-motion-matching"] }
 ```
 
-With the feature, `concerto::learned_motion_matching` is this crate,
+With the feature, `concerto::lmm` is this crate,
 `DefaultPlugins` registers `LearnedMotionMatchingPlugin` right after
 `MotionMatchingPlugin`, natively and on the web, and a native
 `concerto::run` binary takes two more flags beside `--cook`. Each builds the
@@ -390,7 +390,7 @@ write the project's files, so the module is native only. The script is
 training directory; see [The training script](#the-training-script).
 
 ```rust
-use concerto_learned_motion_matching::training::{
+use concerto_lmm::training::{
     export_training, import_training, ExportOptions,
 };
 

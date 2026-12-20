@@ -136,10 +136,10 @@ The export warns when a database frame's scale differs from the rest pose's.
 
 | Crate | Layer | Holds |
 |---|---|---|
-| `concerto-learned-motion-matching`, in `crates/learned-motion-matching` | engine | the asset, the node, the plugin, the export and the import |
-| `concerto-learned-motion-matching-editor`, in `crates/learned-motion-matching-editor` | editor | the model's tab and the MCP tool |
+| `concerto-lmm`, in `crates/lmm` | engine | the asset, the node, the plugin, the export and the import |
+| `concerto-lmm-editor`, in `crates/lmm-editor` | editor | the model's tab and the MCP tool |
 
-`concerto-learned-motion-matching` depends on `concerto-motion-matching` and
+`concerto-lmm` depends on `concerto-motion-matching` and
 on `tract-onnx`. Both crates are workspace members, so every `--workspace`
 command compiles `tract` and tests both crates whatever the feature. The
 feature spares a game's build, not the engine's own.
@@ -148,10 +148,10 @@ The root `concerto` crate gets:
 
 ```toml
 [features]
-learned-motion-matching = ["dep:concerto-learned-motion-matching"]
+learned-motion-matching = ["dep:concerto-lmm"]
 ```
 
-With the feature, `concerto::learned_motion_matching` re-exports the crate,
+With the feature, `concerto::lmm` re-exports the crate,
 `DefaultPlugins` registers `LearnedMotionMatchingPlugin`, and `concerto::run`
 accepts the two training flags below. The plugin registers the asset with
 `register_inspected_asset` and the node with `register_animation_node`.
@@ -484,7 +484,7 @@ A model's directory holds three files:
 
 ### The training script
 
-`crates/learned-motion-matching/training/train.py`, PyTorch, with no
+`crates/lmm/training/train.py`, PyTorch, with no
 comments, per the code rules. It needs `torch`, `numpy` and `onnx`, uses
 a CUDA GPU when PyTorch finds one, and takes the model directory. The
 Projector's nearest neighbour is an exact search in PyTorch, so no other
@@ -567,7 +567,7 @@ The cooked package still holds every clip. See [Follow-ups](#follow-ups).
 
 ## The editor
 
-`concerto_learned_motion_matching_editor::install`:
+`concerto_lmm_editor::install`:
 
 - registers `LearnedMotionModelEditor` for the kind. It builds on
   `InspectedAssetEditor`, so the tab is the generic form with `database` and
@@ -670,12 +670,12 @@ else is built.
 ## Tests
 
 The networks in tests are small ONNX files committed under
-`crates/learned-motion-matching/tests/fixtures/`, written by a script kept
+`crates/lmm/tests/fixtures/`, written by a script kept
 beside them. Each is an affine map with known constants, so every outcome
 below is an exact number. The training script is not run by `cargo test` or
 by CI, since neither has PyTorch.
 
-`concerto-learned-motion-matching`:
+`concerto-lmm`:
 
 - One scenario that plays a node on the fixture model through a graph and
   asserts, in order: the first pose is the decompressed `start`; an update
@@ -704,7 +704,7 @@ derive method add no test; the existing scenarios cover them.
 `concerto-project`: the existing plan table gains rows for `train`,
 asserting its steps and that `--model` and `--force` reach the export.
 
-`concerto-learned-motion-matching-editor`: one scenario through MCP: create
+`concerto-lmm-editor`: one scenario through MCP: create
 a model, read `learned_model_status` as untrained, set its `database` and
 save, put the fixture's trained part in the file, read it as fresh with its
 error lines, set `training.seed` in the still-open tab and save, assert the
@@ -743,9 +743,9 @@ session's; a cloud session has no display and no GPU.
 
 ## Documentation
 
-- `crates/learned-motion-matching/README.md`: the asset, the node, training,
+- `crates/lmm/README.md`: the asset, the node, training,
   the report, and what the node does not do.
-- `crates/learned-motion-matching-editor/README.md`: the tab and the tool.
+- `crates/lmm-editor/README.md`: the tab and the tool.
 - `crates/motion-matching/README.md`: the public trajectory, `SearchSchedule`,
   `FeatureQuery::write_trajectory`, `trained_hash`, `divisors()`, the derive
   method, and a pointer to the learned node.

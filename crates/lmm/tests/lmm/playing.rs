@@ -1,7 +1,7 @@
 use std::f32::consts::FRAC_PI_2;
 use std::time::Duration;
 
-use concerto_learned_motion_matching::{LearnedMotionMatchingNode, LearnedMotionModel};
+use concerto_lmm::{LearnedMotionMatchingNode, LearnedMotionModel};
 use concerto_motion_matching::{MotionMatchingTrajectory, TrajectorySample};
 use concerto_name::name;
 use glam::{Quat, Vec3};

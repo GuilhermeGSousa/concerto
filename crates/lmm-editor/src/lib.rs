@@ -11,7 +11,7 @@ use concerto_editor::{
     inspected_asset::{InspectedAssetEditor, InspectedAssetSystems},
 };
 use concerto_foundation::assets::{Asset, asset_server::AssetServer, handle::AssetHandle};
-use concerto_learned_motion_matching::{LearnedMotionModel, TrainingSettings};
+use concerto_lmm::{LearnedMotionModel, TrainingSettings};
 use concerto_mcp::{AppMcpExt, McpTool, Needs};
 use concerto_motion_matching::MotionDatabase;
 

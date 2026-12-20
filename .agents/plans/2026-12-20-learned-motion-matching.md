@@ -18,22 +18,22 @@ Every task must agree on these exactly.
 
 ### Crates, feature and modules
 
-- `concerto-learned-motion-matching`, in `crates/learned-motion-matching`,
+- `concerto-lmm`, in `crates/lmm`,
   engine layer. Modules: `network` (the `tract` wrapper), `model` (the asset
   and its trained part), `node`, `state`, `plugin`, `key` (the training key
   and freshness), `training` (export, import and the report; native only).
-- `concerto-learned-motion-matching-editor`, in
-  `crates/learned-motion-matching-editor`, editor layer, with a public
+- `concerto-lmm-editor`, in
+  `crates/lmm-editor`, editor layer, with a public
   `install(app: &mut App)`.
 - Root feature `learned-motion-matching`; re-export
-  `concerto::learned_motion_matching`.
+  `concerto::lmm`.
 - Both crates carry `[lints] workspace = true`. The engine crate gets its
   `[workspace.dependencies]` entry in Task 9, the first task that depends on
   it: cargo warns about a workspace dependency nothing uses, and
   `CARGO_BUILD_WARNINGS=deny` makes that a failure. The editor crate gets no
   entry, since no workspace member depends on it.
 
-### Types in `concerto-learned-motion-matching`
+### Types in `concerto-lmm`
 
 | Name | What |
 |---|---|
@@ -145,7 +145,7 @@ failure.
 
 ### Task 1: add `tract-onnx` and the `Network` wrapper
 
-Crates: `concerto-learned-motion-matching` (new), the root `Cargo.toml`,
+Crates: `concerto-lmm` (new), the root `Cargo.toml`,
 `deny.toml`.
 
 - Create the crate with `//!` at its root and the `network` module holding
@@ -167,7 +167,7 @@ Crates: `concerto-learned-motion-matching` (new), the root `Cargo.toml`,
   `lock_api`, `walkdir`. If an advisory or a duplicate cannot be handled
   with `skip` or `cargo update -p`, report `BLOCKED` with the output.
 - Also run
-  `cargo build --locked --target wasm32-unknown-unknown -p concerto-learned-motion-matching`
+  `cargo build --locked --target wasm32-unknown-unknown -p concerto-lmm`
   and report it. `getrandom`'s `wasm_js` feature is already set by
   `crates/color/Cargo.toml`.
 - Tests: none. Task 3's table is the first to run a network.
@@ -222,7 +222,7 @@ Done in `fff3166`. What Tasks 3 and 4 use from it:
 
 ### Task 3: the model asset
 
-Crate: `concerto-learned-motion-matching`. Depends on Task 1.
+Crate: `concerto-lmm`. Depends on Task 1.
 
 - Add the `model` module with every type of the Shared names table from
   `OnnxNetworks` to `TrainingReport`. `TrainedModel`, `TrainingSettings` and
@@ -256,12 +256,12 @@ Crate: `concerto-learned-motion-matching`. Depends on Task 1.
   the wrong-width network fails its load naming the network. Build the small
   skeleton as `crates/motion-matching/tests/motion-matching/bake.rs` builds
   its own.
-- Docs: start `crates/learned-motion-matching/README.md` with the asset.
+- Docs: start `crates/lmm/README.md` with the asset.
 
 Done in `fdf3869`. What the later tasks use from it:
 
 - The fixtures, with B = 2, F = 5, Z = 2, and the helpers in
-  `tests/learned-motion-matching/fixture.rs` (`Stage`, `skeleton()`,
+  `tests/lmm/fixture.rs` (`Stage`, `skeleton()`,
   `networks()`, `trained(skeleton, networks)`, `ErrorLog`). The README's
   fixtures section says what each file computes.
 - The Stepper fixture ignores its input and the Projector is the identity
@@ -281,7 +281,7 @@ Done in `fdf3869`. What the later tasks use from it:
 
 ### Task 4: the node
 
-Crate: `concerto-learned-motion-matching`. Depends on Tasks 2 and 3.
+Crate: `concerto-lmm`. Depends on Tasks 2 and 3.
 
 - Add `node`, `state` and `plugin`. The state's update follows the spec's
   "One update" step by step and uses `SearchSchedule`,
@@ -350,7 +350,7 @@ Done in `9e6e386`. What Tasks 6 and 7 use from it:
 
 ### Task 6: the training key and freshness
 
-Crate: `concerto-learned-motion-matching`. Depends on Tasks 3 and 5.
+Crate: `concerto-lmm`. Depends on Tasks 3 and 5.
 
 - Add the `key` module, native only: the one function that computes the key
   from the database's stored record, `Freshness`, and
@@ -389,7 +389,7 @@ Done in `d2808cf`. What Tasks 7, 9 and 11 use from it:
 
 ### Task 7: export and import
 
-Crate: `concerto-learned-motion-matching`. Depends on Task 6.
+Crate: `concerto-lmm`. Depends on Task 6.
 
 - Add the `training` module, native only, with two public functions that
   take the `AssetServer`, the type registry and a directory, and return
@@ -444,7 +444,7 @@ Done in `e503824`. What Tasks 8 to 11 use from it:
 
 ### Task 8: the training script
 
-Files: `crates/learned-motion-matching/training/train.py` and
+Files: `crates/lmm/training/train.py` and
 `requirements.txt`, and the export in `training`.
 
 - Before writing, read the paper and `train_decompressor.py`,
@@ -560,7 +560,7 @@ stand-in game binary, not a real game built with the feature.
 
 ### Task 11: the editor crate
 
-Crate: `concerto-learned-motion-matching-editor` (new). Depends on Tasks 4
+Crate: `concerto-lmm-editor` (new). Depends on Tasks 4
 and 6.
 
 - `install`: as the spec's "The editor", following

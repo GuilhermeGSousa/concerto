@@ -8,7 +8,7 @@ use concerto_foundation::assets::{
     handle::AssetHandle,
     registry::AssetRegistry,
 };
-use concerto_learned_motion_matching::{LearnedMotionModel, TrainedModel};
+use concerto_lmm::{LearnedMotionModel, TrainedModel};
 use concerto_reflect::Reflect;
 
 pub(crate) fn record() -> InspectedAsset {

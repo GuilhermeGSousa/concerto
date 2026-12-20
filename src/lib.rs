@@ -13,7 +13,7 @@ pub use concerto_foundation::asset_id;
 pub use concerto_gameplay as gameplay;
 use concerto_gameplay::GameplayPlugin;
 #[cfg(feature = "learned-motion-matching")]
-pub use concerto_learned_motion_matching as learned_motion_matching;
+pub use concerto_lmm as lmm;
 pub use concerto_mesh as mesh;
 pub use concerto_motion_matching as motion_matching;
 pub use concerto_name as name;
@@ -43,7 +43,7 @@ use concerto_director::CameraDirectorPlugin;
 #[cfg(not(target_arch = "wasm32"))]
 use concerto_foundation::assets::derived::CookReport;
 #[cfg(feature = "learned-motion-matching")]
-use concerto_learned_motion_matching::LearnedMotionMatchingPlugin;
+use concerto_lmm::LearnedMotionMatchingPlugin;
 use concerto_motion_matching::MotionMatchingPlugin;
 use concerto_particles::ParticlesPlugin;
 use concerto_physics::plugin::PhysicsPlugin;
@@ -254,7 +254,7 @@ impl Training {
         model: Option<String>,
         force: bool,
     ) -> anyhow::Result<Self> {
-        use concerto_learned_motion_matching::training::{export_training, ExportOptions};
+        use concerto_lmm::training::{export_training, ExportOptions};
 
         in_headless_project("a training export", build, content, |app, server| {
             let options = ExportOptions { model, force };
@@ -271,7 +271,7 @@ impl Training {
         content: concerto_app::plugins::ContentSettings,
         directory: &std::path::Path,
     ) -> anyhow::Result<Self> {
-        use concerto_learned_motion_matching::training::{import_training, ImportOutcome};
+        use concerto_lmm::training::{import_training, ImportOutcome};
 
         in_headless_project("a training import", build, content, |app, server| {
             let report = import_training(server, &Self::types(app).read(), directory)?;
@@ -357,7 +357,7 @@ pub fn cook(
         let report = server.cook(out)?;
         #[cfg(feature = "learned-motion-matching")]
         let report = CookReport {
-            warnings: concerto_learned_motion_matching::training::cook_warnings(server)?,
+            warnings: concerto_lmm::training::cook_warnings(server)?,
             ..report
         };
         Ok(report)
@@ -702,7 +702,7 @@ mod cook_tests {
         };
         use concerto_ecs::reflect::AppTypeRegistry;
         use concerto_foundation::assets::{content::decode_content_asset, handle::AssetHandle};
-        use concerto_learned_motion_matching::{
+        use concerto_lmm::{
             ErrorStats, LearnedMotionMatchingNode, LearnedMotionModel, OnnxNetworks, StartState,
             TrainedModel, TrainedSource, TrainingReport,
         };

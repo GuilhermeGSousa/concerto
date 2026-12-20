@@ -13,7 +13,7 @@ use concerto_foundation::assets::{
     handle::AssetHandle,
     registry::AssetRegistry,
 };
-use concerto_learned_motion_matching::{
+use concerto_lmm::{
     ErrorStats, LearnedMotionModel, OnnxNetworks, StartState, TrainedModel, TrainedSource,
     TrainingReport,
 };
@@ -159,14 +159,9 @@ fn trained_part(key: u64, skeleton: AssetId) -> TrainedModel {
         latent: vec![0.0; 2],
     };
     let networks = OnnxNetworks {
-        decompressor: include_bytes!(
-            "../../../learned-motion-matching/tests/fixtures/decompressor.onnx"
-        )
-        .to_vec(),
-        stepper: include_bytes!("../../../learned-motion-matching/tests/fixtures/stepper.onnx")
-            .to_vec(),
-        projector: include_bytes!("../../../learned-motion-matching/tests/fixtures/projector.onnx")
-            .to_vec(),
+        decompressor: include_bytes!("../../../lmm/tests/fixtures/decompressor.onnx").to_vec(),
+        stepper: include_bytes!("../../../lmm/tests/fixtures/stepper.onnx").to_vec(),
+        projector: include_bytes!("../../../lmm/tests/fixtures/projector.onnx").to_vec(),
     };
     let report = TrainingReport {
         frames: 60,
@@ -328,11 +323,7 @@ fn a_learned_models_status_follows_its_training_and_a_save_keeps_its_trained_par
     run_with(
         server_io,
         gpu,
-        concerto_editor::mcp::editor(
-            game,
-            root,
-            vec![concerto_learned_motion_matching_editor::install],
-        ),
+        concerto_editor::mcp::editor(game, root, vec![concerto_lmm_editor::install]),
         SIZE,
     );
     client

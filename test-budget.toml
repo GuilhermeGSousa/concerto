@@ -16,8 +16,8 @@
 "crates/gameplay" = 11
 "crates/gltf" = 7
 "crates/import" = 24
-"crates/learned-motion-matching" = 4
-"crates/learned-motion-matching-editor" = 1
+"crates/lmm" = 4
+"crates/lmm-editor" = 1
 "crates/mcp" = 10
 "crates/mesh" = 10
 "crates/motion-matching" = 71

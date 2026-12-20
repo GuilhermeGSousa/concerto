@@ -825,7 +825,7 @@ graph
 
 ### Learned motion matching
 
-`LearnedMotionMatchingNode`, in `concerto::learned_motion_matching`, plays a
+`LearnedMotionMatchingNode`, in `concerto::lmm`, plays a
 `LearnedMotionModel`: three small networks distilled from a `MotionDatabase`,
 which play its motion without the database or its clips in memory. You iterate
 with a `MotionMatchingNode` on the database, and when the motion is right you
@@ -834,7 +834,7 @@ one was, by hand. It reads the same trajectory and gives a pose and root
 motion, and the fields the two share mean the same.
 
 ```rust
-use concerto::learned_motion_matching::LearnedMotionMatchingNode;
+use concerto::lmm::LearnedMotionMatchingNode;
 
 LearnedMotionMatchingNode::new(model)
     .with_search_period(0.1)
@@ -855,7 +855,7 @@ LearnedMotionMatchingNode::new(model)
   from the rest pose.
 
 The
-[learned motion matching README](../../crates/learned-motion-matching/README.md)
+[learned motion matching README](../../crates/lmm/README.md)
 covers the model, the node's update, training and the report it prints.
 
 ## Parameters

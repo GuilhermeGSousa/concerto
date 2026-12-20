@@ -473,7 +473,7 @@ a node whose graph is not set, answers `refused` with the reason and what to
 do.
 
 `learned_model_status` comes with
-[`concerto-learned-motion-matching-editor`](../learned-motion-matching-editor/README.md#the-tool).
+[`concerto-lmm-editor`](../lmm-editor/README.md#the-tool).
 It takes `asset`, a `LearnedMotionModel` by address or id, reads its file, so
 the model need not be open, and answers `<address> · LearnedMotionModel`
 followed by the lines of the model tab's Training block: `Source:` and the

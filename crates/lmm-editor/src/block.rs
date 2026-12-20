@@ -22,7 +22,7 @@ use concerto_foundation::assets::{
     handle::AssetHandle,
     registry::{AssetEntry, AssetRegistry},
 };
-use concerto_learned_motion_matching::LearnedMotionModel;
+use concerto_lmm::LearnedMotionModel;
 use concerto_motion_matching::MotionDatabase;
 use concerto_ui::{
     elements::prelude::*, interaction::UIClick, node::UINode, text::UIText, theme::UITheme,

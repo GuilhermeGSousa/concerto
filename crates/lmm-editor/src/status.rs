@@ -8,7 +8,7 @@ use concerto_foundation::assets::{
     content::decode_content_asset,
     registry::{AssetEntry, AssetRegistry},
 };
-use concerto_learned_motion_matching::LearnedMotionModel;
+use concerto_lmm::LearnedMotionModel;
 use concerto_mcp::{ToolCalls, ToolError};
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -24,10 +24,10 @@ pub struct LearnedModelStatus {
 /// `project_root`.
 ///
 /// In order: `Source: <address>` of the database the model is trained from, or `Source: none`;
-/// the model's [freshness](concerto_learned_motion_matching::Freshness::line); `Run: cargo
+/// the model's [freshness](concerto_lmm::Freshness::line); `Run: cargo
 /// concerto train <project_root>` when it
-/// [needs training](concerto_learned_motion_matching::Freshness::needs_training); then the
-/// [report's lines](concerto_learned_motion_matching::TrainingReport::lines) once it is trained.
+/// [needs training](concerto_lmm::Freshness::needs_training); then the
+/// [report's lines](concerto_lmm::TrainingReport::lines) once it is trained.
 ///
 /// It reads and hashes the files of the database, its skeleton and its clips, so call it off the
 /// frame where it can be.

@@ -43,7 +43,7 @@ running that game from its directory.
 | [docs/profiling.md](docs/profiling.md) | Measuring performance |
 | [docs/shipping-the-editor.md](docs/shipping-the-editor.md) | Giving a game's editor to an artist, or changing the release workflows or the launcher |
 | [crates/editor/README.md](crates/editor/README.md) | Anything in the editor |
-| [crates/learned-motion-matching/README.md](crates/learned-motion-matching/README.md) | Anything in learned motion matching: the model, the node, training |
+| [crates/lmm/README.md](crates/lmm/README.md) | Anything in learned motion matching: the model, the node, training |
 | [docs/agent-pipeline.md](docs/agent-pipeline.md) | Working on an issue labelled `agent`, or a PR from a `claude/issue-<n>` branch |
 
 Skills in [.agents/skills/](.agents/skills/) cover visual verification, driving
@@ -64,7 +64,7 @@ the whole-branch reviewer. Both are linked into `.claude/`.
 - `trunk` to run a game in a browser.
 - `cargo-deny` for the done gate: `cargo install cargo-deny --locked`.
 - Python 3 with the packages of
-  `crates/learned-motion-matching/training/requirements.txt`, for
+  `crates/lmm/training/requirements.txt`, for
   `cargo concerto train` only: `pip install -r` that file.
 
 ## Commands

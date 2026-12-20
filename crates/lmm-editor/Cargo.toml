@@ -1,5 +1,5 @@
 [package]
-name = "concerto-learned-motion-matching-editor"
+name = "concerto-lmm-editor"
 version.workspace = true
 edition = "2024"
 description.workspace = true
@@ -12,7 +12,7 @@ concerto-app.workspace = true
 concerto-ecs.workspace = true
 concerto-editor.workspace = true
 concerto-foundation.workspace = true
-concerto-learned-motion-matching.workspace = true
+concerto-lmm.workspace = true
 concerto-mcp.workspace = true
 concerto-motion-matching.workspace = true
 concerto-reflect.workspace = true

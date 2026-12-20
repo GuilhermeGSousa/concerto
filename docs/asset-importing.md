@@ -1136,7 +1136,7 @@ warning: content/hero/locomotion-learned.gasset: trained from an older content/h
 A model's file has no uncooked section and does not derive, so the cook never
 writes it: it ships as the build's own copy of `content/`. A model file that
 does not decode fails the cook. See
-[the learned motion matching README](../crates/learned-motion-matching/README.md)
+[the learned motion matching README](../crates/lmm/README.md)
 for what makes a model stale.
 The cook needs no GPU: a plugin that needs the `Gpu` must reach it in `finish`,
 not in `build`.

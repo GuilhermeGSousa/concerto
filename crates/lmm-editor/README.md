@@ -1,4 +1,4 @@
-# concerto-learned-motion-matching-editor
+# concerto-lmm-editor
 
 The tab of a `LearnedMotionModel` and the `learned_model_status` tool, as an
 extension of `concerto-editor`. Only editor crates depend on it. A game lists
@@ -7,14 +7,14 @@ the call into the game's generated `editor/`:
 
 ```toml
 [package.metadata.concerto.editor]
-plugins = [{ package = "concerto-learned-motion-matching-editor", install = "concerto_learned_motion_matching_editor::install" }]
+plugins = [{ package = "concerto-lmm-editor", install = "concerto_lmm_editor::install" }]
 ```
 
-The crate depends on `concerto-learned-motion-matching` directly, so the tab
+The crate depends on `concerto-lmm` directly, so the tab
 and the tool work for a game built without concerto's `learned-motion-matching`
 feature; that game's graphs still show a `LearnedMotionMatchingNode` as a
 placeholder. Training itself is `cargo concerto train`, outside the editor; see
-the engine crate's [README](../learned-motion-matching/README.md).
+the engine crate's [README](../lmm/README.md).
 
 `install` registers `LearnedMotionModelEditor` as a creatable asset editor, so
 **New ▸ New LearnedMotionModel** in the content browser makes an untrained

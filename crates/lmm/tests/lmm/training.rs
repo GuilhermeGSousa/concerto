@@ -1,4 +1,4 @@
-use concerto_learned_motion_matching::{
+use concerto_lmm::{
     training::{export_training, import_training, ExportOptions},
     Freshness, TRAINING_VERSION,
 };

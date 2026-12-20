@@ -268,7 +268,7 @@ as a plain run does. A game that exits with a failure fails the command.
 ## `train`
 
 Trains the learned motion models of the game in `<dir>`, `.` by default; see
-[concerto-learned-motion-matching](../learned-motion-matching/README.md#training).
+[concerto-lmm](../lmm/README.md#training).
 The game must be built with concerto's `learned-motion-matching` feature. The
 training directory `<out>` is `<target>/training/<pkg>`, in the target
 directory `cargo metadata` reports. The steps:

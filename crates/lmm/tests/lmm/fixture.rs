@@ -36,7 +36,7 @@ use concerto_foundation::{
     time::Time,
     transform::Transform,
 };
-use concerto_learned_motion_matching::{
+use concerto_lmm::{
     ErrorStats, LearnedMotionMatchingNode, LearnedMotionMatchingPlugin, LearnedMotionMatchingState,
     LearnedMotionModel, OnnxNetworks, StartState, TrainedModel, TrainedSource, TrainingReport,
 };

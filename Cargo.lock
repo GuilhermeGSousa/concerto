@@ -941,7 +941,7 @@ dependencies = [
  "concerto-ecs",
  "concerto-foundation",
  "concerto-gameplay",
- "concerto-learned-motion-matching",
+ "concerto-lmm",
  "concerto-mesh",
  "concerto-motion-matching",
  "concerto-name",
@@ -1117,7 +1117,7 @@ dependencies = [
  "concerto-color",
  "concerto-ecs",
  "concerto-foundation",
- "concerto-learned-motion-matching",
+ "concerto-lmm",
  "concerto-mesh",
  "concerto-motion-matching",
  "concerto-physics",
@@ -1382,7 +1382,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "concerto-learned-motion-matching"
+name = "concerto-lmm"
 version = "0.1.0"
 dependencies = [
  "anyhow",
@@ -1408,7 +1408,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "concerto-learned-motion-matching-editor"
+name = "concerto-lmm-editor"
 version = "0.1.0"
 dependencies = [
  "anyhow",
@@ -1417,7 +1417,7 @@ dependencies = [
  "concerto-ecs",
  "concerto-editor",
  "concerto-foundation",
- "concerto-learned-motion-matching",
+ "concerto-lmm",
  "concerto-mcp",
  "concerto-mesh",
  "concerto-motion-matching",
