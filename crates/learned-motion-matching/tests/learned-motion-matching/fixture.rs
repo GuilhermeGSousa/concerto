@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, Once};
 use std::thread::ThreadId;
 use std::time::Duration;
@@ -28,6 +28,7 @@ use concerto_foundation::{
         asset_server::AssetServer,
         asset_store::AssetStore,
         content::{decode_content_asset, save_content_asset_into},
+        derived::DerivedInputs,
         handle::AssetHandle,
         registry::AssetRegistry,
         Asset, AssetId, ContentAssetRoot,
@@ -176,10 +177,11 @@ pub fn trained_from(
 const SKELETON_ADDRESS: &str = "content/skeleton.gasset";
 const CLIP_ADDRESS: &str = "content/walk.gasset";
 const DATABASE_ADDRESS: &str = "content/locomotion.gasset";
-const MODEL_ADDRESS: &str = "content/locomotion-learned.gasset";
+pub const MODEL_ADDRESS: &str = "content/locomotion-learned.gasset";
 
 pub struct Project {
     directory: TempDir,
+    app: App,
     pub registry: AssetRegistry,
     pub skeleton: AssetId,
     pub clip: AssetId,
@@ -191,8 +193,13 @@ impl Project {
     pub fn new() -> Self {
         let directory = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(directory.path().join("content")).unwrap();
+        let mut app = App::new();
+        app.register_plugin(AssetManagerPlugin)
+            .register_type::<TrajectoryPositions>()
+            .register_type::<BonePositions>();
         let mut project = Self {
             directory,
+            app,
             registry: AssetRegistry::new(),
             skeleton: AssetId::nil(),
             clip: AssetId::nil(),
@@ -202,11 +209,48 @@ impl Project {
         project.skeleton = project.save(&skeleton(), SKELETON_ADDRESS);
         project.clip = project.save(&walk_clip(), CLIP_ADDRESS);
         project.save_database(1.0);
-        project.model = project.save(
-            &LearnedMotionModel::new(AssetHandle::weak(project.database)),
-            MODEL_ADDRESS,
-        );
+        let mut model = LearnedMotionModel::new(AssetHandle::weak(project.database));
+        model.training.latent_dims = LATENT;
+        project.model = project.save(&model, MODEL_ADDRESS);
         project
+    }
+
+    pub fn server(&self) -> AssetServer {
+        let server = self.app.get_resource::<AssetServer>().unwrap().clone();
+        server.publish_content_source(self.content_root(), self.registry.clone());
+        server
+    }
+
+    pub fn types(&self) -> AppTypeRegistry {
+        self.app.get_resource::<AppTypeRegistry>().unwrap().clone()
+    }
+
+    pub fn derived_database(&self) -> MotionDatabase {
+        let root = self.content_root();
+        let record = self.record(self.database);
+        let mut database = decode_content_asset::<MotionDatabase>(&record).unwrap().1;
+        database.load_channels(&self.types().read()).unwrap();
+        let inputs = pollster::block_on(DerivedInputs::read(
+            &root,
+            &self.registry,
+            &[self.skeleton, self.clip],
+        ))
+        .unwrap();
+        database
+            .derived_with(&inputs, None, &mut |_, _| {})
+            .unwrap()
+    }
+
+    pub fn model_file(&self) -> PathBuf {
+        self.root().join(MODEL_ADDRESS)
+    }
+
+    fn record(&self, id: AssetId) -> Vec<u8> {
+        self.registry
+            .get(id)
+            .unwrap()
+            .read_record(self.root())
+            .unwrap()
     }
 
     pub fn root(&self) -> &Path {
@@ -245,15 +289,58 @@ impl Project {
     }
 
     pub fn model(&self) -> LearnedMotionModel {
-        let record = self
-            .registry
-            .get(self.model)
-            .unwrap()
-            .read_record(self.root())
-            .unwrap();
-        decode_content_asset::<LearnedMotionModel>(&record)
+        decode_content_asset::<LearnedMotionModel>(&self.record(self.model))
             .unwrap()
             .1
+    }
+}
+
+pub struct TrainingDirectory {
+    path: PathBuf,
+    pub manifest: serde_json::Value,
+    values: Vec<f32>,
+}
+
+impl TrainingDirectory {
+    pub fn read(path: PathBuf) -> Self {
+        let manifest =
+            serde_json::from_slice(&std::fs::read(path.join("manifest.json")).unwrap()).unwrap();
+        let values = std::fs::read(path.join("dataset.bin"))
+            .unwrap()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|bytes| f32::from_le_bytes(*bytes))
+            .collect();
+        Self {
+            path,
+            manifest,
+            values,
+        }
+    }
+
+    pub fn row(&self, array: &str, frame: usize) -> &[f32] {
+        let frames = self.manifest["frames"].as_u64().unwrap() as usize;
+        let mut start = 0;
+        for shape in self.manifest["arrays"].as_array().unwrap() {
+            let width = shape["width"].as_u64().unwrap() as usize;
+            if shape["name"] == array {
+                return &self.values[start + frame * width..start + (frame + 1) * width];
+            }
+            start += frames * width;
+        }
+        panic!("the manifest lists no array named {array}");
+    }
+
+    pub fn write_trained(&self, networks: &OnnxNetworks, latent: &[f32]) {
+        let bytes: Vec<u8> = latent
+            .iter()
+            .flat_map(|value| value.to_le_bytes())
+            .collect();
+        std::fs::write(self.path.join("latent.bin"), bytes).unwrap();
+        std::fs::write(self.path.join("decompressor.onnx"), &networks.decompressor).unwrap();
+        std::fs::write(self.path.join("stepper.onnx"), &networks.stepper).unwrap();
+        std::fs::write(self.path.join("projector.onnx"), &networks.projector).unwrap();
     }
 }
 

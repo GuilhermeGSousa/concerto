@@ -139,7 +139,8 @@ impl TrainingReport {
 /// The trained part of a [`LearnedMotionModel`]: the networks and what they are valid with.
 ///
 /// The length of `source.offset` is the feature width `F`, and the length of `start.latent` the
-/// latent width `Z`. A load checks every other length and each network's widths against them.
+/// latent width `Z`. [`validate`](Self::validate) checks every other length and each network's
+/// widths against them, and a load does the same.
 #[derive(Clone, Debug, PartialEq, Tagged)]
 pub struct TrainedModel {
     source: TrainedSource,
@@ -168,6 +169,44 @@ impl TrainedModel {
     /// The training key the networks were trained from, as the export recorded it.
     pub fn key(&self) -> u64 {
         self.source.key
+    }
+
+    /// Checks that the trained part can be loaded: that its lengths agree and that each network
+    /// builds with the widths the others imply.
+    ///
+    /// It builds the three networks and drops them, so it costs what a load costs.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error naming what is wrong and both numbers when `divisors` or the start
+    /// features are not as long as `offset`, when every channel is live and together they do not
+    /// write that many features, when a network does not build for its input width, when the
+    /// Stepper or the Projector does not give the features and the latent, or when the
+    /// Decompressor's output is not `15 B + 6` for a whole number of bones `B`.
+    pub fn validate(&self) -> anyhow::Result<()> {
+        self.live().map(drop)
+    }
+
+    pub(crate) fn live(&self) -> anyhow::Result<LiveNetworks> {
+        self.check_lengths()?;
+        LiveNetworks::build(self)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn load_channels(
+        &mut self,
+        registry: &concerto_reflect::TypeRegistry,
+    ) -> Result<(), BakeError> {
+        self.source
+            .channels
+            .iter_mut()
+            .try_for_each(|channel| channel.load(registry))
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn with_report(mut self, report: TrainingReport) -> Self {
+        self.report = report;
+        self
     }
 
     fn feature_dims(&self) -> usize {
@@ -210,10 +249,10 @@ impl TrainedModel {
     }
 }
 
-struct LiveNetworks {
-    decompressor: Network,
-    stepper: Network,
-    projector: Network,
+pub(crate) struct LiveNetworks {
+    pub(crate) decompressor: Network,
+    pub(crate) stepper: Network,
+    pub(crate) projector: Network,
 }
 
 impl LiveNetworks {
@@ -250,7 +289,7 @@ impl LiveNetworks {
         Ok(network)
     }
 
-    fn bone_count(&self) -> usize {
+    pub(crate) fn bone_count(&self) -> usize {
         (self.decompressor.output_width() - ROOT_VALUES) / POSE_VALUES_PER_BONE
     }
 }
@@ -488,8 +527,7 @@ impl LoadableAsset for LearnedMotionModel {
                 );
             }
         }
-        trained.check_lengths()?;
-        self.live = Some(LiveNetworks::build(trained)?);
+        self.live = Some(trained.live()?);
         Ok(())
     }
 }

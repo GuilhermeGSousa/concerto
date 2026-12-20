@@ -12,7 +12,7 @@ use concerto_foundation::{
 use concerto_motion_matching::MotionDatabase;
 use concerto_reflect::ReflectedValue;
 
-use crate::model::LearnedMotionModel;
+use crate::model::{LearnedMotionModel, TrainingSettings};
 
 /// The version of what a training produces from the same database, clips and settings.
 ///
@@ -62,13 +62,14 @@ impl Freshness {
     }
 }
 
-struct TrainingSource {
-    database: MotionDatabase,
-    inputs: DerivedInputs,
+pub(crate) struct TrainingSource {
+    pub(crate) address: String,
+    pub(crate) database: MotionDatabase,
+    pub(crate) inputs: DerivedInputs,
 }
 
 impl TrainingSource {
-    fn read(
+    pub(crate) fn read(
         model: &LearnedMotionModel,
         root: &ContentAssetRoot,
         registry: &AssetRegistry,
@@ -80,6 +81,7 @@ impl TrainingSource {
         let database: MotionDatabase = pollster::block_on(load_content_asset(root, &entry.address))
             .with_context(|| format!("the database {address} cannot be read"))?;
         let mut source = Self {
+            address: address.clone(),
             database,
             inputs: DerivedInputs::default(),
         };
@@ -140,6 +142,17 @@ impl TrainingSource {
             .collect::<anyhow::Result<Vec<_>>>()?;
         Ok(self.database.trained_hash(skeleton, &clips))
     }
+
+    pub(crate) fn key(&self, settings: &TrainingSettings) -> anyhow::Result<u64> {
+        let settings =
+            ReflectedValue::encode(settings).context("the training settings cannot be encoded")?;
+        let mut hash = Fnv1a::new();
+        hash.raw(&TRAINING_VERSION.to_le_bytes());
+        hash.raw(&MotionDatabase::DERIVED_VERSION.to_le_bytes());
+        hash.value(&settings);
+        hash.raw(&self.trained_hash()?.to_le_bytes());
+        Ok(hash.finish())
+    }
 }
 
 impl LearnedMotionModel {
@@ -166,15 +179,7 @@ impl LearnedMotionModel {
         root: &ContentAssetRoot,
         registry: &AssetRegistry,
     ) -> anyhow::Result<u64> {
-        let source = TrainingSource::read(self, root, registry)?;
-        let settings = ReflectedValue::encode(&self.training)
-            .context("the training settings cannot be encoded")?;
-        let mut hash = Fnv1a::new();
-        hash.raw(&TRAINING_VERSION.to_le_bytes());
-        hash.raw(&MotionDatabase::DERIVED_VERSION.to_le_bytes());
-        hash.value(&settings);
-        hash.raw(&source.trained_hash()?.to_le_bytes());
-        Ok(hash.finish())
+        TrainingSource::read(self, root, registry)?.key(&self.training)
     }
 
     /// Whether this model's trained part is the one a training would produce from the files under

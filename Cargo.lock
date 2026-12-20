@@ -1378,6 +1378,7 @@ name = "concerto-learned-motion-matching"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bincode",
  "concerto-animation",
  "concerto-app",
  "concerto-asset-format",
@@ -1391,6 +1392,8 @@ dependencies = [
  "glam 0.33.12",
  "log",
  "pollster",
+ "serde",
+ "serde_json",
  "tempfile",
  "tract-onnx",
  "uuid",

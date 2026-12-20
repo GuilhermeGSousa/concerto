@@ -1,12 +1,42 @@
-use concerto_foundation::assets::handle::AssetHandle;
-use concerto_learned_motion_matching::Freshness;
+use concerto_learned_motion_matching::{
+    training::{export_training, import_training, ExportOptions},
+    Freshness, TRAINING_VERSION,
+};
+use serde_json::json;
 
-use crate::fixture::{networks, trained_from, Project};
+use crate::fixture::{
+    networks, skeleton, walk_clip, wrong_width_networks, Project, TrainingDirectory, LATENT,
+    MODEL_ADDRESS,
+};
+
+const FRAMES: usize = 60;
+const MIDDLE: usize = 30;
+const STEPPER_RATE: [f32; 5] = [0.25, -0.5, 1.0, 2.0, -1.0];
+const DRIFT_SECONDS: f32 = 0.2;
+const DRIFT_FRAMES: usize = 6;
+const NEAR: f32 = 1e-4;
+
+fn assert_near(actual: &[f32], expected: &[f32], what: &str) {
+    assert_eq!(actual.len(), expected.len(), "{what}");
+    for (actual, expected) in actual.iter().zip(expected) {
+        assert!(
+            (actual - expected).abs() < NEAR,
+            "{what}: {actual} where {expected} is expected"
+        );
+    }
+}
+
+fn indented(lines: Vec<String>) -> Vec<String> {
+    lines.into_iter().map(|line| format!("  {line}")).collect()
+}
 
 #[test]
-fn a_trained_model_is_fresh_until_its_database_or_its_clips_change() {
+fn a_model_is_exported_imported_and_fresh_until_its_database_or_its_clips_change() {
     let mut project = Project::new();
     let root = project.content_root();
+    let server = project.server();
+    let types = project.types();
+    let out = project.root().join("training");
 
     let untrained = project.model();
     assert_eq!(
@@ -14,13 +44,147 @@ fn a_trained_model_is_fresh_until_its_database_or_its_clips_change() {
         Freshness::Untrained
     );
 
-    let key = untrained.training_key(&root, &project.registry).unwrap();
-    let model = project.model().with_trained(trained_from(
-        key,
-        AssetHandle::weak(project.skeleton),
-        networks(),
-    ));
+    let elsewhere = ExportOptions {
+        model: Some("content/elsewhere.gasset".to_owned()),
+        ..ExportOptions::default()
+    };
+    assert!(export_training(&server, &types.read(), &out, &elsewhere).is_err());
+
+    let exported =
+        export_training(&server, &types.read(), &out, &ExportOptions::default()).unwrap();
+    assert_eq!(
+        exported.lines(),
+        [
+            format!("exported {MODEL_ADDRESS}: 60 frames, 2 bones, 5 features"),
+            "  Clip events a learned node will not fire: 0".to_owned(),
+        ]
+    );
+    let directory = out.join(project.model.simple_hex());
+    let files = TrainingDirectory::read(directory.clone());
+    assert_eq!(
+        files.manifest,
+        json!({
+            "version": TRAINING_VERSION,
+            "frames": FRAMES,
+            "bones": 2,
+            "features": 5,
+            "rate": 30.0,
+            "parents": [-1, 0],
+            "bone_names": ["Root", "Child"],
+            "spans": [{ "start": 0, "end": FRAMES }],
+            "settings": { "latent_dims": LATENT, "iterations": 500_000, "seed": 0 },
+            "arrays": [
+                { "name": "features", "width": 5 },
+                { "name": "translations", "width": 6 },
+                { "name": "rotations", "width": 8 },
+                { "name": "linear_velocities", "width": 6 },
+                { "name": "angular_velocities", "width": 6 },
+                { "name": "root_velocity", "width": 3 },
+                { "name": "root_angular_velocity", "width": 3 },
+            ],
+        })
+    );
+
+    let database = project.derived_database();
+    let features = |frame: usize| database.normalised_features(frame).unwrap();
+    let pose = database.pose(MIDDLE, &skeleton(), &[&walk_clip()]).unwrap();
+    let translations: Vec<f32> = pose
+        .iter()
+        .flat_map(|joint| joint.translation.to_array())
+        .collect();
+    let rotations: Vec<f32> = pose
+        .iter()
+        .flat_map(|joint| joint.rotation.to_array())
+        .collect();
+    assert_near(files.row("features", MIDDLE), &features(MIDDLE), "features");
+    assert_near(
+        files.row("translations", MIDDLE),
+        &translations,
+        "translations",
+    );
+    assert_near(files.row("rotations", MIDDLE), &rotations, "rotations");
+    assert_near(
+        files.row("root_velocity", MIDDLE),
+        &[0.0, 0.0, -1.0],
+        "the root velocity of a clip that walks 2 m along -Z in 2 s",
+    );
+
+    let mut latent = vec![0.0; FRAMES * LATENT];
+    latent[MIDDLE * LATENT] = 0.5;
+    latent[(MIDDLE + 1) * LATENT] = 0.25;
+    files.write_trained(&networks(), &latent);
+    let imported = import_training(&server, &types.read(), &out).unwrap();
+
+    let model = project.model();
     assert_eq!(model.freshness(&root, &project.registry), Freshness::Fresh);
+    let start = model.start().unwrap();
+    assert_near(&start.features, &features(0), "the start features");
+    assert_eq!(start.latent, [0.0, 0.0]);
+    let report = model.report().unwrap();
+    let mut lines = vec![format!("trained {MODEL_ADDRESS}")];
+    lines.extend(indented(report.lines()));
+    assert_eq!(imported.lines(), lines);
+    assert_eq!(
+        lines[1],
+        "  Pose error: mean 0.6 cm · p99 25.0 cm · max 50.0 cm at Child"
+    );
+    assert_eq!(report.frames, FRAMES);
+    assert_near(
+        &[
+            report.pose_error.mean,
+            report.pose_error.p99,
+            report.pose_error.max,
+        ],
+        &[0.75 / 120.0, 0.25, 0.5],
+        "the pose error of a child moved 0.5 m in one frame and 0.25 m in another",
+    );
+    let drifts: Vec<f32> = (0..FRAMES)
+        .step_by(10)
+        .map(|frame| {
+            features(frame)
+                .iter()
+                .zip(STEPPER_RATE)
+                .zip(features(frame + DRIFT_FRAMES))
+                .map(|((from, rate), to)| (from + rate * DRIFT_SECONDS - to).powi(2))
+                .sum::<f32>()
+                .sqrt()
+        })
+        .collect();
+    assert_near(
+        &[report.step_drift.mean, report.step_drift.max],
+        &[
+            drifts.iter().sum::<f32>() / drifts.len() as f32,
+            drifts.iter().copied().fold(0.0, f32::max),
+        ],
+        "the drift of a stepper with a constant rate",
+    );
+    assert_near(
+        &[report.projection_error.mean, report.projection_error.max],
+        &[0.0, 0.0],
+        "the error of a projector that returns its query",
+    );
+
+    let again = export_training(&server, &types.read(), &out, &ExportOptions::default()).unwrap();
+    assert_eq!(again.lines(), [format!("fresh {MODEL_ADDRESS}")]);
+    assert!(!directory.exists());
+
+    let forced = ExportOptions {
+        force: true,
+        ..ExportOptions::default()
+    };
+    let exported = export_training(&server, &types.read(), &out, &forced).unwrap();
+    assert!(exported.lines()[0].starts_with("exported "));
+    let before = std::fs::read(project.model_file()).unwrap();
+    TrainingDirectory::read(directory).write_trained(&wrong_width_networks(), &latent);
+    let refused = import_training(&server, &types.read(), &out).unwrap();
+    let lines = refused.lines();
+    assert_eq!(lines.len(), 1);
+    assert!(
+        lines[0].starts_with(&format!("failed {MODEL_ADDRESS}: "))
+            && lines[0].contains("decompressor"),
+        "{lines:?}"
+    );
+    assert_eq!(std::fs::read(project.model_file()).unwrap(), before);
 
     project.save_database(2.0);
     assert_eq!(model.freshness(&root, &project.registry), Freshness::Stale);
