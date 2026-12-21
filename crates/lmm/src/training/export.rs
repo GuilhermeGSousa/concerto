@@ -169,10 +169,7 @@ impl Exporter<'_> {
         if fresh && !self.force {
             return Ok(None);
         }
-        let address = source.address.clone();
-        self.derive(entry.id, &model, source, key)
-            .with_context(|| format!("the database {address} cannot be derived"))
-            .map(Some)
+        self.derive(entry.id, &model, source, key).map(Some)
     }
 
     fn derive(
@@ -185,18 +182,25 @@ impl Exporter<'_> {
         let TrainingSource {
             mut database,
             inputs,
+            address,
             ..
         } = source;
+        let underived = || format!("the database {address} cannot be derived");
         let channels = database.channels.clone();
-        database.load_channels(self.types)?;
-        database.check_weights()?;
-        let database = database.derived_with(&inputs, Some(&self.cache), &mut |_, _| {})?;
-        let skeleton: Skeleton = inputs.decode(database.skeleton.id())?;
+        database.load_channels(self.types).with_context(underived)?;
+        database.check_weights().with_context(underived)?;
+        let database = database
+            .derived_with(&inputs, Some(&self.cache), &mut |_, _| {})
+            .with_context(underived)?;
+        let skeleton: Skeleton = inputs
+            .decode(database.skeleton.id())
+            .with_context(underived)?;
         let clips = database
             .clips()
             .map(|clip| inputs.decode::<AnimationClip>(clip.id()))
-            .collect::<anyhow::Result<Vec<_>>>()?;
-        let unbaked = || anyhow::anyhow!("the database holds no baked frames");
+            .collect::<anyhow::Result<Vec<_>>>()
+            .with_context(underived)?;
+        let unbaked = || anyhow::anyhow!("the database {address} holds no baked frames");
         let features = database.feature_dims().ok_or_else(unbaked)?;
         let mut rows = Rows {
             database: &database,
@@ -207,7 +211,9 @@ impl Exporter<'_> {
         };
         let spans: Vec<Range<usize>> = database.spans().ok_or_else(unbaked)?.collect();
         for span in &spans {
-            rows.add_span(span.clone())?;
+            rows.add_span(span.clone()).with_context(|| {
+                format!("the frames of the database {address} cannot be made into training rows")
+            })?;
         }
         let mut seen = HashSet::new();
         let events = database
