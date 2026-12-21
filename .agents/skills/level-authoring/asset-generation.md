@@ -144,10 +144,21 @@ A trim piece follows the steps above, with these differences.
   - A floor piece's top stands no more than 5 mm above the floor, so the
     scatter dropped on it still shows.
 - **Frames.** A door frame is as deep as the wall plus a little, so it shows
-  on both faces. If its opening came out narrower than the doorway, give the
-  piece's scene a collider box in each jamb, so the walker cannot pass
-  through the painted frame, and record the door's new width as a change
-  after gate 2; it must still meet the metrics.
+  on both faces. Text alone makes the opening too narrow and too low: build
+  the doorway's frame from three grey boxes in the calibration scene, the
+  two jambs and the lintel with the doorway's exact opening, render it, and
+  make the image from that render alone, asking for chevrons only as a
+  narrow strip on the inside edge. A frame whose opening still comes out
+  narrower than the doorway needs a collider box in each jamb and a change
+  after gate 2, and must still meet the metrics.
+- **Metal.** Meshy marks every piece fully metallic, and with nothing to
+  reflect the engine draws metal dark: a floor of tread plate swallows the
+  pools of light the plan asks for. Lower `metallicFactor` in the GLB's
+  material before importing, as the albedo clamp edits its image.
+- **Light after trim.** Trim brings cream and pale faces close to the
+  lights. A light hung above its source washes the walls and ceiling; move
+  it down to the source's face so its pool falls on the floor, and check
+  every room's brightest mass against the greybox picture before the review.
 
 ## When it is out of style
 
