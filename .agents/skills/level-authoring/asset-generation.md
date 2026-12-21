@@ -141,8 +141,14 @@ A trim piece follows the steps above, with these differences.
   - Where a span is not a whole number of modules, spread them to fill it
     and overlap, each overlapping piece 4 mm deeper than the last, or they
     flicker. A taller wall takes the module scaled up, never stretched.
-  - A floor piece's top stands no more than 5 mm above the floor, so the
-    scatter dropped on it still shows.
+  - A floor piece's walking surface stands no more than 5 mm above the
+    floor, so the scatter dropped on it still shows. Its bounds take in
+    bolts and studs: open the piece, look at it from the side, and set the
+    surface by eye, not the top of its box, or the floor hides all but the
+    bolts.
+  - The same plate covers the floors outside, a pad, an apron or the faces
+    of a plinth, with its base colour scaled to the palette's colour there,
+    and turned with its group to a slope or a face.
 - **Frames.** A door frame is as deep as the wall plus a little, so it shows
   on both faces. Text alone makes the opening too narrow and too low: build
   the doorway's frame from three grey boxes in the calibration scene, the
