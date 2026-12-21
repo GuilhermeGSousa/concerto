@@ -1,7 +1,7 @@
-use std::path::Path;
+use std::{path::Path, thread::JoinHandle};
 
 use anyhow::Context;
-use concerto_ecs::Res;
+use concerto_ecs::{Component, Entity, Query, Res, command::CommandQueue};
 use concerto_editor::project::ProjectState;
 use concerto_foundation::assets::{
     Asset, AssetId, ContentAssetRoot,
@@ -9,7 +9,7 @@ use concerto_foundation::assets::{
     registry::{AssetEntry, AssetRegistry},
 };
 use concerto_lmm::LearnedMotionModel;
-use concerto_mcp::{ToolCalls, ToolError};
+use concerto_mcp::{PendingCall, ToolCalls, ToolError};
 use schemars::JsonSchema;
 use serde::Deserialize;
 
@@ -104,9 +104,8 @@ fn model_entry<'a>(registry: &'a AssetRegistry, asked: &str) -> Result<&'a Asset
 fn status_text(
     project_root: &Path,
     registry: &AssetRegistry,
-    asked: &str,
+    entry: &AssetEntry,
 ) -> Result<String, ToolError> {
-    let entry = model_entry(registry, asked)?;
     let lines = training_lines(project_root, registry, entry)
         .map_err(|error| ToolError::new("refused", format!("{error:#}")))?;
     let mut text = format!("{} · {}", entry.location(), entry.kind);
@@ -117,18 +116,58 @@ fn status_text(
     Ok(text)
 }
 
+#[derive(Component)]
+pub(crate) struct ReadingStatus {
+    worker: Option<JoinHandle<Result<String, ToolError>>>,
+}
+
 pub(crate) fn learned_model_status(
     mut calls: ToolCalls<LearnedModelStatus>,
     project: Res<ProjectState>,
     registry: Res<AssetRegistry>,
+    mut cmd: CommandQueue,
 ) {
     for (arguments, reply) in calls.read() {
-        let Some(root) = project.project.as_ref().map(|open| open.root.as_path()) else {
+        let Some(root) = project.project.as_ref().map(|open| open.root.clone()) else {
             continue;
         };
-        match status_text(root, &registry, &arguments.asset) {
-            Ok(text) => reply.ok(text),
-            Err(error) => reply.err(error),
+        let entry = match model_entry(&registry, &arguments.asset) {
+            Ok(entry) => entry.clone(),
+            Err(error) => {
+                reply.err(error);
+                continue;
+            }
+        };
+        let registry = registry.clone();
+        let worker = std::thread::spawn(move || status_text(&root, &registry, &entry));
+        cmd.spawn((
+            PendingCall::new(reply, "the training status to be read"),
+            ReadingStatus {
+                worker: Some(worker),
+            },
+        ));
+    }
+}
+
+pub(crate) fn answer_learned_model_status(
+    mut waiting: Query<(Entity, &PendingCall, &mut ReadingStatus)>,
+    mut cmd: CommandQueue,
+) {
+    for (entity, pending, mut reading) in waiting.iter_mut() {
+        if !reading.worker.as_ref().is_some_and(JoinHandle::is_finished) {
+            continue;
         }
+        let Some(worker) = reading.worker.take() else {
+            continue;
+        };
+        match worker.join() {
+            Ok(Ok(text)) => pending.reply.ok(text),
+            Ok(Err(error)) => pending.reply.err(error),
+            Err(_) => pending.reply.err(ToolError::new(
+                "internal",
+                "The training status worker panicked.",
+            )),
+        }
+        cmd.despawn(entity);
     }
 }

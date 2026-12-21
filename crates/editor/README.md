@@ -474,8 +474,9 @@ do.
 
 `learned_model_status` comes with
 [`concerto-lmm-editor`](../lmm-editor/README.md#the-tool).
-It takes `asset`, a `LearnedMotionModel` by address or id, reads its file, so
-the model need not be open, and answers `<address> · LearnedMotionModel`
+It takes `asset`, a `LearnedMotionModel` by address or id, reads its file on a
+worker thread, so the model need not be open, and answers once it is read with
+`<address> · LearnedMotionModel`
 followed by the lines of the model tab's Training block: `Source:` and the
 database's address, or `none`; `Fresh`, `Stale: …`, `Not trained` or
 `Source missing: <reason>`; `Run: cargo concerto train <project dir>` for a

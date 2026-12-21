@@ -75,8 +75,9 @@ pub fn install(app: &mut App) {
                 .chain()
                 .after(InspectedAssetSystems),
         )
+        .add_system(Update, status::answer_learned_model_status)
         .add_tool::<LearnedModelStatus, _>(
-            McpTool::read_only("learned_model_status").needs(Needs::Project),
+            McpTool::new("learned_model_status").needs(Needs::Project),
             status::learned_model_status,
         );
 }

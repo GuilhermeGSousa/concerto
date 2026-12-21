@@ -79,7 +79,10 @@ from that tab.
 `learned_model_status` takes `asset`, an address or an id as `list_assets`
 shows it, reads the model's file on every call, so the model need not be open,
 and answers `<address> · LearnedMotionModel` followed by the Training block's
-lines:
+lines. Like the block, it computes them on a worker thread, since that reads
+and hashes the database and every clip, and answers once they are read. It
+waits for them in frames, like the tools that act, so it runs one at a time
+with those:
 
 ```
 content/Hero.gasset · LearnedMotionModel
