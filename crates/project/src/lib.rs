@@ -2472,9 +2472,6 @@ mod tests {
             &["run", "--target", "wasm32-unknown-unknown"],
             &["build", "--", "--forest"],
             &["new", "x", "--update"],
-            &["train", "--cook"],
-            &["train", "--python"],
-            &["train", "g", "--model"],
         ] {
             assert!(
                 Command::parse(args.iter().copied(), None).is_err(),

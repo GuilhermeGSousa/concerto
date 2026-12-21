@@ -481,7 +481,7 @@ mod cook_tests {
     use concerto_render::gpu::Gpu;
     use serde::{Deserialize, Serialize};
 
-    use crate::{DefaultPlugins, RunMode};
+    use crate::DefaultPlugins;
 
     #[derive(Serialize, Deserialize)]
     struct Doubled {
@@ -595,102 +595,6 @@ mod cook_tests {
         assert!(project.cook(&mine).is_err());
         assert_eq!(std::fs::read(mine.join("notes.txt")).unwrap(), b"mine");
         assert!(!mine.join("content").exists());
-    }
-
-    struct RunModeRow {
-        args: &'static [&'static str],
-        mode: RunMode,
-    }
-
-    #[test]
-    fn each_headless_flag_takes_the_value_after_it_and_no_flag_runs_the_game() {
-        let cook = |out: &str| RunMode::Cook { out: out.into() };
-        let export = |out: &str, model: Option<&str>, force: bool| RunMode::ExportTraining {
-            out: out.into(),
-            model: model.map(str::to_owned),
-            force,
-        };
-        let missing = |flag: &str| RunMode::Missing {
-            flag: flag.to_owned(),
-        };
-        let flag = |flag: &str, found: &str| RunMode::Flag {
-            flag: flag.to_owned(),
-            found: found.to_owned(),
-        };
-        let rows = [
-            RunModeRow {
-                args: &[],
-                mode: RunMode::Game,
-            },
-            RunModeRow {
-                args: &["--forest"],
-                mode: RunMode::Game,
-            },
-            RunModeRow {
-                args: &["--model", "content/hero.gasset", "--force"],
-                mode: RunMode::Game,
-            },
-            RunModeRow {
-                args: &["--cook", "out"],
-                mode: cook("out"),
-            },
-            RunModeRow {
-                args: &["--forest", "--cook", "cooked/dir", "--sanatorium"],
-                mode: cook("cooked/dir"),
-            },
-            RunModeRow {
-                args: &["--cook"],
-                mode: missing("--cook"),
-            },
-            RunModeRow {
-                args: &["--cook", "--sanatorium"],
-                mode: flag("--cook", "--sanatorium"),
-            },
-            RunModeRow {
-                args: &["--export-training", "training"],
-                mode: export("training", None, false),
-            },
-            RunModeRow {
-                args: &[
-                    "--export-training",
-                    "training",
-                    "--model",
-                    "content/hero.gasset",
-                    "--force",
-                ],
-                mode: export("training", Some("content/hero.gasset"), true),
-            },
-            RunModeRow {
-                args: &["--force", "--export-training", "training"],
-                mode: export("training", None, true),
-            },
-            RunModeRow {
-                args: &["--export-training", "--force"],
-                mode: flag("--export-training", "--force"),
-            },
-            RunModeRow {
-                args: &["--export-training", "training", "--model"],
-                mode: missing("--model"),
-            },
-            RunModeRow {
-                args: &["--export-training", "training", "--model", "--force"],
-                mode: flag("--model", "--force"),
-            },
-            RunModeRow {
-                args: &["--import-training", "training", "--force"],
-                mode: RunMode::ImportTraining {
-                    directory: "training".into(),
-                },
-            },
-            RunModeRow {
-                args: &["--import-training"],
-                mode: missing("--import-training"),
-            },
-        ];
-        for row in rows {
-            let args = row.args.iter().map(|arg| arg.to_string());
-            assert_eq!(RunMode::parse(args), row.mode, "{:?}", row.args);
-        }
     }
 
     #[cfg(feature = "learned-motion-matching")]

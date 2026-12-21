@@ -28,8 +28,8 @@ pub struct SearchSettings {
 /// time, whatever rate the node plays at.
 #[derive(Clone, Debug)]
 pub struct SearchSchedule {
-    pub(crate) search_timer: f32,
-    pub(crate) forced_search_timer: f32,
+    search_timer: f32,
+    forced_search_timer: f32,
     desired_velocity: Vec3,
     desired_rotation: Quat,
     velocity_change: f32,

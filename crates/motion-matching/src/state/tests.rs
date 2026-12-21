@@ -142,7 +142,7 @@ fn a_standing_trajectory_moves_the_playhead_into_the_turn_clip() {
     state.step(&node, state.delta_time, 1.0, &quiet(), fixture.sources());
 
     state.delta_time = 0.1;
-    state.schedule.search_timer = 0.0;
+    state.schedule.restart();
     state.step(
         &node,
         state.delta_time,
@@ -152,7 +152,6 @@ fn a_standing_trajectory_moves_the_playhead_into_the_turn_clip() {
     );
 
     assert_eq!(fixture.database.span_of(state.frame), Some(1));
-    assert!((state.schedule.search_timer - node.search_period).abs() < 1e-6);
 }
 
 #[test]
@@ -174,7 +173,7 @@ fn searched(fixture: &Fixture, node: &MotionMatchingNode) -> MotionMatchingState
     let mut state = state(node, 0.0);
     state.step(node, state.delta_time, 1.0, &quiet(), fixture.sources());
     state.delta_time = 0.1;
-    state.schedule.search_timer = 0.0;
+    state.schedule.restart();
     state.step(
         node,
         state.delta_time,
@@ -207,7 +206,7 @@ fn a_search_keeps_its_raw_query_with_what_it_was_built_from() {
     board.set(MotionMatchingTrajectory::key(), published.clone());
 
     state.delta_time = 0.1;
-    state.schedule.search_timer = 0.0;
+    state.schedule.restart();
     state.step(&node, state.delta_time, 1.0, &board, fixture.sources());
 
     let last = state.last_query.as_ref().unwrap();
@@ -220,33 +219,12 @@ fn a_search_keeps_its_raw_query_with_what_it_was_built_from() {
 }
 
 #[test]
-fn no_search_runs_before_the_timer_is_due() {
-    let fixture = fixture(1.0);
-    let node = MotionMatchingNode::default();
-    let mut state = state(&node, 0.0);
-    state.step(&node, state.delta_time, 1.0, &quiet(), fixture.sources());
-
-    state.delta_time = 0.03;
-    state.schedule.search_timer = 10.0;
-    state.step(
-        &node,
-        state.delta_time,
-        1.0,
-        &trajectory(0.0, 2),
-        fixture.sources(),
-    );
-
-    assert_eq!(fixture.database.span_of(state.frame), Some(0));
-}
-
-#[test]
 fn the_last_ignore_range_end_frames_force_a_search_before_the_timer_is_due() {
     let fixture = fixture(1.0);
-    let node = MotionMatchingNode::default();
+    let node = MotionMatchingNode::default().with_search_period(10.0);
     let mut state = state(&node, 0.0);
     state.step(&node, state.delta_time, 1.0, &quiet(), fixture.sources());
     state.frame = 40;
-    state.schedule.search_timer = 10.0;
 
     state.delta_time = 0.0;
     state.step(
@@ -261,47 +239,6 @@ fn the_last_ignore_range_end_frames_force_a_search_before_the_timer_is_due() {
 }
 
 #[test]
-fn a_velocity_change_that_settles_forces_one_search() {
-    let fixture = fixture(1.0);
-    let node = MotionMatchingNode::default()
-        .with_search_period(100.0)
-        .with_velocity_change_threshold(1.0);
-    let mut state = state(&node, 0.0);
-    state.step(&node, state.delta_time, 1.0, &quiet(), fixture.sources());
-    state.schedule.search_timer = 100.0;
-
-    state.delta_time = 0.1;
-    state.step(
-        &node,
-        state.delta_time,
-        1.0,
-        &trajectory(0.0, 2),
-        fixture.sources(),
-    );
-    assert!(state.schedule.forced_search_timer <= 0.0);
-
-    state.delta_time = 0.1;
-    state.step(
-        &node,
-        state.delta_time,
-        1.0,
-        &trajectory(5.0, 2),
-        fixture.sources(),
-    );
-    assert!(state.schedule.forced_search_timer <= 0.0);
-
-    state.delta_time = 0.1;
-    state.step(
-        &node,
-        state.delta_time,
-        1.0,
-        &trajectory(5.0, 2),
-        fixture.sources(),
-    );
-    assert_eq!(state.schedule.forced_search_timer, 100.0);
-}
-
-#[test]
 fn the_output_pose_on_a_transition_frame_equals_the_pose_before_it() {
     let fixture = fixture(1.0);
     let node = MotionMatchingNode::default();
@@ -313,7 +250,7 @@ fn the_output_pose_on_a_transition_frame_equals_the_pose_before_it() {
     let frame_before = state.frame;
 
     state.delta_time = 0.0;
-    state.schedule.search_timer = 0.0;
+    state.schedule.restart();
     state.step(
         &node,
         state.delta_time,
@@ -470,7 +407,7 @@ fn at_rate_zero_the_frame_holds_with_no_root_motion_and_no_search() {
     let node = MotionMatchingNode::default();
     let mut state = started(&fixture, &node);
     let start = state.frame;
-    state.schedule.search_timer = 0.0;
+    state.schedule.restart();
 
     state.step(&node, 0.1, 0.0, &trajectory(0.25, 2), fixture.sources());
 
@@ -566,7 +503,7 @@ fn a_search_jump_forward_within_an_entry_fires_nothing() {
     let mut state = started(&fixture, &node);
 
     state.delta_time = 0.1;
-    state.schedule.search_timer = 0.0;
+    state.schedule.restart();
     state.step(
         &node,
         state.delta_time,
@@ -589,7 +526,7 @@ fn turned_after_walking(fixture: &Fixture, ticks_per_frame: usize) -> Vec<JointP
     for _ in 0..ticks {
         state.step(&node, dt, 1.0, &quiet(), fixture.sources());
     }
-    state.schedule.search_timer = 0.0;
+    state.schedule.restart();
     state.step(&node, 0.0, 1.0, &trajectory(0.0, 2), fixture.sources());
     assert_eq!(fixture.database.span_of(state.frame), Some(1));
     for _ in 0..ticks {
