@@ -57,7 +57,7 @@ Design: `.agents/specs/2026-12-19-level-authoring-skill-design.md`.
 A source at `assets/<path>/<name>.glb` imports to `content/<path>/<name>/`.
 Commit only the captures of a passed gate; the rest stay in the scratch
 directory. Committed captures go through Git LFS: before the first, add
-`design/**/captures/*.png filter=lfs diff=lfs merge=lfs -text` to the game's
+`design/**/captures/**/*.png filter=lfs diff=lfs merge=lfs -text` to the game's
 `.gitattributes`.
 
 ## Stage 1: paper
