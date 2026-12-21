@@ -8,7 +8,8 @@ description: Use when building or dressing a game level with the editor's MCP to
 A level is designed on paper, built grey at true size, lit, and only then
 dressed. The owner approves at four gates, each before the expensive work
 behind it. Never place art before gate 2 has passed, and never change the
-level's layout after it.
+level's layout after it, but for fitting a piece's box to its model as
+[asset-generation.md](asset-generation.md) allows.
 
 Design: `.agents/specs/2026-12-19-level-authoring-skill-design.md`.
 
@@ -164,7 +165,9 @@ and answers the brief's open questions.
     composition, lighting, scale and collision sections.
 
 **Gate 2.** Stop. The owner plays the greybox and reads the sheet. After this
-gate a change to the level's layout is a return to this stage.
+gate a change to the level's layout is a return to this stage. The one
+exception is a piece's box fitted to its model, which stays in place and is
+recorded for the next gate.
 
 ## Stage 3: one finished corner
 
@@ -259,8 +262,9 @@ open items with both positions. Save each report as `review/<pass>.md`.
 - Nothing is built that the brief does not name.
 - Meshy makes pieces, never walls, floors or ground.
 - Every Meshy prompt opens with the art direction's prefix, verbatim.
-- An asset that fills under 85% of its box on any axis is regenerated, never
-  stretched.
+- An asset is never stretched. One that fills under 85% of its box on any
+  axis is regenerated, or its box is fitted to it in place, recorded for the
+  owner.
 - Three attempts per asset, then it is `blocked` and the session goes on.
 - `MeshCollider` only on what the brief lists.
 - The level scene is not edited during the art passes, except to dress zones.

@@ -73,10 +73,29 @@ first task is refused for the plan, stop and tell the owner.
    fit scale 0.84 · fills 100% × 87% × 96% of 0.50 × 3.00 × 0.50 m
    ```
 
-   Any axis under 85%: `delete_entity` what was placed and go back to step 1
-   or 2 with the proportions stated more strongly. Otherwise
-   `remove_component` the box's `MeshComponent`, which leaves its collider,
-   and `save`. For a cylinder, delete its `Mesh` child instead.
+   Any axis under 85%: the model is never stretched. Either `delete_entity`
+   what was placed and go back to step 1 or 2 with the proportions stated
+   more strongly, or fit the box to the model:
+
+   - Choose the axis the piece's purpose fixes, such as a locker's height
+     beside the character, and size the model to the box on that axis. The
+     box takes the model's size on the others.
+   - Keep the piece's centre on the plan, and the wall, floor or ceiling it
+     stands against.
+   - Do not fit the box if the new one would narrow the route, stand in a
+     door, block a shot's sight line or meet another piece: regenerate
+     instead.
+   - Set the box's `Transform` scale and translation in the piece's scene,
+     then `place_asset` with `fit_to` again; it should fill 98% or more on
+     every axis.
+   - Record it as a change after gate 2: the row's box in `assets.md` with
+     the size it was, the brief's Pieces table and a section of the brief
+     headed `Changed after gate 2`, and `layout.svg`. The owner reads it at
+     the next gate.
+
+   When the fill is 85% or more on every axis, `remove_component` the box's
+   `MeshComponent`, which leaves its collider, and `save`. For a cylinder,
+   delete its `Mesh` child instead.
 
    A call that answers `refused` says why: the import has no mesh, a mesh
    failed to load, or the box has no size on one axis.

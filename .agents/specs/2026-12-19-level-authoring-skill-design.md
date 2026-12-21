@@ -45,7 +45,7 @@ level's layout is fixed at the greybox and is not touched by the art pass.
 | Structure materials | Set aside. Materials made in the editor are tracked in #897, and where tiling textures come from is undecided. Until then the structure stays grey and that pass is skipped. |
 | Greybox to art | Every replaceable piece is its own scene from the start; the art pass edits that scene, never the level. Unique heroes too. |
 | Collision | The greybox is the collision of the finished level. |
-| Fit | Uniform scale, aligned by bounds, bottom centre. An asset whose proportions differ from its box by more than 15% on any axis is regenerated, not stretched. The tool reports this as the share of the box the asset fills, so the rule reads: under 85% on any axis. |
+| Fit | Uniform scale, aligned by bounds, bottom centre. An asset whose proportions differ from its box by more than 15% on any axis is never stretched: it is regenerated, or its box is fitted to it in place, keeping the piece's centre and wall and clear of the route and sight lines, and recorded for the owner at the next gate (owner, 2026-12-21). The tool reports this as the share of the box the asset fills, so the rule reads: under 85% on any axis. |
 | Gates | Four: paper, lit greybox, one finished corner, final contact sheet. |
 | Review | A separate agent that sees the brief, the art direction and the captures, never the builder's reasoning. It blocks, for at most three rounds per pass, then hands the disagreement to the owner. |
 | Greybox playtest | The agent walks the route with `play` and `send_input` and reports; the owner plays it at the gate. |
@@ -284,7 +284,8 @@ server, since this spec was written without sight of its tool names.
    whatever its attempts.
 4. **Fit.** In the piece scene, `place_asset` the import with `fit_to` naming
    the box. The answer says how much of the box the asset fills on each axis.
-   Under 85% on any axis: delete the placed entity and regenerate. Otherwise
+   Under 85% on any axis: delete the placed entity and regenerate, or fit
+   the box to the model in place and record it for the next gate. Otherwise
    remove the box's mesh and material and keep its collider.
 5. **Check** in the calibration scene: the asset beside the character.
    Capture it; the reviewer reads the capture with the pass.
