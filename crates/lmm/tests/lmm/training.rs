@@ -1,3 +1,4 @@
+use concerto_animation::{inertialization::PoseVelocity, pose::Pose};
 use concerto_lmm::{
     training::{export_training, import_training, ExportOptions},
     Freshness, TRAINING_VERSION,
@@ -5,12 +6,13 @@ use concerto_lmm::{
 use serde_json::json;
 
 use crate::fixture::{
-    networks, skeleton, walk_clip, wrong_width_networks, Project, TrainingDirectory, LATENT,
-    MODEL_ADDRESS,
+    nan_stepper_networks, networks, skeleton, walk_clip, wrong_width_networks, Project,
+    TrainingDirectory, LATENT, MODEL_ADDRESS,
 };
 
 const FRAMES: usize = 60;
 const MIDDLE: usize = 30;
+const LAST: usize = FRAMES - 1;
 const STEPPER_RATE: [f32; 5] = [0.25, -0.5, 1.0, 2.0, -1.0];
 const DRIFT_SECONDS: f32 = 0.2;
 const DRIFT_FRAMES: usize = 6;
@@ -112,6 +114,33 @@ fn a_model_is_exported_imported_and_fresh_until_its_database_or_its_clips_change
         &[0.0, 0.0, -1.0],
         "the root velocity of a clip that walks 2 m along -Z in 2 s",
     );
+    let pose_at = |frame: usize| {
+        Pose::from_joints(database.pose(frame, &skeleton(), &[&walk_clip()]).unwrap())
+    };
+    for frame in [MIDDLE, LAST] {
+        let first = frame.min(LAST - 1);
+        let velocity =
+            PoseVelocity::between(&pose_at(first), &pose_at(first + 1), 1.0 / database.rate);
+        let linear: Vec<f32> = velocity.linear.iter().flat_map(|v| v.to_array()).collect();
+        let angular: Vec<f32> = velocity.angular.iter().flat_map(|v| v.to_array()).collect();
+        let turn_back = database.simulation_bone(frame).unwrap().rotation.inverse();
+        let root_angular = turn_back * database.body_motion(frame).unwrap().angular_velocity;
+        assert_near(
+            files.row("linear_velocities", frame),
+            &linear,
+            &format!("the linear velocities of frame {frame}"),
+        );
+        assert_near(
+            files.row("angular_velocities", frame),
+            &angular,
+            &format!("the angular velocities of frame {frame}"),
+        );
+        assert_near(
+            files.row("root_angular_velocity", frame),
+            &root_angular.to_array(),
+            &format!("the root angular velocity of frame {frame}"),
+        );
+    }
 
     let mut latent = vec![0.0; FRAMES * LATENT];
     latent[MIDDLE * LATENT] = 0.5;
@@ -179,13 +208,25 @@ fn a_model_is_exported_imported_and_fresh_until_its_database_or_its_clips_change
     let exported = export_training(&server, &types.read(), &out, &forced).unwrap();
     assert!(exported.lines()[0].starts_with("exported "));
     let before = std::fs::read(project.model_file()).unwrap();
-    TrainingDirectory::read(directory).write_trained(&wrong_width_networks(), &latent);
+    TrainingDirectory::read(directory.clone()).write_trained(&wrong_width_networks(), &latent);
     let refused = import_training(&server, &types.read(), &out).unwrap();
     let lines = refused.lines();
     assert_eq!(lines.len(), 1);
     assert!(
         lines[0].starts_with(&format!("failed {MODEL_ADDRESS}: "))
             && lines[0].contains("decompressor"),
+        "{lines:?}"
+    );
+    assert_eq!(std::fs::read(project.model_file()).unwrap(), before);
+
+    TrainingDirectory::read(directory).write_trained(&nan_stepper_networks(), &latent);
+    let refused = import_training(&server, &types.read(), &out).unwrap();
+    let lines = refused.lines();
+    assert_eq!(lines.len(), 1);
+    assert!(
+        lines[0].starts_with(&format!("failed {MODEL_ADDRESS}: "))
+            && lines[0].contains("stepper")
+            && lines[0].contains("not finite"),
         "{lines:?}"
     );
     assert_eq!(std::fs::read(project.model_file()).unwrap(), before);
