@@ -47,6 +47,21 @@ focal point, such as a tree, give its form and the height of its underside.
 | Piece | Where | Box (m), X × Z × height | Count | Why it is there |
 |---|---|---|---|---|
 
+### Trim
+
+The structure's boxes stay the walls, floors and ceilings and their
+collision; trim pieces dress them. Every face of structure that a shot sees,
+inside or out, is covered by one trim piece repeated along it: a wall panel,
+a floor plate, a ceiling panel, and a frame for each door or window. Add a
+run, such as cables or pipes, where the art direction asks for one. Choose
+each module's size so it divides the spans it covers, from the structure
+table and the plan; a module more than three times as long as it is wide
+does not hold in Meshy. Ground the player only walks on outside, such as
+moon dust or grass, takes scatter, not trim.
+
+| Trim piece | Covers | Module (m), width × height × depth | Count | Why it is there |
+|---|---|---|---|---|
+
 ## Metrics
 
 From the game's character as the game spawns it: the values the game gives

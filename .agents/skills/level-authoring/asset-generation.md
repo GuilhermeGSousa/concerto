@@ -116,6 +116,39 @@ first task is refused for the plan, stop and tell the owner.
 7. **Record** the row in `assets.md`: the concept image's path, the Meshy
    task, the triangles Meshy reported, the attempts, the status.
 
+## Trim
+
+A trim piece follows the steps above, with these differences.
+
+- **Box.** `place_shape` it with `collider: false`: the structure's boxes are
+  the collision. A ceiling piece's box is turned so the model's front, +Z,
+  looks down, and its face sits at the box's bottom.
+- **Image.** The art direction's prefix asks for switches and dials, and a
+  plain plate comes back as a machine. Say what the piece has no more of:
+  "no switches, no dials, no machinery: only the plate". A flat piece seen
+  from the front, slightly turned to show its thickness, makes a flat model.
+  An image that is right but for something beside the piece may be cropped
+  to the piece before image to 3D; record the crop as its own concept file.
+- **Depth.** Image to 3D makes a plate thinner or thicker than asked. Fit the
+  box's depth to the model; the face is what the plan fixes.
+- **Placing.** `place_asset` the piece with `placements`, one call per kind,
+  under a `Trim` group in `Pieces`. Work the positions out from each
+  structure box's `inspect`ed translation and scale, not from the plan:
+  - Sink each piece 2 cm into the face it covers, so only its relief stands
+    out and props against the wall still meet it.
+  - Let a run of panels continue into the next wall's box at an inside
+    corner; the box hides it.
+  - Where a span is not a whole number of modules, spread them to fill it
+    and overlap, each overlapping piece 4 mm deeper than the last, or they
+    flicker. A taller wall takes the module scaled up, never stretched.
+  - A floor piece's top stands no more than 5 mm above the floor, so the
+    scatter dropped on it still shows.
+- **Frames.** A door frame is as deep as the wall plus a little, so it shows
+  on both faces. If its opening came out narrower than the doorway, give the
+  piece's scene a collider box in each jamb, so the walker cannot pass
+  through the painted frame, and record the door's new width as a change
+  after gate 2; it must still meet the metrics.
+
 ## When it is out of style
 
 One retexture against the art direction's reference images, which counts as an

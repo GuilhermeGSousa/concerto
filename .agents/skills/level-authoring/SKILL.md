@@ -146,7 +146,8 @@ and answers the brief's open questions.
    `content/levels/<level>/pieces`, open it, and `place_shape` one box of the
    piece's size at the origin. Save. In the level, `place_asset` it under
    `Pieces` wherever it appears, with `placements` for many. A light's source,
-   a lamp or a window, is a piece.
+   a lamp or a window, is a piece. Trim pieces, the brief's Trim table, wait
+   for the trim pass: the structure stands for them until then.
 4. **Zones**, under `Zones`: boxes with `collider: false` where the plan
    marks scatter.
 5. **Gameplay**: the game's spawn point, and a camera with `MainCamera`.
@@ -177,7 +178,9 @@ recorded for the next gate.
    | Piece | Role | Box (m) | Uses | Concept | Meshy task | Triangles | Attempts | Status |
    |---|---|---|---|---|---|---|---|---|
 
-   Roles are trim, hero, prop and scatter. Status is grey, placed or blocked.
+   Roles are trim, hero, prop and scatter. Trim is the brief's Trim table:
+   the modules that cover the structure's faces. Status is grey, placed or
+   blocked.
 2. Take the main shot to final quality: the trim, hero and props it shows.
    Each asset follows [asset-generation.md](asset-generation.md).
 3. Capture the main shot. Review against the whole rubric.
@@ -191,8 +194,10 @@ review. The reviewer compares each with the greybox captures: silhouettes and
 the pattern of dark and bright hold.
 
 1. Structure materials. Skipped until issue #897: the structure stays grey.
-2. Trim. Retune exposure and light intensity once after this pass, and not
-   again.
+2. Trim: every piece of the brief's Trim table, over every face a shot sees.
+   Follow [asset-generation.md](asset-generation.md), and its Trim section
+   for placing. Retune exposure and light intensity once after this pass,
+   and not again.
 3. Heroes, at each shot's focal point.
 4. Props.
 5. Scatter, into the zones with `place_asset` and `drop`; then delete the
@@ -260,7 +265,8 @@ open items with both positions. Save each report as `review/<pass>.md`.
 ## Rules that are easy to break
 
 - Nothing is built that the brief does not name.
-- Meshy makes pieces, never walls, floors or ground.
+- Meshy makes pieces, never walls, floors or ground. Trim pieces cover the
+  walls, floors and ceilings; the boxes stay their collision.
 - Every Meshy prompt opens with the art direction's prefix, verbatim.
 - An asset is never stretched. One that fills under 85% of its box on any
   axis is regenerated, or its box is fitted to it in place, recorded for the

@@ -53,6 +53,9 @@ captures and the art direction.
 3. Every asset belongs to one family in shape, wear and detail. Name each one
    that does not.
 4. The accent colour is rare.
+5. From the trim pass on: no face of structure shows bare in any shot. Each
+   wall, floor, ceiling and door is covered by a piece of the brief's Trim
+   table. Name each bare face and the shot.
 
 ## Lighting
 
