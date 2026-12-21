@@ -298,6 +298,10 @@ A failing step stops the command:
 - A failing export or import fails with an error naming the step and its
   command line. The game has already printed its own `error:` line, such as
   the one a game built without the feature prints.
+- A failing command prints no report, so an import that fails after it
+  rewrote some of the `.gasset` files ends its error with
+  `the import still rewrote: <path>, <path>`, naming each file whose bytes
+  changed.
 - An interpreter that cannot be started, and a script that exits with 3
   because Python lacks one of its packages, fail with the advice to run
   `pip install -r <out>/requirements.txt`, naming the interpreter tried.

@@ -898,18 +898,34 @@ fn execute(
                 let before = gasset_hashes(&content)?;
                 let mut command = process::Command::new(executable);
                 command.arg("--import-training").arg(out);
-                run_step(command).context("the import of the training failed")?;
-                let after = gasset_hashes(&content)?;
-                report.written.extend(
-                    after
-                        .into_iter()
-                        .filter(|(file, hash)| before.get(file) != Some(hash))
-                        .map(|(file, _)| content.join(file)),
-                );
+                let imported = run_step(command);
+                let rewritten: Vec<PathBuf> = gasset_hashes(&content)?
+                    .into_iter()
+                    .filter(|(file, hash)| before.get(file) != Some(hash))
+                    .map(|(file, _)| content.join(file))
+                    .collect();
+                if let Err(error) = imported {
+                    return Err(import_failure(error, &rewritten));
+                }
+                report.written.extend(rewritten);
             }
         }
     }
     Ok(report)
+}
+
+fn import_failure(error: anyhow::Error, rewritten: &[PathBuf]) -> anyhow::Error {
+    if rewritten.is_empty() {
+        return error.context("the import of the training failed");
+    }
+    let shown: Vec<String> = rewritten
+        .iter()
+        .map(|path| path.display().to_string())
+        .collect();
+    error.context(format!(
+        "the import of the training failed; the import still rewrote: {}",
+        shown.join(", ")
+    ))
 }
 
 fn train_models(out: &Path, python: &str) -> Result<bool> {
