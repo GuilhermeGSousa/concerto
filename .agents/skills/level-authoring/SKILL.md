@@ -19,7 +19,9 @@ Design: `.agents/specs/2026-12-19-level-authoring-skill-design.md`.
   `CONCERTO_GAME=../tech-demo claude`. The editor then opens that game; check
   with `status`, or open it with `open_project`.
 - Read the game's `AGENTS.md`, and how its levels get a character and a spawn
-  point.
+  point. Run the game once and check the character moves: a spawn that
+  builds the character but gives its player no input device leaves it
+  standing still. That fix is game code, in a commit of its own.
 - Name the level in kebab-case, such as `roadside-chapel`, and confirm the
   name with the owner. It is `<level>` in every path below.
 - Work in the game's repository on a branch. If it is on `master`, create
@@ -56,9 +58,15 @@ Design: `.agents/specs/2026-12-19-level-authoring-skill-design.md`.
 
 A source at `assets/<path>/<name>.glb` imports to `content/<path>/<name>/`.
 Commit only the captures of a passed gate; the rest stay in the scratch
-directory. Committed captures go through Git LFS: before the first, add
-`design/**/captures/**/*.png filter=lfs diff=lfs merge=lfs -text` to the game's
-`.gitattributes`.
+directory. Captures, concept images and the Meshy GLBs go through Git LFS:
+before the first commit, add these lines to the game's `.gitattributes`:
+
+```
+design/**/captures/**/*.png filter=lfs diff=lfs merge=lfs -text
+design/**/concepts/*.png filter=lfs diff=lfs merge=lfs -text
+design/art-direction/**/*.png filter=lfs diff=lfs merge=lfs -text
+assets/**/*.glb filter=lfs diff=lfs merge=lfs -text
+```
 
 ## Stage 1: paper
 
@@ -207,8 +215,11 @@ beside final, the reviewer's last report and every piece still `blocked`.
 
 ## Captures
 
-Mechanical, so every pass is seen from the same places. With the scene open,
-not playing, and `status` saying `busy: no`, for each shot in `shots.toml`:
+Mechanical, so every pass is seen from the same places. Capture every shot
+again after any change to the scene or a piece, not only the shot that
+changed: a move in one room shows in another's picture. Make the folder
+first; `screenshot` does not create it. With the scene open, not playing, and
+`status` saying `busy: no`, for each shot in `shots.toml`:
 
 1. `set_camera` with the shot's `position` and `look_at`, and `fovy` from the
    brief.
@@ -219,8 +230,15 @@ not playing, and `status` saying `busy: no`, for each shot in `shots.toml`:
 | Picture | Before it | Read for |
 |---|---|---|
 | `<shot>-lit.png` | nothing | Composition, lighting, scale |
-| `<shot>-unlit.png` | `viewport_shading` with `unlit: true` | Palette, albedo range |
-| `<shot>-colliders.png` | `gizmos` with `kind: "Collider"`, `always: true` | Collision |
+| `<shot>-unlit.png` | `viewport_shading` with `unlit: true` | Palette |
+| `<shot>-colliders.png` | `gizmos` with `kind: "Box collider"`, `always: true`, and the same for any other collider shape the level uses | Collision |
+
+A shading or gizmo change draws a frame later: call `set_camera` again
+between it and the `screenshot`, or the picture shows the frame before. The
+`Collider` kind draws nothing in a scene being edited. The unlit picture is
+base colour after exposure and tonemapping, about 1.5 times brighter at the
+default exposure, so it shows the palette but does not measure albedo; see
+[asset-generation.md](asset-generation.md) for that.
 
 Put shading and gizmos back after each. `sheet.md` is a Markdown table, one
 row per shot, the greybox picture beside the current pass.

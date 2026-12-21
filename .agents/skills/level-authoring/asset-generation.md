@@ -5,7 +5,9 @@ specification: its size is what you ask for and what you fit to.
 
 Meshy's tools are named here by what they do. Before the first asset of a
 session, list the Meshy server's tools and write the real names beside each
-step in `assets.md`'s header, so every asset uses the same ones.
+step in `assets.md`'s header, so every asset uses the same ones. Meshy's API
+refuses every paid task on the free plan; check the balance first, and if the
+first task is refused for the plan, stop and tell the owner.
 
 ## Steps
 
@@ -16,6 +18,28 @@ step in `assets.md`'s header, so every asset uses the same ones.
    negative prompt. Where the tool takes a reference image, give one of the
    art direction's.
 
+   Text alone rarely holds proportions, and image to 3D follows the image's
+   proportions, not the prompt's. For a piece whose shape matters, render its
+   grey box first: `place_asset` the piece in the calibration scene,
+   `set_camera` at a three-quarter view, `screenshot`, `delete_entity`. Then
+   use image to image with that render as the only reference, the prompt as
+   above with `repaint the grey box in the reference as the <piece>, keeping
+   its exact outline, size and camera`. It keeps the box's outline. With a
+   second reference, such as an earlier concept, it copies that image and
+   drops the box. It can put a detail on the wrong face, such as a lamp's
+   lens on its end; then make the next image from text alone, naming the
+   face the detail is on.
+
+   Two shapes image to 3D does not make:
+
+   - An open or hollow piece comes back filled in: an open cabinet seen from
+     the side became a closed one. Make the image look straight into the
+     opening.
+   - A piece much more than three times as long as it is wide does not hold
+     in one image. Make one module of it, such as a 3.5 m section of a 14 m
+     tower, and `place_asset` it several times in the piece's scene with
+     `placements`, each with its `position` and `scale`.
+
    Read the image against the art direction before going on: palette, shape
    language, wear. If it is out of family, write a new prompt. Up to three
    images per piece; these are not attempts.
@@ -24,12 +48,23 @@ step in `assets.md`'s header, so every asset uses the same ones.
    triangle target of the piece's role. If it comes back over the target,
    remesh to it. Each generation is an attempt; a remesh is not.
 
-3. **Download** the GLB to `assets/levels/<level>/art/<piece>.glb`. A
-   regenerated asset replaces the file, so a piece has one import whatever its
-   attempts.
+3. **Download** the GLB to `assets/levels/<level>/art/<piece>.glb`, without
+   the loose texture files. A regenerated asset replaces the file, so a piece
+   has one import whatever its attempts.
+
+   **Albedo.** Meshy's base colour runs below the art direction's floor,
+   often for a quarter of the texture, and the reviewer cannot read texture
+   pixels. Before importing, clamp it: take the base colour image out of the
+   GLB (it is a JPEG), and in Blender's Python, run headless, lift every pixel
+   whose linear luminance is under the floor by the difference and scale
+   down every one over the ceiling; put the result back into the GLB as a PNG
+   in place of the JPEG, the mesh untouched. Record in `assets.md` the share
+   of pixels outside the range before and after.
 
 4. **Import** with `import_source`, `source` that path. The answer lists the
-   scene it made, under `content/levels/<level>/art/<piece>/`.
+   scene it made, under `content/levels/<level>/art/<piece>/`. An import that
+   replaces a texture already on screen is drawn with the old one until the
+   scene is opened again (#1241): `open_asset` another scene, then this one.
 
 5. **Fit.** `open_asset` the piece's scene. `place_asset` the import's scene
    with `fit_to` naming the box. The answer ends with a line such as
@@ -45,6 +80,14 @@ step in `assets.md`'s header, so every asset uses the same ones.
 
    A call that answers `refused` says why: the import has no mesh, a mesh
    failed to load, or the box has no size on one axis.
+
+   Image to 3D puts the piece's front toward +Z, and `fit_to` turns the
+   asset as the box is turned. For a front that faces another way, turn the
+   box a quarter turn in the piece's scene, not the model. A piece that hangs
+   from a ceiling comes out standing: place it with `position` and `scale`,
+   set its `rotation` upside down, and `measure` it against the box, since
+   `fit_to` does not turn it over. Screenshot the piece from its front before
+   saving.
 
 6. **Check** in `content/levels/calibration.gasset`: `place_asset` the piece
    beside the character, `screenshot` to

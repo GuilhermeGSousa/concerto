@@ -46,7 +46,10 @@ From the finished corner on. Read from the unlit pictures, the calibration
 captures and the art direction.
 
 1. Every surface is inside the palette.
-2. Nothing is brighter or darker than the albedo range.
+2. Nothing is brighter or darker than the albedo range, as `assets.md`
+   measures each model's base colour. The unlit pictures carry exposure and
+   tonemapping, so a dark or bright patch in them is a question to the
+   builder, not a measurement.
 3. Every asset belongs to one family in shape, wear and detail. Name each one
    that does not.
 4. The accent colour is rare.
