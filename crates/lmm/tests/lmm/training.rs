@@ -3,11 +3,12 @@ use concerto_lmm::{
     training::{export_training, import_training, ExportOptions},
     Freshness, TRAINING_VERSION,
 };
+use glam::{Quat, Vec3};
 use serde_json::json;
 
 use crate::fixture::{
-    nan_stepper_networks, networks, skeleton, walk_clip, wrong_width_networks, Project,
-    TrainingDirectory, LATENT, MODEL_ADDRESS,
+    child_translation, nan_stepper_networks, networks, skeleton, walk_clip, wrong_width_networks,
+    Project, TrainingDirectory, KEYS_PER_SECOND, LATENT, MODEL_ADDRESS, ROOT_TURN,
 };
 
 const FRAMES: usize = 60;
@@ -26,6 +27,10 @@ fn assert_near(actual: &[f32], expected: &[f32], what: &str) {
             "{what}: {actual} where {expected} is expected"
         );
     }
+}
+
+fn seconds(frame: usize) -> f32 {
+    frame as f32 / KEYS_PER_SECOND
 }
 
 fn indented(lines: Vec<String>) -> Vec<String> {
@@ -111,8 +116,8 @@ fn a_model_is_exported_imported_and_fresh_until_its_database_or_its_clips_change
     assert_near(files.row("rotations", MIDDLE), &rotations, "rotations");
     assert_near(
         files.row("root_velocity", MIDDLE),
-        &[0.0, 0.0, -1.0],
-        "the root velocity of a clip that walks 2 m along -Z in 2 s",
+        &(Quat::from_rotation_y(-ROOT_TURN * seconds(MIDDLE)) * Vec3::NEG_Z).to_array(),
+        "the root velocity, seen from a root that turns, of a clip that walks 2 m along -Z in 2 s",
     );
     let pose_at = |frame: usize| {
         Pose::from_joints(database.pose(frame, &skeleton(), &[&walk_clip()]).unwrap())
@@ -157,9 +162,27 @@ fn a_model_is_exported_imported_and_fresh_until_its_database_or_its_clips_change
     let mut lines = vec![format!("trained {MODEL_ADDRESS}")];
     lines.extend(indented(report.lines()));
     assert_eq!(imported.lines(), lines);
+    let mut pose_errors: Vec<f32> = (0..FRAMES)
+        .map(|frame| {
+            let decompressed = Vec3::new(latent[frame * LATENT], 1.0, 0.0);
+            (decompressed - child_translation(seconds(frame))).length()
+        })
+        .chain(std::iter::repeat_n(0.0, FRAMES))
+        .collect();
+    pose_errors.sort_by(f32::total_cmp);
+    let pose_error = [
+        pose_errors.iter().sum::<f32>() / pose_errors.len() as f32,
+        pose_errors[pose_errors.len() - 2],
+        pose_errors[pose_errors.len() - 1],
+    ];
     assert_eq!(
         lines[1],
-        "  Pose error: mean 0.6 cm · p99 25.0 cm · max 50.0 cm at Child"
+        format!(
+            "  Pose error: mean {:.1} cm · p99 {:.1} cm · max {:.1} cm at Child",
+            pose_error[0] * 100.0,
+            pose_error[1] * 100.0,
+            pose_error[2] * 100.0
+        )
     );
     assert_eq!(report.frames, FRAMES);
     assert_near(
@@ -168,8 +191,8 @@ fn a_model_is_exported_imported_and_fresh_until_its_database_or_its_clips_change
             report.pose_error.p99,
             report.pose_error.max,
         ],
-        &[0.75 / 120.0, 0.25, 0.5],
-        "the pose error of a child moved 0.5 m in one frame and 0.25 m in another",
+        &pose_error,
+        "the pose error of a still decompressed child against a lifted one, moved 0.5 m in one frame and 0.25 m in another",
     );
     let drifts: Vec<f32> = (0..FRAMES)
         .step_by(10)

@@ -47,7 +47,7 @@ use concerto_motion_matching::{
     TrajectorySettings,
 };
 use concerto_name::Name;
-use glam::{Mat4, Vec3};
+use glam::{Mat4, Quat, Vec3};
 use tempfile::TempDir;
 use uuid::Uuid;
 
@@ -95,13 +95,56 @@ pub fn channels(trajectory_weight: f32) -> Vec<FeatureChannelData> {
     ]
 }
 
+pub const CLIP_SECONDS: f32 = 2.0;
+pub const KEYS_PER_SECOND: f32 = 30.0;
+pub const ROOT_TURN: f32 = 0.25;
+pub const CHILD_TURN: f32 = 0.25;
+pub const CHILD_LIFT: f32 = 0.05;
+
+pub fn child_translation(seconds: f32) -> Vec3 {
+    Vec3::new(0.0, 1.0 + CHILD_LIFT * seconds * seconds, 0.0)
+}
+
+pub fn child_rotation(seconds: f32) -> Quat {
+    Quat::from_rotation_x(CHILD_TURN * seconds * seconds)
+}
+
 pub fn walk_clip() -> AnimationClip {
+    let ends = vec![0.0, CLIP_SECONDS];
+    let keys = (CLIP_SECONDS * KEYS_PER_SECOND) as usize;
+    let times: Vec<f32> = (0..=keys).map(|key| key as f32 / KEYS_PER_SECOND).collect();
     let mut clip = AnimationClip::default();
     clip.add_channel(
         Uuid::from_u128(1),
         AnimationChannel::new(
-            vec![0.0, 2.0],
+            ends.clone(),
             AnimationChanelOutput::Translation(vec![Vec3::ZERO, Vec3::new(0.0, 0.0, -2.0)]),
+        ),
+    );
+    clip.add_channel(
+        Uuid::from_u128(1),
+        AnimationChannel::new(
+            ends,
+            AnimationChanelOutput::Rotation(vec![
+                Quat::IDENTITY,
+                Quat::from_rotation_y(ROOT_TURN * CLIP_SECONDS),
+            ]),
+        ),
+    );
+    clip.add_channel(
+        Uuid::from_u128(2),
+        AnimationChannel::new(
+            times.clone(),
+            AnimationChanelOutput::Translation(
+                times.iter().copied().map(child_translation).collect(),
+            ),
+        ),
+    );
+    clip.add_channel(
+        Uuid::from_u128(2),
+        AnimationChannel::new(
+            times.clone(),
+            AnimationChanelOutput::Rotation(times.iter().copied().map(child_rotation).collect()),
         ),
     );
     clip
