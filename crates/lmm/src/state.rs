@@ -14,7 +14,9 @@ use glam::Vec3;
 use log::{error, warn};
 
 use crate::{
-    decompressed::DecompressedPose, model::LearnedMotionModel, node::LearnedMotionMatchingNode,
+    decompressed::DecompressedPose,
+    model::{Networks, TrainedModel},
+    node::LearnedMotionMatchingNode,
 };
 
 const MAX_SUBSTEPS: usize = 8;
@@ -55,7 +57,8 @@ impl Step {
 }
 
 pub(crate) struct Sources<'a> {
-    pub(crate) model: &'a LearnedMotionModel,
+    pub(crate) model: &'a TrainedModel,
+    pub(crate) networks: Networks<'a>,
     pub(crate) skeleton: &'a Skeleton,
     pub(crate) player_skeleton: &'a Skeleton,
 }
@@ -64,7 +67,7 @@ impl Sources<'_> {
     fn decompress(&self, features: &[f32], latent: &[f32]) -> anyhow::Result<DecompressedPose> {
         let rest = &self.skeleton.rest_pose;
         let mut values = vec![0.0; DecompressedPose::len_for(rest.len())];
-        self.model.decompress(features, latent, &mut values)?;
+        self.networks.decompress(features, latent, &mut values)?;
         DecompressedPose::read(&values, rest)
             .ok_or_else(|| anyhow::anyhow!("the decompressed pose is not the skeleton's length"))
     }
@@ -78,42 +81,6 @@ enum Stop {
 impl Stop {
     fn restart(error: anyhow::Error) -> Self {
         Self::Restart(format!("{error:#}"))
-    }
-}
-
-struct Normalisation<'a> {
-    offset: &'a [f32],
-    divisors: &'a [f32],
-}
-
-impl<'a> Normalisation<'a> {
-    fn of(model: &'a LearnedMotionModel) -> Option<Self> {
-        Some(Self {
-            offset: model.offset()?,
-            divisors: model.divisors()?,
-        })
-    }
-
-    fn normalised(&self, index: usize, raw: f32) -> f32 {
-        match (self.offset.get(index), self.divisors.get(index)) {
-            (Some(offset), Some(divisor)) if divisor.is_finite() => (raw - offset) / divisor,
-            _ => 0.0,
-        }
-    }
-
-    fn raw(&self, normalised: &[f32]) -> Vec<f32> {
-        normalised
-            .iter()
-            .zip(self.offset)
-            .zip(self.divisors)
-            .map(|((value, offset), divisor)| {
-                if divisor.is_finite() {
-                    value * divisor + offset
-                } else {
-                    *offset
-                }
-            })
-            .collect()
     }
 }
 
@@ -302,9 +269,10 @@ impl LearnedMotionMatchingState {
 
     fn prepare(&mut self, sources: &Sources) -> Result<(), String> {
         let model = sources.model;
-        let bone_count = model
-            .bone_count()
-            .ok_or("the model was not loaded, so its networks are not built")?;
+        let bone_count = sources
+            .networks
+            .check(model)
+            .map_err(|error| format!("{error:#}"))?;
         if sources.skeleton.bone_count() != bone_count {
             return Err(format!(
                 "the model's networks are for {bone_count} bones and its skeleton has {}",
@@ -313,10 +281,7 @@ impl LearnedMotionMatchingState {
         }
         let bones = BoneMap::new(sources.skeleton, sources.player_skeleton)
             .ok_or("no bone of the model's skeleton is in the player's skeleton")?;
-        if !model.can_build_queries() {
-            return Err("a feature channel of the model is not live, so it builds no query".into());
-        }
-        let channels = model.live_channels().unwrap_or_default();
+        let channels = model.live_channels().map_err(|error| error.to_string())?;
         self.query = Some(FeatureQuery::from_channels(
             channels
                 .into_iter()
@@ -333,7 +298,7 @@ impl LearnedMotionMatchingState {
     fn start(&mut self, step: Step, sources: &Sources) -> Result<(), String> {
         self.initialised = false;
         self.prepare(sources)?;
-        let start = sources.model.start().ok_or("the model is not trained")?;
+        let start = &sources.model.start;
         let candidate = Candidate {
             features: start.features.clone(),
             latent: start.latent.clone(),
@@ -392,8 +357,8 @@ impl LearnedMotionMatchingState {
 
     fn check_widths(&self, sources: &Sources) -> Result<(), Stop> {
         let model = sources.model;
-        let same = model.feature_dims() == Some(self.features.len())
-            && model.latent_dims() == Some(self.latent.len())
+        let same = model.feature_dims() == self.features.len()
+            && model.latent_dims() == self.latent.len()
             && sources.skeleton.bone_count() == self.pose.len();
         if same {
             Ok(())
@@ -405,18 +370,18 @@ impl LearnedMotionMatchingState {
     }
 
     fn advance(&mut self, step: Step, sources: &Sources) -> Result<(), Stop> {
-        let model = sources.model;
         let played = step.played();
         if played <= 0.0 {
             return Ok(());
         }
-        let frames = played * model.rate().unwrap_or(0.0);
+        let frames = played * sources.model.rate;
         let substeps = (frames.ceil() as usize).clamp(1, MAX_SUBSTEPS);
         let substep = played / substeps as f32;
         let features = self.features.len();
         let mut rates = vec![0.0; features + self.latent.len()];
         for _ in 0..substeps {
-            model
+            sources
+                .networks
                 .step(&self.features, &self.latent, &mut rates)
                 .map_err(Stop::restart)?;
             let (feature_rates, latent_rates) = rates.split_at(features);
@@ -448,8 +413,7 @@ impl LearnedMotionMatchingState {
         sources: &Sources,
     ) -> Result<Option<Query>, Stop> {
         let model = sources.model;
-        let untrained = || Stop::Fail("the model is not trained".into());
-        let normalisation = Normalisation::of(model).ok_or_else(untrained)?;
+        let normalisation = &model.normalisation;
         let mut normalised = self.features.clone();
         let mut raw = normalisation.raw(&normalised);
         let Some(trajectory) = trajectory else {
@@ -460,7 +424,6 @@ impl LearnedMotionMatchingState {
                 trajectory: Vec::new(),
             }));
         };
-        let settings = model.trajectory().ok_or_else(untrained)?;
         let channels = self
             .query
             .as_ref()
@@ -471,7 +434,7 @@ impl LearnedMotionMatchingState {
         let mut extracted = vec![0.0; normalised.len()];
         match channels.write_trajectory(
             sources.skeleton,
-            settings,
+            &model.trajectory,
             &simulation,
             &samples,
             &mut extracted,
@@ -514,7 +477,7 @@ impl LearnedMotionMatchingState {
         let features = self.features.len();
         let mut projected = vec![0.0; features + self.latent.len()];
         sources
-            .model
+            .networks
             .project(&query.normalised, &mut projected)
             .map_err(Stop::restart)?;
         let latent = projected.split_off(features);
@@ -527,9 +490,7 @@ impl LearnedMotionMatchingState {
             || from_query < squared_distance(&self.features, &query.normalised);
         let moved = squared_distance(&candidate.features, &self.features);
         let jumps = nearer && moved > node.same_state_tolerance;
-        let projected = Normalisation::of(sources.model)
-            .map(|normalisation| normalisation.raw(&candidate.features))
-            .unwrap_or_default();
+        let projected = sources.model.normalisation.raw(&candidate.features);
         self.last_projection = Some(LastProjection {
             query: query.raw,
             projected,

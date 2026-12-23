@@ -11,7 +11,7 @@ use concerto_editor::{
     inspected_asset::{InspectedAssetEditor, InspectedAssetSystems},
 };
 use concerto_foundation::assets::{Asset, asset_server::AssetServer, handle::AssetHandle};
-use concerto_lmm::{LearnedMotionModel, TrainingSettings};
+use concerto_lmm::{LearnedMotionModel, ModelTraining, TrainingSettings};
 use concerto_mcp::{AppMcpExt, McpTool, Needs};
 use concerto_motion_matching::MotionDatabase;
 
@@ -24,9 +24,9 @@ use block::{
 
 /// Opens a [`LearnedMotionModel`] in the generic form tab, with a Training block above the form.
 ///
-/// The form edits the model's `database` and `training`. A save writes them with the trained
-/// part the model's file holds at that moment, so a training that rewrote the file while the tab
-/// was open is never undone by the tab.
+/// The form edits the `database` and `settings` of the model's [`ModelTraining`]. A save writes
+/// them with what else the model's file holds at that moment, so a training that rewrote the file
+/// while the tab was open is never undone by the tab. It fails when the file cannot be read back.
 #[derive(Default)]
 pub struct LearnedMotionModelEditor;
 
@@ -57,7 +57,7 @@ pub fn install(app: &mut App) {
             server.name_asset::<MotionDatabase>();
         }
     }
-    app.register_type::<LearnedMotionModel>()
+    app.register_type::<ModelTraining>()
         .register_type::<TrainingSettings>()
         .register_type::<AssetHandle<MotionDatabase>>()
         .register_asset_icon(LearnedMotionModel::name(), glyph::LIGHTBULB);

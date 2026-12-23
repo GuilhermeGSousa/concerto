@@ -8,6 +8,7 @@ use concerto_ecs::Res;
 use concerto_foundation::assets::{asset_store::AssetStore, handle::AssetHandle};
 use concerto_mesh::Skeleton;
 use concerto_motion_matching::SearchSettings;
+use concerto_neural::Network;
 use concerto_reflect::{Reflect, ReflectDefault};
 use uuid::Uuid;
 
@@ -22,12 +23,12 @@ use crate::{
 /// [`MotionMatchingNode`](concerto_motion_matching::MotionMatchingNode) would: it reads the same
 /// published [`MotionMatchingTrajectory`](concerto_motion_matching::MotionMatchingTrajectory)
 /// and gives a pose and root motion, and the fields the two share mean the same. It loads the
-/// model and the model's skeleton, and never the database or its clips.
+/// model, its networks and its skeleton, and never the database or its clips.
 ///
 /// The node keeps the model's features and latent for its player. Each update the Stepper
 /// advances them, a search that is due projects a query built from them and the trajectory, and
-/// the Decompressor turns them into the pose. While the model or its skeleton is missing, or the
-/// model is untrained, the node holds the pose it has, the rest pose at first, and moves the
+/// the Decompressor turns them into the pose. While the model, one of its networks or its skeleton is
+/// missing, or the model is untrained, the node holds the pose it has, the rest pose at first, and moves the
 /// root by nothing.
 ///
 /// It fires no clip events, has no
@@ -140,6 +141,7 @@ impl AnimationNode for LearnedMotionMatchingNode {
     type CreateInput = ();
     type UpdateInput = (
         Res<'static, AssetStore<LearnedMotionModel>>,
+        Res<'static, AssetStore<Network>>,
         Res<'static, AssetStore<Skeleton>>,
     );
     type EvaluateInput = ();
@@ -157,8 +159,9 @@ impl AnimationNode for LearnedMotionMatchingNode {
         &self,
         state: &mut LearnedMotionMatchingState,
         delta_time: f32,
-        (models, skeletons): &(
+        (models, networks, skeletons): &(
             Res<AssetStore<LearnedMotionModel>>,
+            Res<AssetStore<Network>>,
             Res<AssetStore<Skeleton>>,
         ),
         context: &mut AnimationGraphContext<'_>,
@@ -166,11 +169,14 @@ impl AnimationNode for LearnedMotionMatchingNode {
         let Some(model) = models.get(&self.model) else {
             return state.wait();
         };
-        if !model.is_trained() {
+        let Some(model) = model.trained() else {
             return state.wait_untrained();
-        }
-        let skeleton = model.skeleton().and_then(|handle| skeletons.get(handle));
-        let (Some(skeleton), Some(player_skeleton)) = (skeleton, context.skeleton()) else {
+        };
+        let (Some(networks), Some(skeleton), Some(player_skeleton)) = (
+            model.networks(networks),
+            skeletons.get(&model.skeleton),
+            context.skeleton(),
+        ) else {
             return state.wait();
         };
         let step = Step {
@@ -181,6 +187,7 @@ impl AnimationNode for LearnedMotionMatchingNode {
         };
         let sources = Sources {
             model,
+            networks,
             skeleton,
             player_skeleton,
         };
@@ -205,6 +212,7 @@ impl AnimationNode for LearnedMotionMatchingNode {
         state: &mut LearnedMotionMatchingState,
         _: &(
             Res<AssetStore<LearnedMotionModel>>,
+            Res<AssetStore<Network>>,
             Res<AssetStore<Skeleton>>,
         ),
         _context: &AnimationGraphContext<'_>,

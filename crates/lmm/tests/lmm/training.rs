@@ -1,8 +1,9 @@
 use concerto_animation::{inertialization::PoseVelocity, pose::Pose};
 use concerto_lmm::{
     training::{export_training, import_training, ExportOptions},
-    Freshness, TRAINING_VERSION,
+    Freshness, LearnedMotionModel, TRAINING_VERSION,
 };
+use concerto_neural::Network;
 use glam::{Quat, Vec3};
 use serde_json::json;
 
@@ -17,6 +18,7 @@ const LAST: usize = FRAMES - 1;
 const STEPPER_RATE: [f32; 5] = [0.25, -0.5, 1.0, 2.0, -1.0];
 const DRIFT_SECONDS: f32 = 0.2;
 const DRIFT_FRAMES: usize = 6;
+const NETWORKS: [&str; 3] = ["decompressor", "stepper", "projector"];
 const NEAR: f32 = 1e-4;
 
 fn assert_near(actual: &[f32], expected: &[f32], what: &str) {
@@ -37,19 +39,24 @@ fn indented(lines: Vec<String>) -> Vec<String> {
     lines.into_iter().map(|line| format!("  {line}")).collect()
 }
 
+fn assert_networks_changed(project: &Project) {
+    let Freshness::NetworksChanged { reason } = project.freshness() else {
+        panic!(
+            "a model whose stepper is not the one trained is {:?}",
+            project.freshness()
+        );
+    };
+    assert!(reason.contains("stepper"), "{reason}");
+}
+
 #[test]
 fn a_model_is_exported_imported_and_fresh_until_its_database_or_its_clips_change() {
     let mut project = Project::new();
-    let root = project.content_root();
     let server = project.server();
     let types = project.types();
     let out = project.root().join("training");
 
-    let untrained = project.model();
-    assert_eq!(
-        untrained.freshness(&root, &project.registry),
-        Freshness::Untrained
-    );
+    assert_eq!(project.freshness(), Freshness::Untrained);
 
     let elsewhere = ExportOptions {
         model: Some("content/elsewhere.gasset".to_owned()),
@@ -153,12 +160,21 @@ fn a_model_is_exported_imported_and_fresh_until_its_database_or_its_clips_change
     files.write_trained(&networks(), &latent);
     let imported = import_training(&server, &types.read(), &out).unwrap();
 
+    assert_eq!(
+        project.freshness(),
+        Freshness::Fresh,
+        "a registry read before the import finds the networks it wrote"
+    );
     let model = project.model();
-    assert_eq!(model.freshness(&root, &project.registry), Freshness::Fresh);
-    let start = model.start().unwrap();
+    let trained = model.trained().unwrap();
+    for network in NETWORKS {
+        assert!(project.network_file(network).is_file(), "{network}");
+    }
+    let start = &trained.start;
     assert_near(&start.features, &features(0), "the start features");
     assert_eq!(start.latent, [0.0, 0.0]);
-    let report = model.report().unwrap();
+    let training = project.training();
+    let report = training.result().unwrap().report();
     let mut lines = vec![format!("trained {MODEL_ADDRESS}")];
     lines.extend(indented(report.lines()));
     assert_eq!(imported.lines(), lines);
@@ -230,6 +246,61 @@ fn a_model_is_exported_imported_and_fresh_until_its_database_or_its_clips_change
     };
     let exported = export_training(&server, &types.read(), &out, &forced).unwrap();
     assert!(exported.lines()[0].starts_with("exported "));
+
+    let copy = "content/locomotion-copy.gasset";
+    project.save(&LearnedMotionModel::trained_from(trained.clone()), copy);
+    let server = project.server();
+    TrainingDirectory::read(directory.clone()).write_trained(&networks(), &latent);
+    let imported = import_training(&server, &types.read(), &out).unwrap();
+    let last = imported.lines().pop().unwrap();
+    assert!(
+        last.starts_with(&format!("warning: {copy}: ")),
+        "an import names a copy that plays the networks it replaced: {last}"
+    );
+    assert_eq!(
+        project.model().trained().unwrap().networks,
+        trained.networks,
+        "a second import keeps the ids of the networks"
+    );
+    assert_eq!(project.freshness(), Freshness::Fresh);
+
+    let stepper = project.network_file("stepper");
+    let trained_stepper = std::fs::read(&stepper).unwrap();
+    let other = Network::from_onnx(nan_stepper_networks().stepper.to_vec()).unwrap();
+    project.save(&other, "content/locomotion-learned.stepper.gasset");
+    assert_networks_changed(&project);
+    let unforced = ExportOptions {
+        model: Some(MODEL_ADDRESS.to_owned()),
+        ..ExportOptions::default()
+    };
+    let exported = export_training(&server, &types.read(), &out, &unforced).unwrap();
+    assert!(exported.lines()[0].starts_with("exported "), "{exported}");
+    std::fs::remove_file(&stepper).unwrap();
+    assert_networks_changed(&project);
+
+    project.save(&skeleton(), "content/locomotion-learned.stepper.gasset");
+    let files = || {
+        let networks = NETWORKS.map(|network| project.network_file(network));
+        networks
+            .into_iter()
+            .chain([project.model_file()])
+            .map(|file| std::fs::read(file).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let before = files();
+    TrainingDirectory::read(directory.clone()).write_trained(&networks(), &latent);
+    let refused = import_training(&server, &types.read(), &out).unwrap();
+    assert!(
+        refused.lines()[0].starts_with(&format!("failed {MODEL_ADDRESS}: "))
+            && refused.lines()[0].contains("stepper"),
+        "{refused}"
+    );
+    assert!(
+        files() == before,
+        "an import that would replace a skeleton writes nothing"
+    );
+    std::fs::write(&stepper, trained_stepper).unwrap();
+
     let before = std::fs::read(project.model_file()).unwrap();
     TrainingDirectory::read(directory.clone()).write_trained(&wrong_width_networks(), &latent);
     let refused = import_training(&server, &types.read(), &out).unwrap();
@@ -255,19 +326,22 @@ fn a_model_is_exported_imported_and_fresh_until_its_database_or_its_clips_change
     assert_eq!(std::fs::read(project.model_file()).unwrap(), before);
 
     project.save_database(2.0);
-    assert_eq!(model.freshness(&root, &project.registry), Freshness::Stale);
+    assert_eq!(project.freshness(), Freshness::Stale);
 
     project.registry.remove(project.clip);
-    let Freshness::SourceMissing { reason } = model.freshness(&root, &project.registry) else {
+    let Freshness::SourceMissing { reason } = project.freshness() else {
         panic!("a model whose clip is not in the registry has no source");
     };
     assert!(
         reason.contains("clip") && reason.contains(&project.clip.simple_hex()),
         "{reason}"
     );
+    project.save(&LearnedMotionModel::default(), MODEL_ADDRESS);
     assert_eq!(
-        untrained.freshness(&root, &project.registry),
-        Freshness::Untrained
+        project.freshness(),
+        Freshness::Untrained,
+        "whatever its source"
     );
-    assert!(untrained.training_key(&root, &project.registry).is_err());
+    let skipped = export_training(&project.server(), &types.read(), &out, &unforced).unwrap();
+    assert!(skipped.lines()[0].starts_with("skipped "), "{skipped}");
 }

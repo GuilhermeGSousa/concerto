@@ -6,14 +6,15 @@ use std::{
 
 use anyhow::{ensure, Context};
 use concerto_animation::inertialization::PoseVelocity;
+use concerto_asset_format::Tagged;
+use concerto_foundation::assets::{handle::AssetHandle, AssetId};
 use concerto_mesh::{JointPose, Skeleton};
+use concerto_motion_matching::{FeatureChannelData, TrajectorySettings};
+use concerto_neural::Network;
 use glam::{Quat, Vec3};
 use serde::{Deserialize, Serialize};
 
-use crate::{
-    key::TRAINING_VERSION,
-    model::{OnnxNetworks, TrainedSource, TrainingSettings},
-};
+use crate::{definition::TrainingSettings, key::TRAINING_VERSION, model::Networks};
 
 pub(crate) const MARKER: &str = ".concerto-training";
 const MANIFEST: &str = "manifest.json";
@@ -31,6 +32,34 @@ fn floats(bytes: &[u8]) -> Vec<f32> {
         .iter()
         .map(|bytes| f32::from_le_bytes(*bytes))
         .collect()
+}
+
+#[derive(Clone, Debug, PartialEq, Tagged)]
+pub(crate) struct TrainedSource {
+    pub(crate) model: AssetId,
+    pub(crate) key: u64,
+    pub(crate) skeleton: AssetHandle<Skeleton>,
+    pub(crate) channels: Vec<FeatureChannelData>,
+    pub(crate) trajectory: TrajectorySettings,
+    pub(crate) rate: f32,
+    pub(crate) offset: Vec<f32>,
+    pub(crate) divisors: Vec<f32>,
+}
+
+pub(crate) struct TrainedNetworks {
+    pub(crate) decompressor: Network,
+    pub(crate) stepper: Network,
+    pub(crate) projector: Network,
+}
+
+impl TrainedNetworks {
+    pub(crate) fn as_networks(&self) -> Networks<'_> {
+        Networks {
+            decompressor: &self.decompressor,
+            stepper: &self.stepper,
+            projector: &self.projector,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -369,12 +398,17 @@ impl ModelDirectory {
         self.write(SOURCE, &bytes)
     }
 
-    pub(crate) fn networks(&self) -> anyhow::Result<OnnxNetworks> {
-        Ok(OnnxNetworks {
-            decompressor: self.read(DECOMPRESSOR)?,
-            stepper: self.read(STEPPER)?,
-            projector: self.read(PROJECTOR)?,
+    pub(crate) fn networks(&self) -> anyhow::Result<TrainedNetworks> {
+        Ok(TrainedNetworks {
+            decompressor: self.network(DECOMPRESSOR)?,
+            stepper: self.network(STEPPER)?,
+            projector: self.network(PROJECTOR)?,
         })
+    }
+
+    fn network(&self, name: &str) -> anyhow::Result<Network> {
+        Network::from_onnx(self.read(name)?)
+            .with_context(|| format!("'{}' cannot be built", self.path.join(name).display()))
     }
 
     pub(crate) fn latent(&self, manifest: &Manifest) -> anyhow::Result<Latent> {

@@ -19,6 +19,7 @@ run = [
     "dep:concerto-lmm",
     "dep:concerto-mesh",
     "dep:concerto-motion-matching",
+    "dep:concerto-neural",
     "dep:concerto-physics",
     "dep:concerto-ragdoll",
     "dep:glam",
@@ -46,6 +47,7 @@ concerto-foundation = { workspace = true, optional = true }
 concerto-lmm = { workspace = true, optional = true }
 concerto-mesh = { workspace = true, optional = true }
 concerto-motion-matching = { workspace = true, optional = true }
+concerto-neural = { workspace = true, optional = true }
 concerto-physics = { workspace = true, optional = true }
 concerto-ragdoll = { workspace = true, optional = true, features = ["test-support"] }
 concerto-render = { workspace = true, optional = true }

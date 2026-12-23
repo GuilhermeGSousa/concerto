@@ -4,16 +4,15 @@ use anyhow::Context;
 use concerto_ecs::{Component, Entity, Query, Res, command::CommandQueue};
 use concerto_editor::project::ProjectState;
 use concerto_foundation::assets::{
-    Asset, AssetId, ContentAssetRoot,
-    content::decode_content_asset,
+    Asset, AssetId,
     registry::{AssetEntry, AssetRegistry},
 };
-use concerto_lmm::LearnedMotionModel;
+use concerto_lmm::{Freshness, LearnedMotionModel, ModelTraining};
 use concerto_mcp::{PendingCall, ToolCalls, ToolError};
 use schemars::JsonSchema;
 use serde::Deserialize;
 
-/// Reads a LearnedMotionModel's training status from its file, whether or not a tab has it open: its address and kind, then the lines of the tab's Training block. `Source:` names the database it is trained from, the next line is Fresh, Stale, Not trained or Source missing with the reason, a `Run:` line gives the command that trains it when it is untrained or stale, and a trained model ends with its pose error, step drift and projection error.
+/// Reads a LearnedMotionModel's training status from its file, whether or not a tab has it open: its address and kind, then the lines of the tab's Training block. `Source:` names the database it is trained from, the next line is Fresh, Stale, Not trained, or Source missing or Networks changed with the reason, a `Run:` line gives the command that trains it when a training would change it, and a trained model ends with its pose error, step drift and projection error.
 #[derive(Deserialize, JsonSchema)]
 pub struct LearnedModelStatus {
     /// The LearnedMotionModel, by address or id, as list_assets shows it.
@@ -24,13 +23,12 @@ pub struct LearnedModelStatus {
 /// `project_root`.
 ///
 /// In order: `Source: <address>` of the database the model is trained from, or `Source: none`;
-/// the model's [freshness](concerto_lmm::Freshness::line); `Run: cargo
-/// concerto train <project_root>` when it
-/// [needs training](concerto_lmm::Freshness::needs_training); then the
+/// the model's [freshness](Freshness::line); `Run: cargo concerto train <project_root>` when it
+/// [needs training](Freshness::needs_training); then the
 /// [report's lines](concerto_lmm::TrainingReport::lines) once it is trained.
 ///
-/// It reads and hashes the files of the database, its skeleton and its clips, so call it off the
-/// frame where it can be.
+/// It reads and hashes the files of the database, its skeleton, its clips and the model's
+/// networks, so call it off the frame where it can be.
 ///
 /// # Errors
 ///
@@ -41,13 +39,10 @@ pub fn training_lines(
     registry: &AssetRegistry,
     model: &AssetEntry,
 ) -> anyhow::Result<Vec<String>> {
-    let location = model.location();
-    let bytes = model
-        .read_record(project_root)
-        .with_context(|| format!("Cannot read {location}"))?;
-    let (_, value) = decode_content_asset::<LearnedMotionModel>(&bytes)
-        .with_context(|| format!("Cannot decode {location}"))?;
-    let database = value.database.id();
+    let unreadable = || format!("Cannot read {}", model.location());
+    let training = ModelTraining::read(project_root, model).with_context(unreadable)?;
+    let freshness = Freshness::of(project_root, registry, model).with_context(unreadable)?;
+    let database = training.database.id();
     let source = if database.is_nil() {
         "none".to_owned()
     } else {
@@ -55,10 +50,6 @@ pub fn training_lines(
             .get(database)
             .map_or_else(|| database.simple_hex(), AssetEntry::location)
     };
-    let freshness = value.freshness(
-        &ContentAssetRoot::Directory(project_root.to_path_buf()),
-        registry,
-    );
     let mut lines = vec![format!("Source: {source}"), freshness.line()];
     if freshness.needs_training() {
         lines.push(format!(
@@ -66,12 +57,12 @@ pub fn training_lines(
             project_root.display()
         ));
     }
-    lines.extend(
-        value
-            .report()
-            .map(|report| report.lines())
-            .unwrap_or_default(),
-    );
+    if let Some(result) = training
+        .result()
+        .filter(|_| freshness != Freshness::Untrained)
+    {
+        lines.extend(result.report().lines());
+    }
     Ok(lines)
 }
 

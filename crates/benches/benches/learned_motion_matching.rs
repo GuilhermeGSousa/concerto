@@ -38,13 +38,14 @@ use concerto_foundation::{
     transform::Transform,
 };
 use concerto_lmm::{
-    ErrorStats, LearnedMotionMatchingNode, LearnedMotionMatchingPlugin, LearnedMotionMatchingState,
-    LearnedMotionModel, OnnxNetworks, StartState, TrainedModel, TrainedSource, TrainingReport,
+    LearnedMotionMatchingNode, LearnedMotionMatchingPlugin, LearnedMotionMatchingState,
+    LearnedMotionModel, ModelNetworks, Normalisation, StartState, TrainedModel,
 };
 use concerto_mesh::{skeleton::SkeletonComponent, JointPose, Skeleton};
 use concerto_motion_matching::{
     reference_channels, MotionMatchingTrajectory, TrajectorySample, TrajectorySettings,
 };
+use concerto_neural::Network;
 
 const BONES: usize = 65;
 const FEATURES: usize = 27;
@@ -219,31 +220,31 @@ impl Layers {
     }
 }
 
-fn networks() -> OnnxNetworks {
+fn networks(server: &AssetServer) -> ModelNetworks {
     let mut noise = Noise::new(7);
+    let mut network = |layers: Layers| {
+        server.add(Network::from_onnx(layers.onnx(&mut noise)).expect("the network builds"))
+    };
     let state = FEATURES + LATENT;
-    OnnxNetworks {
-        decompressor: Layers {
+    ModelNetworks {
+        decompressor: network(Layers {
             input: state,
             hidden: DECOMPRESSOR_LAYERS,
             output: POSE,
             output_scale: 1.0,
-        }
-        .onnx(&mut noise),
-        stepper: Layers {
+        }),
+        stepper: network(Layers {
             input: state,
             hidden: STEPPER_LAYERS,
             output: state,
             output_scale: RATE_SCALE,
-        }
-        .onnx(&mut noise),
-        projector: Layers {
+        }),
+        projector: network(Layers {
             input: FEATURES,
             hidden: PROJECTOR_LAYERS,
             output: state,
             output_scale: 1.0,
-        }
-        .onnx(&mut noise),
+        }),
     }
 }
 
@@ -277,36 +278,22 @@ fn skeleton() -> Skeleton {
     .unwrap()
 }
 
-fn trained(skeleton: AssetHandle<Skeleton>) -> TrainedModel {
-    let none = ErrorStats {
-        mean: 0.0,
-        p99: 0.0,
-        max: 0.0,
-    };
-    TrainedModel::new(
-        TrainedSource {
-            model: AssetId::nil(),
-            key: 0,
-            skeleton,
-            channels: reference_channels(),
-            trajectory: TrajectorySettings::default(),
-            rate: RATE,
+fn trained(server: &AssetServer, skeleton: AssetHandle<Skeleton>) -> TrainedModel {
+    TrainedModel {
+        networks: networks(server),
+        skeleton,
+        channels: reference_channels(),
+        trajectory: TrajectorySettings::default(),
+        rate: RATE,
+        normalisation: Normalisation {
             offset: vec![0.0; FEATURES],
             divisors: vec![1.0; FEATURES],
         },
-        StartState {
+        start: StartState {
             features: vec![0.0; FEATURES],
             latent: vec![0.0; LATENT],
         },
-        networks(),
-        TrainingReport {
-            frames: 0,
-            pose_error: none,
-            worst_bone: "Hips".into(),
-            step_drift: none,
-            projection_error: none,
-        },
-    )
+    }
 }
 
 fn walking() -> MotionMatchingTrajectory {
@@ -341,8 +328,10 @@ impl Character {
         world.insert_resource(compiled);
         let server = app.get_resource::<AssetServer>().unwrap().clone();
         let skeleton = server.add(skeleton());
-        let model =
-            server.add(LearnedMotionModel::default().with_trained(trained(skeleton.clone())));
+        let model = server.add(LearnedMotionModel::trained_from(trained(
+            &server,
+            skeleton.clone(),
+        )));
         let node = LearnedMotionMatchingNode::new(model)
             .with_search_period(search_period)
             .with_same_state_tolerance(0.0);

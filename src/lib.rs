@@ -608,12 +608,15 @@ mod cook_tests {
             graph::{AnimationGraph, AnimationNodeData},
         };
         use concerto_ecs::reflect::AppTypeRegistry;
-        use concerto_foundation::assets::{content::decode_content_asset, handle::AssetHandle};
-        use concerto_lmm::{
-            ErrorStats, LearnedMotionMatchingNode, LearnedMotionModel, OnnxNetworks, StartState,
-            TrainedModel, TrainedSource, TrainingReport,
+        use concerto_foundation::assets::{
+            content::{decode_content_asset, save_content_asset_with_uncooked, ContentAssetHeader},
+            handle::AssetHandle,
         };
-        use concerto_mesh::{JointName, JointPose, Skeleton};
+        use concerto_lmm::{
+            LearnedMotionMatchingNode, LearnedMotionModel, ModelNetworks, ModelTraining,
+            Normalisation, StartState, TrainedModel,
+        };
+        use concerto_mesh::{JointPose, Skeleton};
         use concerto_motion_matching::{
             FeatureChannelData, JointAxis, MotionDatabase, MotionEntry, SimulationBoneSettings,
             SimulationFacing, TrajectoryPositions, TrajectorySettings,
@@ -681,42 +684,23 @@ mod cook_tests {
             &mut registry,
         )
         .unwrap();
-        let unmeasured = ErrorStats {
-            mean: 0.0,
-            p99: 0.0,
-            max: 0.0,
-        };
-        let trained_from_another_key = TrainedModel::new(
-            TrainedSource {
-                model: AssetId::nil(),
-                key: 0,
+        let model = save_content_asset_with_uncooked(
+            &LearnedMotionModel::trained_from(TrainedModel {
+                networks: ModelNetworks::default(),
                 skeleton: AssetHandle::weak(skeleton),
                 channels,
                 trajectory: TrajectorySettings::default(),
                 rate: 30.0,
-                offset: Vec::new(),
-                divisors: Vec::new(),
-            },
-            StartState {
-                features: Vec::new(),
-                latent: Vec::new(),
-            },
-            OnnxNetworks {
-                decompressor: Vec::new(),
-                stepper: Vec::new(),
-                projector: Vec::new(),
-            },
-            TrainingReport {
-                frames: 0,
-                pose_error: unmeasured,
-                worst_bone: JointName::default(),
-                step_drift: unmeasured,
-                projection_error: unmeasured,
-            },
-        );
-        let model = save_content_asset_into(
-            &LearnedMotionModel::new(AssetHandle::weak(database))
-                .with_trained(trained_from_another_key),
+                normalisation: Normalisation {
+                    offset: Vec::new(),
+                    divisors: Vec::new(),
+                },
+                start: StartState {
+                    features: Vec::new(),
+                    latent: Vec::new(),
+                },
+            }),
+            &ModelTraining::new(AssetHandle::weak(database)),
             dir.path(),
             MODEL,
             &mut registry,
@@ -763,6 +747,16 @@ mod cook_tests {
             warning.message.contains(DATABASE) && warning.message.contains("cargo concerto train"),
             "{}",
             warning.message
+        );
+        let has_section = |root: &std::path::Path| {
+            ContentAssetHeader::read_file(&root.join(MODEL))
+                .unwrap()
+                .has_uncooked()
+        };
+        assert!(has_section(dir.path()));
+        assert!(
+            !has_section(&dir.path().join("cooked")),
+            "a cooked model leaves out what it was trained from"
         );
     }
 }

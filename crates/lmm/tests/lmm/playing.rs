@@ -6,7 +6,7 @@ use concerto_motion_matching::{MotionMatchingTrajectory, TrajectorySample};
 use concerto_name::name;
 use glam::{Quat, Vec3};
 
-use crate::fixture::{networks, trained, Stage, CHILD};
+use crate::fixture::{networks, Stage, CHILD};
 
 const FRAME: Duration = Duration::from_millis(50);
 const PLAY_RATE: f32 = 2.0;
@@ -56,9 +56,8 @@ fn towards(normalised: [f32; 2]) -> MotionMatchingTrajectory {
 #[test]
 fn a_node_plays_its_model_from_the_start_steps_it_and_jumps_to_what_the_projector_finds() {
     let mut stage = Stage::new();
-    let model = stage.add(
-        LearnedMotionModel::default().with_trained(trained(stage.skeleton.clone(), networks())),
-    );
+    let trained = stage.trained(networks());
+    let model = stage.add(LearnedMotionModel::trained_from(trained));
     let node = LearnedMotionMatchingNode::new(model)
         .with_search_period(0.02)
         .with_play_rate(PLAY_RATE)
@@ -224,9 +223,8 @@ fn a_node_plays_its_model_from_the_start_steps_it_and_jumps_to_what_the_projecto
 
 fn jumped_after(frames: &[Duration]) -> Vec3 {
     let mut stage = Stage::new();
-    let model = stage.add(
-        LearnedMotionModel::default().with_trained(trained(stage.skeleton.clone(), networks())),
-    );
+    let trained = stage.trained(networks());
+    let model = stage.add(LearnedMotionModel::trained_from(trained));
     let node = LearnedMotionMatchingNode::new(model).with_search_period(0.02);
     let character = stage.play(node, stage.skeleton.clone());
     for frame in frames {

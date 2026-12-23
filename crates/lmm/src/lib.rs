@@ -1,11 +1,14 @@
 //! Learned motion matching: networks trained from a motion database that play its motion without it.
 
 mod decompressed;
-/// The training key of a model, and whether its trained part is still the one a training would
-/// produce; native only, since it reads the project's files.
+/// The definition a model is trained from and the result of its training, which its file keeps
+/// apart from what a game loads; native only.
+#[cfg(not(target_arch = "wasm32"))]
+pub mod definition;
+/// The training key of a model, and whether it still plays what a training would produce; native only, since it reads the project's files.
 #[cfg(not(target_arch = "wasm32"))]
 pub mod key;
-/// The model asset: its definition, its trained part and the networks built from it at load.
+/// The model asset: what a trained model plays.
 pub mod model;
 /// The animation node that plays a trained model.
 pub mod node;
@@ -19,11 +22,12 @@ pub mod state;
 pub mod training;
 
 #[cfg(not(target_arch = "wasm32"))]
-pub use key::{Freshness, TRAINING_VERSION};
-pub use model::{
-    ErrorStats, LearnedMotionModel, OnnxNetworks, StartState, TrainedModel, TrainedSource,
-    TrainingReport, TrainingSettings,
+pub use definition::{
+    ErrorStats, ModelTraining, NetworkHashes, TrainingReport, TrainingResult, TrainingSettings,
 };
+#[cfg(not(target_arch = "wasm32"))]
+pub use key::{Freshness, TRAINING_VERSION};
+pub use model::{LearnedMotionModel, ModelNetworks, Normalisation, StartState, TrainedModel};
 pub use node::LearnedMotionMatchingNode;
 pub use plugin::LearnedMotionMatchingPlugin;
 pub use state::{LastProjection, LearnedMotionMatchingState};

@@ -11,12 +11,13 @@ use concerto_motion_matching::MotionDatabase;
 use concerto_reflect::TypeRegistry;
 
 use super::{
-    files::{Dataset, FrameRow, FrameSpan, Manifest, ModelDirectory, MARKER},
+    files::{Dataset, FrameRow, FrameSpan, Manifest, ModelDirectory, TrainedSource, MARKER},
     Content, ExportOptions, ExportOutcome, ExportReport, ExportedDataset, ExportedModel,
 };
 use crate::{
-    key::TrainingSource,
-    model::{LearnedMotionModel, TrainedSource},
+    definition::TrainingSettings,
+    key::{Freshness, TrainingSource},
+    model::LearnedMotionModel,
 };
 
 const SCALE_TOLERANCE: f32 = 1.0e-4;
@@ -162,20 +163,21 @@ impl Exporter<'_> {
 
     fn prepare(&self, entry: &AssetEntry) -> anyhow::Result<Option<ModelExport>> {
         let content = self.content;
-        let model = content.model(entry)?;
-        let source = TrainingSource::read(&model, &content.root, &content.registry)?;
-        let key = source.key(&model.training)?;
-        let fresh = model.trained().is_some_and(|trained| trained.key() == key);
-        if fresh && !self.force {
+        let file = content.model(entry)?;
+        let settings = file.training.settings;
+        let source = TrainingSource::read(&file.training, &content.dir, &content.registry)?;
+        let key = source.key(&settings)?;
+        let freshness = file.freshness_for(key, &content.dir, &content.registry);
+        if freshness == Freshness::Fresh && !self.force {
             return Ok(None);
         }
-        self.derive(entry.id, &model, source, key).map(Some)
+        self.derive(entry.id, settings, source, key).map(Some)
     }
 
     fn derive(
         &self,
         id: AssetId,
-        model: &LearnedMotionModel,
+        settings: TrainingSettings,
         source: TrainingSource,
         key: u64,
     ) -> anyhow::Result<ModelExport> {
@@ -234,7 +236,7 @@ impl Exporter<'_> {
                         end: span.end,
                     })
                     .collect(),
-                model.training,
+                settings,
             ),
             source: TrainedSource {
                 model: id,

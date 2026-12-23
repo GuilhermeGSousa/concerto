@@ -2,11 +2,12 @@ use std::{fmt, path::PathBuf, sync::Arc};
 
 use anyhow::{bail, Context};
 use concerto_foundation::assets::{
-    asset_server::AssetServer, content::decode_content_asset, registry::AssetEntry,
-    registry::AssetRegistry, ContentAssetRoot,
+    asset_server::AssetServer,
+    registry::{AssetEntry, AssetRegistry},
+    ContentAssetRoot,
 };
 
-use crate::model::{LearnedMotionModel, TrainingReport};
+use crate::{definition::TrainingReport, key::ModelFile};
 
 mod cook;
 mod export;
@@ -39,11 +40,8 @@ impl Content {
         })
     }
 
-    fn model(&self, entry: &AssetEntry) -> anyhow::Result<LearnedMotionModel> {
-        let record = entry.read_record(&self.dir)?;
-        let (_, model) = decode_content_asset::<LearnedMotionModel>(&record)
-            .with_context(|| format!("malformed content asset '{}'", entry.location()))?;
-        Ok(model)
+    fn model<'a>(&self, entry: &'a AssetEntry) -> anyhow::Result<ModelFile<'a>> {
+        ModelFile::read(&self.dir, entry)
     }
 }
 
@@ -77,7 +75,7 @@ pub struct ExportedDataset {
 pub enum ExportOutcome {
     /// Its directory was written.
     Exported(ExportedDataset),
-    /// It was left out because its trained part is the one a training would produce now.
+    /// It was left out because it plays what a training would produce now.
     Fresh,
     /// It was left out because it cannot be trained.
     Skipped {
@@ -150,12 +148,23 @@ impl fmt::Display for ExportReport {
     }
 }
 
+/// What [`import_training`] wrote for one model.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ImportedTraining {
+    /// How far the trained networks are from the database.
+    pub report: TrainingReport,
+    /// The addresses of the other models that play the networks this import wrote, because each
+    /// is a copy of this model that was not trained itself.
+    pub played_by: Vec<String>,
+}
+
 /// What [`import_training`] did with one model directory.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ImportOutcome {
-    /// The model's file was rewritten with the trained part, measured as the report says.
-    Trained(TrainingReport),
-    /// The model's file was left as it was.
+    /// The model's networks and its file were written.
+    Trained(ImportedTraining),
+    /// The model's file and its networks were left as they were, unless the reason is that one of
+    /// them could not be written.
     Failed {
         /// Why, naming the file or the network at fault.
         reason: String,
@@ -178,14 +187,20 @@ impl ImportedModel {
     /// What the import prints for the model.
     ///
     /// `trained <address>` followed by the [`TrainingReport::lines`], each indented by two
-    /// spaces, or `failed <address>: <reason>`, with the directory's name in place of an address
-    /// that is not known.
+    /// spaces, and one `warning: <address>: ` line for each other model that plays its networks;
+    /// or `failed <address>: <reason>`, with the directory's name in place of an address that is
+    /// not known.
     pub fn lines(&self) -> Vec<String> {
         let address = self.address.as_deref().unwrap_or(&self.directory);
         match &self.outcome {
-            ImportOutcome::Trained(report) => std::iter::once(format!("trained {address}"))
-                .chain(report.lines().into_iter().map(|line| format!("  {line}")))
-                .collect(),
+            ImportOutcome::Trained(ImportedTraining { report, played_by }) => {
+                std::iter::once(format!("trained {address}"))
+                    .chain(report.lines().into_iter().map(|line| format!("  {line}")))
+                    .chain(played_by.iter().map(|other| {
+                        format!("warning: {other}: it plays the networks of {address}, which this training replaced; train it too")
+                    }))
+                    .collect()
+            }
             ImportOutcome::Failed { reason } => vec![format!("failed {address}: {reason}")],
         }
     }

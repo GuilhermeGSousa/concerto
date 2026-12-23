@@ -27,7 +27,9 @@ use concerto_foundation::{
     assets::{
         asset_server::AssetServer,
         asset_store::AssetStore,
-        content::{decode_content_asset, save_content_asset_into},
+        content::{
+            decode_content_asset, save_content_asset_into, save_content_asset_with_uncooked,
+        },
         derived::DerivedInputs,
         handle::AssetHandle,
         registry::AssetRegistry,
@@ -37,8 +39,8 @@ use concerto_foundation::{
     transform::Transform,
 };
 use concerto_lmm::{
-    ErrorStats, LearnedMotionMatchingNode, LearnedMotionMatchingPlugin, LearnedMotionMatchingState,
-    LearnedMotionModel, OnnxNetworks, StartState, TrainedModel, TrainedSource, TrainingReport,
+    Freshness, LearnedMotionMatchingNode, LearnedMotionMatchingPlugin, LearnedMotionMatchingState,
+    LearnedMotionModel, ModelNetworks, ModelTraining, Normalisation, StartState, TrainedModel,
 };
 use concerto_mesh::{skeleton::SkeletonComponent, JointPose, Skeleton};
 use concerto_motion_matching::{
@@ -47,13 +49,12 @@ use concerto_motion_matching::{
     TrajectorySettings,
 };
 use concerto_name::Name;
+use concerto_neural::Network;
 use glam::{Mat4, Quat, Vec3};
 use tempfile::TempDir;
 use uuid::Uuid;
 
-pub const FEATURES: usize = 5;
 pub const LATENT: usize = 2;
-pub const POSE: usize = 36;
 
 pub const CHILD: usize = 1;
 
@@ -150,71 +151,32 @@ pub fn walk_clip() -> AnimationClip {
     clip
 }
 
-pub fn networks() -> OnnxNetworks {
-    OnnxNetworks {
-        decompressor: include_bytes!("../fixtures/decompressor.onnx").to_vec(),
-        stepper: include_bytes!("../fixtures/stepper.onnx").to_vec(),
-        projector: include_bytes!("../fixtures/projector.onnx").to_vec(),
+pub struct OnnxFiles {
+    pub decompressor: &'static [u8],
+    pub stepper: &'static [u8],
+    pub projector: &'static [u8],
+}
+
+pub fn networks() -> OnnxFiles {
+    OnnxFiles {
+        decompressor: include_bytes!("../fixtures/decompressor.onnx"),
+        stepper: include_bytes!("../fixtures/stepper.onnx"),
+        projector: include_bytes!("../fixtures/projector.onnx"),
     }
 }
 
-pub fn wrong_width_networks() -> OnnxNetworks {
-    OnnxNetworks {
-        decompressor: include_bytes!("../fixtures/decompressor_wrong_width.onnx").to_vec(),
+pub fn wrong_width_networks() -> OnnxFiles {
+    OnnxFiles {
+        decompressor: include_bytes!("../fixtures/decompressor_wrong_width.onnx"),
         ..networks()
     }
 }
 
-pub fn nan_stepper_networks() -> OnnxNetworks {
-    OnnxNetworks {
-        stepper: include_bytes!("../fixtures/stepper_nan.onnx").to_vec(),
+pub fn nan_stepper_networks() -> OnnxFiles {
+    OnnxFiles {
+        stepper: include_bytes!("../fixtures/stepper_nan.onnx"),
         ..networks()
     }
-}
-
-pub fn trained(skeleton: AssetHandle<Skeleton>, networks: OnnxNetworks) -> TrainedModel {
-    trained_from(0, skeleton, networks)
-}
-
-pub fn trained_from(
-    key: u64,
-    skeleton: AssetHandle<Skeleton>,
-    networks: OnnxNetworks,
-) -> TrainedModel {
-    let source = TrainedSource {
-        model: AssetId::nil(),
-        key,
-        skeleton,
-        channels: channels(1.0),
-        trajectory: TrajectorySettings::default(),
-        rate: 60.0,
-        offset: vec![1.0, -1.0, 0.0, 0.0, 0.0],
-        divisors: vec![2.0, 4.0, 1.0, 1.0, 1.0],
-    };
-    let start = StartState {
-        features: vec![0.0, 0.0, 0.0, 1.0, 0.0],
-        latent: vec![0.25, 1.0],
-    };
-    let report = TrainingReport {
-        frames: 2,
-        pose_error: ErrorStats {
-            mean: 0.004,
-            p99: 0.019,
-            max: 0.062,
-        },
-        worst_bone: "Child".into(),
-        step_drift: ErrorStats {
-            mean: 0.03,
-            p99: 0.2,
-            max: 0.41,
-        },
-        projection_error: ErrorStats {
-            mean: 0.01,
-            p99: 0.1,
-            max: 0.22,
-        },
-    };
-    TrainedModel::new(source, start, networks, report)
 }
 
 const SKELETON_ADDRESS: &str = "content/skeleton.gasset";
@@ -252,9 +214,16 @@ impl Project {
         project.skeleton = project.save(&skeleton(), SKELETON_ADDRESS);
         project.clip = project.save(&walk_clip(), CLIP_ADDRESS);
         project.save_database(1.0);
-        let mut model = LearnedMotionModel::new(AssetHandle::weak(project.database));
-        model.training.latent_dims = LATENT;
-        project.model = project.save(&model, MODEL_ADDRESS);
+        let mut training = ModelTraining::new(AssetHandle::weak(project.database));
+        training.settings.latent_dims = LATENT;
+        project.model = save_content_asset_with_uncooked(
+            &LearnedMotionModel::default(),
+            &training,
+            project.directory.path(),
+            MODEL_ADDRESS,
+            &mut project.registry,
+        )
+        .unwrap();
         project
     }
 
@@ -304,7 +273,7 @@ impl Project {
         ContentAssetRoot::Directory(self.root().to_path_buf())
     }
 
-    fn save<A: Asset>(&mut self, value: &A, address: &str) -> AssetId {
+    pub fn save<A: Asset>(&mut self, value: &A, address: &str) -> AssetId {
         save_content_asset_into(value, self.directory.path(), address, &mut self.registry).unwrap()
     }
 
@@ -335,6 +304,24 @@ impl Project {
         decode_content_asset::<LearnedMotionModel>(&self.record(self.model))
             .unwrap()
             .1
+    }
+
+    pub fn training(&self) -> ModelTraining {
+        ModelTraining::read(self.root(), self.registry.get(self.model).unwrap()).unwrap()
+    }
+
+    pub fn freshness(&self) -> Freshness {
+        Freshness::of(
+            self.root(),
+            &self.registry,
+            self.registry.get(self.model).unwrap(),
+        )
+        .unwrap()
+    }
+
+    pub fn network_file(&self, network: &str) -> PathBuf {
+        self.root()
+            .join(format!("content/locomotion-learned.{network}.gasset"))
     }
 }
 
@@ -375,15 +362,15 @@ impl TrainingDirectory {
         panic!("the manifest lists no array named {array}");
     }
 
-    pub fn write_trained(&self, networks: &OnnxNetworks, latent: &[f32]) {
+    pub fn write_trained(&self, networks: &OnnxFiles, latent: &[f32]) {
         let bytes: Vec<u8> = latent
             .iter()
             .flat_map(|value| value.to_le_bytes())
             .collect();
         std::fs::write(self.path.join("latent.bin"), bytes).unwrap();
-        std::fs::write(self.path.join("decompressor.onnx"), &networks.decompressor).unwrap();
-        std::fs::write(self.path.join("stepper.onnx"), &networks.stepper).unwrap();
-        std::fs::write(self.path.join("projector.onnx"), &networks.projector).unwrap();
+        std::fs::write(self.path.join("decompressor.onnx"), networks.decompressor).unwrap();
+        std::fs::write(self.path.join("stepper.onnx"), networks.stepper).unwrap();
+        std::fs::write(self.path.join("projector.onnx"), networks.projector).unwrap();
     }
 }
 
@@ -422,6 +409,29 @@ impl Stage {
         let handle = self.server.add(model);
         self.update();
         handle
+    }
+
+    pub fn trained(&self, networks: OnnxFiles) -> TrainedModel {
+        let network = |onnx: &[u8]| self.server.add(Network::from_onnx(onnx.to_vec()).unwrap());
+        TrainedModel {
+            networks: ModelNetworks {
+                decompressor: network(networks.decompressor),
+                stepper: network(networks.stepper),
+                projector: network(networks.projector),
+            },
+            skeleton: self.skeleton.clone(),
+            channels: channels(1.0),
+            trajectory: TrajectorySettings::default(),
+            rate: 60.0,
+            normalisation: Normalisation {
+                offset: vec![1.0, -1.0, 0.0, 0.0, 0.0],
+                divisors: vec![2.0, 4.0, 1.0, 1.0, 1.0],
+            },
+            start: StartState {
+                features: vec![0.0, 0.0, 0.0, 1.0, 0.0],
+                latent: vec![0.25, 1.0],
+            },
+        }
     }
 
     fn update(&mut self) {

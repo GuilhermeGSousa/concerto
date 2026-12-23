@@ -6,7 +6,8 @@ use glam::Vec3;
 use super::files::{Dataset, Latent, Manifest};
 use crate::{
     decompressed::DecompressedPose,
-    model::{ErrorStats, LiveNetworks, TrainingReport},
+    definition::{ErrorStats, TrainingReport},
+    model::Networks,
 };
 
 const SAMPLE_EVERY: usize = 10;
@@ -81,7 +82,7 @@ impl PoseErrors {
 }
 
 pub(crate) struct Measurement<'a> {
-    pub(crate) networks: &'a LiveNetworks,
+    pub(crate) networks: Networks<'a>,
     pub(crate) manifest: &'a Manifest,
     pub(crate) dataset: &'a Dataset,
     pub(crate) latent: &'a Latent,
@@ -117,7 +118,7 @@ impl Measurement<'_> {
         let rest = &self.skeleton.rest_pose;
         let decompressor = Measured {
             name: "decompressor",
-            network: &self.networks.decompressor,
+            network: self.networks.decompressor,
         };
         let mut values = vec![0.0; decompressor.network.output_width()];
         let mut errors = PoseErrors {
@@ -146,7 +147,7 @@ impl Measurement<'_> {
         let mut rate = vec![0.0; state.len()];
         let stepper = Measured {
             name: "stepper",
-            network: &self.networks.stepper,
+            network: self.networks.stepper,
         };
         for _ in 0..steps {
             stepper.run_finite(frame, &state, &mut rate)?;
@@ -183,7 +184,7 @@ impl Measurement<'_> {
         let features = self.manifest.features;
         let projector = Measured {
             name: "projector",
-            network: &self.networks.projector,
+            network: self.networks.projector,
         };
         let mut projected = vec![0.0; projector.network.output_width()];
         let mut samples = Vec::new();

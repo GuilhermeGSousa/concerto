@@ -22,7 +22,7 @@ use concerto_foundation::assets::{
     handle::AssetHandle,
     registry::{AssetEntry, AssetRegistry},
 };
-use concerto_lmm::LearnedMotionModel;
+use concerto_lmm::ModelTraining;
 use concerto_motion_matching::MotionDatabase;
 use concerto_ui::{
     elements::prelude::*, interaction::UIClick, node::UINode, text::UIText, theme::UITheme,
@@ -56,9 +56,9 @@ fn watched_inputs(
 ) -> Vec<AssetId> {
     let mut watched = Vec::new();
     let read = |entry: &AssetEntry| entry.read_record(project_root).ok();
-    let Some(database) = read(model)
-        .and_then(|bytes| decode_content_asset::<LearnedMotionModel>(&bytes).ok())
-        .map(|(_, model)| model.database.id())
+    let Some(database) = ModelTraining::read(project_root, model)
+        .ok()
+        .map(|training| training.database.id())
         .filter(|id| !id.is_nil())
     else {
         return watched;

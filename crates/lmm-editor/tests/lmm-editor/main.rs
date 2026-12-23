@@ -6,22 +6,21 @@ use std::{
 };
 
 use concerto_animation::clip::{AnimationChanelOutput, AnimationChannel, AnimationClip};
-use concerto_app::App;
+use concerto_app::{App, plugins::AssetManagerPlugin};
+use concerto_ecs::reflect::AppTypeRegistry;
 use concerto_foundation::assets::{
-    Asset, AssetId, ContentAssetRoot,
-    content::{decode_content_asset, save_content_asset_into},
-    handle::AssetHandle,
-    registry::AssetRegistry,
+    Asset, AssetId, ContentAssetRoot, asset_server::AssetServer, content::save_content_asset_into,
+    handle::AssetHandle, registry::AssetRegistry,
 };
 use concerto_lmm::{
-    ErrorStats, LearnedMotionModel, OnnxNetworks, StartState, TrainedModel, TrainedSource,
-    TrainingReport,
+    ModelTraining,
+    training::{ExportOptions, ExportOutcome, export_training, import_training},
 };
 use concerto_mcp::host::run_with;
 use concerto_mesh::{JointPose, Skeleton};
 use concerto_motion_matching::{
     BonePositions, FeatureChannelData, JointAxis, MotionDatabase, MotionEntry,
-    SimulationBoneSettings, SimulationFacing, TrajectoryPositions, TrajectorySettings,
+    SimulationBoneSettings, SimulationFacing, TrajectoryPositions,
 };
 use concerto_render::gpu::Gpu;
 use glam::{Mat4, Vec3};
@@ -37,6 +36,7 @@ const SIZE: (u32, u32) = (800, 600);
 const PATIENCE: Duration = Duration::from_secs(120);
 const DATABASE: &str = "content/locomotion.gasset";
 const MODEL: &str = "content/Hero.gasset";
+const LATENT: usize = 2;
 
 type Client = RunningService<RoleClient, ()>;
 
@@ -122,67 +122,48 @@ impl Project {
         self.database = self.save(&database, DATABASE);
     }
 
-    fn model(&self) -> LearnedMotionModel {
-        let bytes = std::fs::read(self.root.join(MODEL)).unwrap();
-        decode_content_asset::<LearnedMotionModel>(&bytes)
-            .unwrap()
-            .1
+    fn training(&self) -> ModelTraining {
+        let registry = self.scanned();
+        let model = registry.id_for_address(MODEL).unwrap();
+        ModelTraining::read(&self.root, registry.get(model).unwrap()).unwrap()
     }
 
-    fn train(&mut self) -> u64 {
-        let model = self.model();
-        let key = model
-            .training_key(
-                &ContentAssetRoot::Directory(self.root.clone()),
-                &self.registry,
-            )
-            .unwrap();
-        let trained = model.with_trained(trained_part(key, self.skeleton));
-        self.save(&trained, MODEL);
-        key
+    fn scanned(&self) -> AssetRegistry {
+        AssetRegistry::from_content_tree(&self.root, "content", "gasset").unwrap()
     }
-}
 
-fn trained_part(key: u64, skeleton: AssetId) -> TrainedModel {
-    let source = TrainedSource {
-        model: AssetId::nil(),
-        key,
-        skeleton: AssetHandle::weak(skeleton),
-        channels: Vec::new(),
-        trajectory: TrajectorySettings::default(),
-        rate: 30.0,
-        offset: vec![0.0; 5],
-        divisors: vec![1.0; 5],
-    };
-    let start = StartState {
-        features: vec![0.0; 5],
-        latent: vec![0.0; 2],
-    };
-    let networks = OnnxNetworks {
-        decompressor: include_bytes!("../../../lmm/tests/fixtures/decompressor.onnx").to_vec(),
-        stepper: include_bytes!("../../../lmm/tests/fixtures/stepper.onnx").to_vec(),
-        projector: include_bytes!("../../../lmm/tests/fixtures/projector.onnx").to_vec(),
-    };
-    let report = TrainingReport {
-        frames: 60,
-        pose_error: ErrorStats {
-            mean: 0.004,
-            p99: 0.019,
-            max: 0.062,
-        },
-        worst_bone: "Child".into(),
-        step_drift: ErrorStats {
-            mean: 0.03,
-            p99: 0.2,
-            max: 0.41,
-        },
-        projection_error: ErrorStats {
-            mean: 0.01,
-            p99: 0.1,
-            max: 0.22,
-        },
-    };
-    TrainedModel::new(source, start, networks, report)
+    fn train(&self) -> Vec<String> {
+        let mut app = App::new();
+        app.register_plugin(AssetManagerPlugin)
+            .register_type::<TrajectoryPositions>()
+            .register_type::<BonePositions>();
+        let server = app.get_resource::<AssetServer>().unwrap();
+        server.publish_content_source(
+            ContentAssetRoot::Directory(self.root.clone()),
+            self.scanned(),
+        );
+        let types = app.get_resource::<AppTypeRegistry>().unwrap().read();
+        let out = tempfile::tempdir().unwrap();
+        let options = ExportOptions {
+            force: true,
+            ..ExportOptions::default()
+        };
+        let exported = export_training(server, &types, out.path(), &options).unwrap();
+        let ExportOutcome::Exported(dataset) = &exported.models[0].outcome else {
+            panic!("{exported}");
+        };
+        let id = self.scanned().id_for_address(MODEL).unwrap();
+        let directory = out.path().join(id.simple_hex());
+        let networks = Path::new(env!("CARGO_MANIFEST_DIR")).join("../lmm/tests/fixtures");
+        for network in ["decompressor.onnx", "stepper.onnx", "projector.onnx"] {
+            std::fs::copy(networks.join(network), directory.join(network)).unwrap();
+        }
+        let latent = vec![0; dataset.frames * LATENT * size_of::<f32>()];
+        std::fs::write(directory.join("latent.bin"), latent).unwrap();
+        let imported = import_training(server, &types, out.path()).unwrap();
+        assert!(imported.lines()[0].starts_with("trained "), "{imported}");
+        self.training().result().unwrap().report().lines()
+    }
 }
 
 async fn call(client: &Client, tool: &'static str, arguments: Value) -> CallToolResult {
@@ -237,10 +218,6 @@ async fn set(client: &Client, path: &str, value: Value) {
     .await;
 }
 
-const REPORT: &str = "Pose error: mean 0.4 cm · p99 1.9 cm · max 6.2 cm at Child
-Step drift after 0.2 s: mean 0.03 · max 0.41
-Projection error: mean 0.01 · max 0.22";
-
 async fn train_a_model(client: Client, mut project: Project) {
     until_idle(&client).await;
     let run = format!("Run: cargo concerto train {}", project.root.display());
@@ -274,27 +251,29 @@ async fn train_a_model(client: Client, mut project: Project) {
     ok(&client, "open_asset", json!({ "asset": MODEL })).await;
     until_idle(&client).await;
     set(&client, "database", json!(project.database.simple_hex())).await;
+    set(&client, "settings.latent_dims", json!(LATENT)).await;
     ok(&client, "save", json!({})).await;
-    assert_eq!(project.model().database.id(), project.database);
+    assert_eq!(project.training().database.id(), project.database);
 
-    let key = project.train();
+    let report = project.train().join("\n");
     assert_eq!(
         status(&client).await,
-        format!("{MODEL} · LearnedMotionModel\nSource: {DATABASE}\nFresh\n{REPORT}")
+        format!("{MODEL} · LearnedMotionModel\nSource: {DATABASE}\nFresh\n{report}")
     );
 
-    set(&client, "training.seed", json!(7)).await;
+    let trained = project.training();
+    set(&client, "settings.seed", json!(7)).await;
     ok(&client, "save", json!({})).await;
-    let saved = project.model();
-    assert_eq!(saved.training.seed, 7);
-    assert_eq!(saved.trained().map(TrainedModel::key), Some(key));
+    let saved = project.training();
+    assert_eq!(saved.settings.seed, 7);
+    assert_eq!(saved.result(), trained.result());
 
     project.train();
     project.save_database(2.0);
     assert_eq!(
         status(&client).await,
         format!(
-            "{MODEL} · LearnedMotionModel\nSource: {DATABASE}\nStale: the database, its clips or its weights changed since training.\n{run}\n{REPORT}"
+            "{MODEL} · LearnedMotionModel\nSource: {DATABASE}\nStale: the database, its clips or its weights changed since training.\n{run}\n{report}"
         )
     );
     client.cancel().await.unwrap();
