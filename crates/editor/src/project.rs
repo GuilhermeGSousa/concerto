@@ -79,11 +79,7 @@ pub struct ProjectOpenFailed {
     pub message: String,
 }
 
-/// Content assets `ids` were written to disk by an import, an asset editor's save, or a New in the
-/// content browser, or were found written by a program outside the editor.
-///
-/// The editor reloads their files in every open edit and preview, so write it once the
-/// [`AssetRegistry`] holds them.
+/// Content assets `ids` were written to disk by an import, an asset editor's save, or a New in the content browser.
 #[derive(Event, Clone, Debug, PartialEq)]
 pub struct AssetsWritten {
     /// The ids of the assets written.

@@ -4,7 +4,7 @@ use concerto_foundation::assets::{
     asset_server::{AssetLoadContext, AssetServer},
     asset_store::AssetStore,
     handle::AssetHandle,
-    Asset, AssetId, CreatableAsset, LoadableAsset,
+    Asset, LoadableAsset,
 };
 use concerto_mesh::Skeleton;
 use concerto_motion_matching::{BakeError, FeatureChannel, FeatureChannelData, TrajectorySettings};
@@ -14,10 +14,10 @@ use concerto_reflect::TypeRegistry;
 pub(crate) const POSE_VALUES_PER_BONE: usize = 15;
 pub(crate) const ROOT_VALUES: usize = 6;
 
-/// The three networks a [`TrainedModel`] plays.
+/// The three networks a [`LearnedMotionModel`] plays.
 ///
-/// With `F` the [feature width](TrainedModel::feature_dims), `Z` the
-/// [latent width](TrainedModel::latent_dims) and `B` the bones of the model's skeleton:
+/// With `F` the [feature width](LearnedMotionModel::feature_dims), `Z` the
+/// [latent width](LearnedMotionModel::latent_dims) and `B` the bones of the model's skeleton:
 ///
 /// | Network | Input | Output |
 /// |---|---|---|
@@ -40,22 +40,6 @@ pub struct ModelNetworks {
 }
 
 impl ModelNetworks {
-    /// The ids of the networks: the decompressor, the stepper, then the projector.
-    pub fn ids(&self) -> [AssetId; 3] {
-        [
-            self.decompressor.id(),
-            self.stepper.id(),
-            self.projector.id(),
-        ]
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn shares_one_with(&self, other: &Self) -> bool {
-        self.decompressor.id() == other.decompressor.id()
-            || self.stepper.id() == other.stepper.id()
-            || self.projector.id() == other.projector.id()
-    }
-
     fn load(&mut self, server: &AssetServer) {
         for network in [
             &mut self.decompressor,
@@ -109,9 +93,17 @@ pub struct StartState {
     pub latent: Vec<f32>,
 }
 
-/// What a trained [`LearnedMotionModel`] plays: its networks and what they are valid with.
+/// Motion learned from a motion database, which a
+/// [`LearnedMotionMatchingNode`](crate::LearnedMotionMatchingNode) plays without the database.
+///
+/// The import of a training writes it, with the networks it names, so a model that exists is a
+/// trained one. It holds the networks and what they are valid with.
+///
+/// Loading a model also loads its networks and its skeleton. A load fails when a feature channel
+/// cannot be made live, or when the model's own lengths disagree. The networks' widths are checked
+/// by the node, once they are loaded.
 #[derive(Clone, Debug, PartialEq, Tagged)]
-pub struct TrainedModel {
+pub struct LearnedMotionModel {
     /// The networks.
     pub networks: ModelNetworks,
     /// The skeleton whose bones the decompressed pose is in the order of.
@@ -128,7 +120,7 @@ pub struct TrainedModel {
     pub start: StartState,
 }
 
-impl TrainedModel {
+impl LearnedMotionModel {
     /// The length of a feature vector.
     pub fn feature_dims(&self) -> usize {
         self.normalisation.offset.len()
@@ -194,7 +186,7 @@ pub(crate) struct Networks<'a> {
 }
 
 impl Networks<'_> {
-    pub(crate) fn check(&self, model: &TrainedModel) -> anyhow::Result<usize> {
+    pub(crate) fn check(&self, model: &LearnedMotionModel) -> anyhow::Result<usize> {
         let features = model.feature_dims();
         let state = features + model.latent_dims();
         Self::check_input("decompressor", self.decompressor, state)?;
@@ -264,68 +256,19 @@ impl Networks<'_> {
     }
 }
 
-#[derive(Default, Tagged)]
-enum ModelState {
-    #[default]
-    Untrained,
-    Trained(Box<TrainedModel>),
-}
-
-/// Motion learned from a motion database, which a
-/// [`LearnedMotionMatchingNode`](crate::LearnedMotionMatchingNode) plays without the database.
-///
-/// A model is untrained, and plays nothing, until the import of a training writes its
-/// [`TrainedModel`]. What it is trained from is not here: natively, the model's file keeps it in
-/// its uncooked section, a `ModelTraining`, which a load skips and a cook leaves out.
-///
-/// Loading a model also loads its networks and its skeleton. A load fails when a feature channel
-/// cannot be made live, or when the model's own lengths disagree. The networks' widths are checked
-/// by the node, once they are loaded.
-#[derive(Default, Tagged)]
-pub struct LearnedMotionModel {
-    #[tagged(default)]
-    state: ModelState,
-}
-
-impl LearnedMotionModel {
-    /// A model that plays `trained`.
-    pub fn trained_from(trained: TrainedModel) -> Self {
-        Self {
-            state: ModelState::Trained(Box::new(trained)),
-        }
-    }
-
-    /// What the model plays, or `None` while it is untrained.
-    pub fn trained(&self) -> Option<&TrainedModel> {
-        match &self.state {
-            ModelState::Untrained => None,
-            ModelState::Trained(trained) => Some(trained),
-        }
-    }
-}
-
 impl Asset for LearnedMotionModel {
     fn name() -> &'static str {
         "LearnedMotionModel"
     }
 }
 
-impl CreatableAsset for LearnedMotionModel {
-    fn new_asset() -> Self {
-        Self::default()
-    }
-}
-
 impl LoadableAsset for LearnedMotionModel {
     fn on_load(&mut self, context: &AssetLoadContext) -> anyhow::Result<()> {
-        let ModelState::Trained(trained) = &mut self.state else {
-            return Ok(());
-        };
-        trained.load_channels(&context.type_registry().read())?;
-        trained.check_lengths()?;
+        self.load_channels(&context.type_registry().read())?;
+        self.check_lengths()?;
         let server = context.asset_server();
-        trained.networks.load(server);
-        trained.skeleton = server.load(trained.skeleton.id());
+        self.networks.load(server);
+        self.skeleton = server.load(self.skeleton.id());
         Ok(())
     }
 }

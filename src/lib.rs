@@ -69,9 +69,10 @@ use concerto_world_grid::plugin::WorldGridPlugin;
 /// exits with its status:
 ///
 /// - `--cook <out>` runs [`cook`];
-/// - `--export-training <out> [--model <address>] [--force]` writes the training data of the
-///   project's learned motion models into `<out>`;
-/// - `--import-training <dir>` writes the networks trained in `<dir>` into the models' files.
+/// - `--export-training <out> --settings <file>` writes the training data that the settings file
+///   of a learned motion model asks for into `<out>`;
+/// - `--import-training <dir>` writes the networks trained in `<dir>`, and the model that plays
+///   them, into the project.
 ///
 /// The first of the three on the command line is the one that runs. The two training flags need
 /// the `learned-motion-matching` feature, and fail in a game built without it.
@@ -89,8 +90,8 @@ pub fn run(
             RunMode::Game => {}
             RunMode::Cook { out } => std::process::exit(report_cook(cook(build, content, &out))),
             #[cfg(feature = "learned-motion-matching")]
-            RunMode::ExportTraining { out, model, force } => std::process::exit(report_training(
-                Training::export(build, content, &out, model, force),
+            RunMode::ExportTraining { out, settings } => std::process::exit(report_training(
+                Training::export(build, content, &settings, &out),
             )),
             #[cfg(feature = "learned-motion-matching")]
             RunMode::ImportTraining { directory } => std::process::exit(report_training(
@@ -126,9 +127,7 @@ const EXPORT_FLAG: &str = "--export-training";
 #[cfg(not(target_arch = "wasm32"))]
 const IMPORT_FLAG: &str = "--import-training";
 #[cfg(not(target_arch = "wasm32"))]
-const MODEL_FLAG: &str = "--model";
-#[cfg(not(target_arch = "wasm32"))]
-const FORCE_FLAG: &str = "--force";
+const SETTINGS_FLAG: &str = "--settings";
 
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug, PartialEq, Eq)]
@@ -139,8 +138,7 @@ enum RunMode {
     },
     ExportTraining {
         out: std::path::PathBuf,
-        model: Option<String>,
-        force: bool,
+        settings: std::path::PathBuf,
     },
     ImportTraining {
         directory: std::path::PathBuf,
@@ -170,17 +168,17 @@ impl RunMode {
             COOK_FLAG => Self::Cook { out: directory },
             IMPORT_FLAG => Self::ImportTraining { directory },
             _ => {
-                let model = match args.iter().position(|arg| arg == MODEL_FLAG) {
-                    None => None,
-                    Some(at) => match Self::value(&args, at) {
-                        Ok(address) => Some(address.to_owned()),
-                        Err(invalid) => return invalid,
-                    },
+                let Some(at) = args.iter().position(|arg| arg == SETTINGS_FLAG) else {
+                    return Self::Missing {
+                        flag: SETTINGS_FLAG.to_owned(),
+                    };
                 };
-                Self::ExportTraining {
-                    out: directory,
-                    model,
-                    force: args.iter().any(|arg| arg == FORCE_FLAG),
+                match Self::value(&args, at) {
+                    Ok(settings) => Self::ExportTraining {
+                        out: directory,
+                        settings: std::path::PathBuf::from(settings),
+                    },
+                    Err(invalid) => invalid,
                 }
             }
         }
@@ -204,7 +202,7 @@ impl RunMode {
             COOK_FLAG => "the directory to write the cooked content to",
             EXPORT_FLAG => "the directory to write the training data to",
             IMPORT_FLAG => "the directory that holds the trained networks",
-            _ => "the address of the model to export",
+            _ => "the settings file of the training to export",
         }
     }
 }
@@ -244,7 +242,6 @@ fn in_headless_project<R>(
 #[cfg(all(not(target_arch = "wasm32"), feature = "learned-motion-matching"))]
 struct Training {
     lines: Vec<String>,
-    failed: bool,
 }
 
 #[cfg(all(not(target_arch = "wasm32"), feature = "learned-motion-matching"))]
@@ -252,18 +249,15 @@ impl Training {
     fn export(
         build: impl FnOnce(&mut App),
         content: concerto_app::plugins::ContentSettings,
+        settings: &std::path::Path,
         out: &std::path::Path,
-        model: Option<String>,
-        force: bool,
     ) -> anyhow::Result<Self> {
-        use concerto_lmm::training::{export_training, ExportOptions};
-
         in_headless_project("a training export", build, content, |app, server| {
-            let options = ExportOptions { model, force };
-            let report = export_training(server, &Self::types(app).read(), out, &options)?;
+            let types = Self::types(app);
+            let types = types.read();
+            let exported = concerto_lmm::training::export_training(server, &types, settings, out)?;
             Ok(Self {
-                lines: report.lines(),
-                failed: false,
+                lines: exported.lines(),
             })
         })
     }
@@ -273,16 +267,12 @@ impl Training {
         content: concerto_app::plugins::ContentSettings,
         directory: &std::path::Path,
     ) -> anyhow::Result<Self> {
-        use concerto_lmm::training::{import_training, ImportOutcome};
-
         in_headless_project("a training import", build, content, |app, server| {
-            let report = import_training(server, &Self::types(app).read(), directory)?;
+            let types = Self::types(app);
+            let types = types.read();
+            let imported = concerto_lmm::training::import_training(server, &types, directory)?;
             Ok(Self {
-                lines: report.lines(),
-                failed: report
-                    .models
-                    .iter()
-                    .any(|model| matches!(model.outcome, ImportOutcome::Failed { .. })),
+                lines: imported.lines(),
             })
         })
     }
@@ -301,7 +291,7 @@ fn report_training(result: anyhow::Result<Training>) -> i32 {
             for line in &training.lines {
                 println!("{line}");
             }
-            i32::from(training.failed)
+            0
         }
         Err(error) => {
             eprintln!("error: {error:#}");
@@ -319,17 +309,12 @@ const COOK_MARKER: &str = ".concerto-cook";
 /// has an uncooked section is written too, all without those sections. `out` must be missing,
 /// empty, or a previous cook output, which it replaces.
 ///
-/// With the `learned-motion-matching` feature, the report also holds a warning for each learned
-/// motion model of the registry that is stale, untrained or missing what it was trained from.
-/// Such a model is shipped as it is, and the cook does not fail for it.
-///
 /// # Errors
 ///
 /// Returns an error when `content` has no project root or a malformed registry, when `build`
 /// registers no [`AssetServer`](concerto_foundation::assets::asset_server::AssetServer), when
 /// `out` holds anything but a previous cook output, or when reading, deriving or writing a
-/// file fails. With the `learned-motion-matching` feature, a learned motion model whose file
-/// does not decode is an error too.
+/// file fails.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn cook(
     build: impl FnOnce(&mut App),
@@ -356,13 +341,7 @@ pub fn cook(
             .with_context(|| format!("failed to create '{}'", out.display()))?;
         std::fs::write(out.join(COOK_MARKER), "")
             .with_context(|| format!("failed to write '{}'", out.join(COOK_MARKER).display()))?;
-        let report = server.cook(out)?;
-        #[cfg(feature = "learned-motion-matching")]
-        let report = CookReport {
-            warnings: concerto_lmm::training::cook_warnings(server)?,
-            ..report
-        };
-        Ok(report)
+        server.cook(out)
     })
 }
 
@@ -374,9 +353,6 @@ fn report_cook(result: anyhow::Result<CookReport>) -> i32 {
                 println!("cooked {address}");
             }
             println!("cooked {} files", report.cooked.len());
-            for warning in &report.warnings {
-                println!("warning: {}: {}", warning.address, warning.message);
-            }
             0
         }
         Err(error) => {
@@ -602,124 +578,26 @@ mod cook_tests {
 
     #[cfg(feature = "learned-motion-matching")]
     #[test]
-    fn a_graph_holding_the_learned_node_loads_live_and_a_cook_warns_of_a_stale_model() {
-        use concerto_animation::{
-            clip::{AnimationChanelOutput, AnimationChannel, AnimationClip},
-            graph::{AnimationGraph, AnimationNodeData},
-        };
+    fn a_graph_holding_the_learned_node_loads_live() {
+        use concerto_animation::graph::{AnimationGraph, AnimationNodeData};
         use concerto_ecs::reflect::AppTypeRegistry;
-        use concerto_foundation::assets::{
-            content::{decode_content_asset, save_content_asset_with_uncooked, ContentAssetHeader},
-            handle::AssetHandle,
-        };
-        use concerto_lmm::{
-            LearnedMotionMatchingNode, LearnedMotionModel, ModelNetworks, ModelTraining,
-            Normalisation, StartState, TrainedModel,
-        };
-        use concerto_mesh::{JointPose, Skeleton};
-        use concerto_motion_matching::{
-            FeatureChannelData, JointAxis, MotionDatabase, MotionEntry, SimulationBoneSettings,
-            SimulationFacing, TrajectoryPositions, TrajectorySettings,
-        };
-        use glam::{Mat4, Vec3};
-        use uuid::Uuid;
-
-        const DATABASE: &str = "content/locomotion.gasset";
-        const MODEL: &str = "content/locomotion-learned.gasset";
-        const GRAPH: &str = "content/hero.gasset";
+        use concerto_foundation::assets::{content::decode_content_asset, handle::AssetHandle};
+        use concerto_lmm::LearnedMotionMatchingNode;
 
         let dir = tempfile::tempdir().unwrap();
-        let mut registry = AssetRegistry::new();
-        let bone = Uuid::from_u128(1);
-        let skeleton = save_content_asset_into(
-            &Skeleton::new(
-                vec![Mat4::IDENTITY],
-                vec![None],
-                vec!["Root".into()],
-                vec![JointPose::IDENTITY],
-                vec![bone],
-            )
-            .unwrap(),
-            dir.path(),
-            "content/skeleton.gasset",
-            &mut registry,
-        )
-        .unwrap();
-        let mut walk = AnimationClip::default();
-        walk.add_channel(
-            bone,
-            AnimationChannel::new(
-                vec![0.0, 2.0],
-                AnimationChanelOutput::Translation(vec![Vec3::ZERO, Vec3::new(0.0, 0.0, -2.0)]),
-            ),
-        );
-        let clip = save_content_asset_into(&walk, dir.path(), "content/walk.gasset", &mut registry)
-            .unwrap();
-        let channels = vec![FeatureChannelData::live(TrajectoryPositions {
-            samples: vec![0],
-            weight: 1.0,
-        })];
-        let database = save_content_asset_into(
-            &MotionDatabase {
-                skeleton: AssetHandle::weak(skeleton),
-                entries: vec![MotionEntry {
-                    clip: AssetHandle::weak(clip),
-                    ranges: Vec::new(),
-                    mirrored: false,
-                }],
-                rate: 30.0,
-                speed: 1.0,
-                simulation: SimulationBoneSettings {
-                    position_joint: "Root".into(),
-                    facing_joint: "Root".into(),
-                    facing: SimulationFacing::Along(JointAxis::Z),
-                    position_window: 5,
-                    facing_window: 5,
-                },
-                channels: channels.clone(),
-                ..Default::default()
-            },
-            dir.path(),
-            DATABASE,
-            &mut registry,
-        )
-        .unwrap();
-        let model = save_content_asset_with_uncooked(
-            &LearnedMotionModel::trained_from(TrainedModel {
-                networks: ModelNetworks::default(),
-                skeleton: AssetHandle::weak(skeleton),
-                channels,
-                trajectory: TrajectorySettings::default(),
-                rate: 30.0,
-                normalisation: Normalisation {
-                    offset: Vec::new(),
-                    divisors: Vec::new(),
-                },
-                start: StartState {
-                    features: Vec::new(),
-                    latent: Vec::new(),
-                },
-            }),
-            &ModelTraining::new(AssetHandle::weak(database)),
-            dir.path(),
-            MODEL,
-            &mut registry,
-        )
-        .unwrap();
+        let address = "content/hero.gasset";
+        let model = AssetHandle::weak(AssetId::new());
         save_content_asset_into(
-            &AnimationGraph::from_node(LearnedMotionMatchingNode::new(AssetHandle::weak(model))),
+            &AnimationGraph::from_node(LearnedMotionMatchingNode::new(model)),
             dir.path(),
-            GRAPH,
-            &mut registry,
+            address,
+            &mut AssetRegistry::new(),
         )
         .unwrap();
-
+        let stored = std::fs::read(dir.path().join(address)).unwrap();
+        let mut graph = decode_content_asset::<AnimationGraph>(&stored).unwrap().1;
         let mut app = App::new();
         recipe(&mut app);
-        let mut graph =
-            decode_content_asset::<AnimationGraph>(&std::fs::read(dir.path().join(GRAPH)).unwrap())
-                .unwrap()
-                .1;
         graph
             .make_live(&app.get_resource::<AppTypeRegistry>().unwrap().read(), None)
             .unwrap();
@@ -729,34 +607,6 @@ mod cook_tests {
                 .all(|node| matches!(node, AnimationNodeData::Live { .. })),
             "{:?}",
             graph.load_warnings()
-        );
-
-        let report = super::cook(
-            recipe,
-            ContentSettings {
-                registry: &registry.to_toml(),
-                project_root: dir.path().to_str(),
-            },
-            &dir.path().join("cooked"),
-        )
-        .unwrap();
-        assert_eq!(report.warnings.len(), 1, "{:?}", report.warnings);
-        let warning = &report.warnings[0];
-        assert_eq!(warning.address, MODEL);
-        assert!(
-            warning.message.contains(DATABASE) && warning.message.contains("cargo concerto train"),
-            "{}",
-            warning.message
-        );
-        let has_section = |root: &std::path::Path| {
-            ContentAssetHeader::read_file(&root.join(MODEL))
-                .unwrap()
-                .has_uncooked()
-        };
-        assert!(has_section(dir.path()));
-        assert!(
-            !has_section(&dir.path().join("cooked")),
-            "a cooked model leaves out what it was trained from"
         );
     }
 }

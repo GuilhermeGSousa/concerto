@@ -1,22 +1,26 @@
 use std::{
     fs,
     io::{BufWriter, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 
 use anyhow::{ensure, Context};
 use concerto_animation::inertialization::PoseVelocity;
 use concerto_asset_format::Tagged;
-use concerto_foundation::assets::{handle::AssetHandle, AssetId};
+use concerto_foundation::assets::handle::AssetHandle;
 use concerto_mesh::{JointPose, Skeleton};
 use concerto_motion_matching::{FeatureChannelData, TrajectorySettings};
 use concerto_neural::Network;
 use glam::{Quat, Vec3};
 use serde::{Deserialize, Serialize};
 
-use crate::{definition::TrainingSettings, key::TRAINING_VERSION, model::Networks};
+use super::settings::TrainingSettings;
+use crate::model::Networks;
+
+const TRAINING_VERSION: u32 = 1;
 
 pub(crate) const MARKER: &str = ".concerto-training";
+const SETTINGS: &str = "settings.toml";
 const MANIFEST: &str = "manifest.json";
 const DATASET: &str = "dataset.bin";
 const SOURCE: &str = "source.bin";
@@ -36,8 +40,6 @@ fn floats(bytes: &[u8]) -> Vec<f32> {
 
 #[derive(Clone, Debug, PartialEq, Tagged)]
 pub(crate) struct TrainedSource {
-    pub(crate) model: AssetId,
-    pub(crate) key: u64,
     pub(crate) skeleton: AssetHandle<Skeleton>,
     pub(crate) channels: Vec<FeatureChannelData>,
     pub(crate) trajectory: TrajectorySettings,
@@ -75,8 +77,8 @@ pub(crate) struct ManifestSettings {
     seed: u64,
 }
 
-impl From<TrainingSettings> for ManifestSettings {
-    fn from(settings: TrainingSettings) -> Self {
+impl From<&TrainingSettings> for ManifestSettings {
+    fn from(settings: &TrainingSettings) -> Self {
         Self {
             latent_dims: settings.latent_dims,
             iterations: settings.iterations,
@@ -162,7 +164,7 @@ impl Manifest {
         features: usize,
         rate: f32,
         spans: Vec<FrameSpan>,
-        settings: TrainingSettings,
+        settings: &TrainingSettings,
     ) -> Self {
         let bones = skeleton.bone_count();
         Self {
@@ -327,13 +329,15 @@ impl Latent {
     }
 }
 
-pub(crate) struct ModelDirectory {
+pub(crate) struct TrainingDirectory {
     path: PathBuf,
 }
 
-impl ModelDirectory {
-    pub(crate) fn at(path: PathBuf) -> Self {
-        Self { path }
+impl TrainingDirectory {
+    pub(crate) fn at(path: &Path) -> Self {
+        Self {
+            path: path.to_path_buf(),
+        }
     }
 
     fn read(&self, name: &str) -> anyhow::Result<Vec<u8>> {
@@ -346,9 +350,13 @@ impl ModelDirectory {
         fs::write(&path, bytes).with_context(|| format!("failed to write '{}'", path.display()))
     }
 
-    pub(crate) fn create(&self) -> anyhow::Result<()> {
-        fs::create_dir_all(&self.path)
-            .with_context(|| format!("failed to create '{}'", self.path.display()))
+    pub(crate) fn settings(&self) -> anyhow::Result<TrainingSettings> {
+        TrainingSettings::read(&self.path.join(SETTINGS))
+    }
+
+    pub(crate) fn write_settings(&self, settings: &Path) -> anyhow::Result<()> {
+        let bytes = fs::read(settings).with_context(|| TrainingSettings::of_file(settings))?;
+        self.write(SETTINGS, &bytes)
     }
 
     pub(crate) fn manifest(&self) -> anyhow::Result<Manifest> {

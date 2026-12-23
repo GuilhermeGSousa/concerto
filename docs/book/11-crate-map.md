@@ -48,7 +48,6 @@ game adds itself when it needs them.
 | | `ui` | the UI: layout, text, theme, widgets | `ui` |
 | Tooling | `editor` | the editor, as a library | add `concerto-editor` in the `editor/` crate |
 | | `animation-editor` | the editor's tab for an animation clip | list it in the game's `Cargo.toml` |
-| | `lmm-editor` | the `LearnedMotionModel` tab, with its Training block, and the `learned_model_status` tool | list it in the game's `Cargo.toml` |
 | | `navigation-editor` | the editor's navmesh gizmo, drawn while a navmesh's entity is selected | list it in the game's `Cargo.toml` |
 | | `physics-editor` | the editor's gizmo kinds for colliders, sensors, contacts and ragdolls | list it in the game's `Cargo.toml` |
 | | `ragdoll-editor` | the `Ragdoll` tab (a part tree, the selected part's form, and a preview that drops, pokes and plays the body), its tools `ragdoll_parts`, `set_ragdoll_part`, `test_ragdoll` and `preview_ragdoll`, and the `create_ragdoll` tool and Create ragdoll button that generate a humanoid `Ragdoll` from a retarget rig | list it in the game's `Cargo.toml` |

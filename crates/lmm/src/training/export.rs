@@ -1,23 +1,22 @@
 use std::{collections::HashSet, fs, ops::Range, path::Path};
 
-use anyhow::{bail, ensure, Context};
+use anyhow::{ensure, Context};
 use concerto_animation::{clip::AnimationClip, inertialization::PoseVelocity, pose::Pose};
 use concerto_foundation::assets::{
-    asset_server::AssetServer, derived::DerivedDataCache, handle::AssetHandle,
-    registry::AssetEntry, AssetId,
+    asset_server::AssetServer,
+    content::decode_content_asset,
+    derived::{DerivedData, DerivedDataCache, DerivedInputs},
+    handle::AssetHandle,
 };
 use concerto_mesh::Skeleton;
 use concerto_motion_matching::MotionDatabase;
 use concerto_reflect::TypeRegistry;
 
 use super::{
-    files::{Dataset, FrameRow, FrameSpan, Manifest, ModelDirectory, TrainedSource, MARKER},
-    Content, ExportOptions, ExportOutcome, ExportReport, ExportedDataset, ExportedModel,
-};
-use crate::{
-    definition::TrainingSettings,
-    key::{Freshness, TrainingSource},
-    model::LearnedMotionModel,
+    files::{Dataset, FrameRow, FrameSpan, Manifest, TrainedSource, TrainingDirectory, MARKER},
+    output::OutputFiles,
+    settings::TrainingSettings,
+    Content, ExportedTraining,
 };
 
 const SCALE_TOLERANCE: f32 = 1.0e-4;
@@ -42,32 +41,25 @@ const SHARED_FILES: [SharedFile; 3] = [
     },
 ];
 
-/// Writes the training data of the project's [`LearnedMotionModel`]s into `out`.
+/// Writes the training data that the settings file `settings` asks for into `out`.
 ///
 /// `server` gives the project: its content root, which must be a directory, its registry and its
-/// derived cache. It loads nothing through `server`: each database is decoded from its file, its
+/// derived cache. It loads nothing through `server`: the database is decoded from its file, its
 /// channels are made live against `types`, and it is derived as a load would derive it.
 ///
-/// `out` is emptied first, and must be missing, empty or a directory an earlier export wrote,
-/// which holds a `.concerto-training` file. It then gets that file, and the training script
+/// `out` must be missing, empty or a directory an earlier export wrote, which holds a
+/// `.concerto-training` file, and is emptied first. It then gets that file; the training script
 /// `train.py` with its `requirements.txt`, both as this crate was built with them, so the script
-/// always reads the files this export writes. Each model of the registry, in address order, or
-/// only the one [`ExportOptions::model`] names, then gets one entry in the report:
-///
-/// - a model that is [`Fresh`](crate::Freshness::Fresh) is left out, unless
-///   [`ExportOptions::force`] is set;
-/// - a model that cannot be trained is skipped with the reason;
-/// - any other gets the directory `<out>/<model id>` with `manifest.json`, `dataset.bin` and
-///   `source.bin`.
-///
-/// So the directories in `out` afterwards are exactly the models this call exported.
+/// always reads the files this export writes; `manifest.json`, `dataset.bin` and `source.bin`;
+/// and a copy of the settings as `settings.toml`, which [`import_training`](super::import_training)
+/// reads.
 ///
 /// # Errors
 ///
-/// Returns an error when the content root is not a directory, when [`ExportOptions::model`]
-/// names no [`LearnedMotionModel`] of the registry, when `out` holds anything but an earlier
-/// export, or when `out` or a file in it cannot be written. A model that cannot be trained is no
-/// error; its entry says why.
+/// Returns an error when the settings cannot be [read](TrainingSettings::read), when their
+/// database is not one of the registry or cannot be derived, when a file the import would write
+/// holds another kind of asset, or when the content root is not a directory; `out` is then as it
+/// was. Returns one too when `out` holds anything but an earlier export, or cannot be written.
 ///
 /// # Panics
 ///
@@ -75,27 +67,23 @@ const SHARED_FILES: [SharedFile; 3] = [
 pub fn export_training(
     server: &AssetServer,
     types: &TypeRegistry,
+    settings: &Path,
     out: &Path,
-    options: &ExportOptions,
-) -> anyhow::Result<ExportReport> {
+) -> anyhow::Result<ExportedTraining> {
     let content = Content::of(server)?;
-    let entries = content.models(options.model.as_deref())?;
-    empty(out)?;
+    let read = TrainingSettings::read(settings)?;
     let exporter = Exporter {
         content: &content,
         types,
         cache: server.derived_cache(),
-        out,
-        force: options.force,
+        settings: &read,
     };
-    let mut report = ExportReport::default();
-    for entry in entries {
-        report.models.push(ExportedModel {
-            address: entry.location(),
-            outcome: exporter.export(entry)?,
-        });
-    }
-    Ok(report)
+    let export = exporter
+        .export()
+        .with_context(|| TrainingSettings::of_file(settings))?;
+    empty(out)?;
+    export.write(&TrainingDirectory::at(out), settings)?;
+    Ok(export.summary(read.model))
 }
 
 fn empty(out: &Path) -> anyhow::Result<()> {
@@ -120,73 +108,54 @@ fn empty(out: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-impl Content {
-    pub(super) fn models(&self, only: Option<&str>) -> anyhow::Result<Vec<&AssetEntry>> {
-        let mut entries: Vec<&AssetEntry> = self.registry.of_type::<LearnedMotionModel>().collect();
-        entries.sort_by_key(|entry| entry.location());
-        let Some(only) = only else {
-            return Ok(entries);
-        };
-        let Some(entry) = entries.iter().find(|entry| entry.location() == only) else {
-            let known: Vec<String> = entries.iter().map(|entry| entry.location()).collect();
-            bail!(
-                "no LearnedMotionModel is at '{only}'; the registry holds [{}]",
-                known.join(", ")
-            );
-        };
-        Ok(vec![entry])
-    }
+struct Source {
+    database: MotionDatabase,
+    inputs: DerivedInputs,
 }
 
 struct Exporter<'a> {
     content: &'a Content,
     types: &'a TypeRegistry,
     cache: DerivedDataCache,
-    out: &'a Path,
-    force: bool,
+    settings: &'a TrainingSettings,
 }
 
 impl Exporter<'_> {
-    fn export(&self, entry: &AssetEntry) -> anyhow::Result<ExportOutcome> {
-        let export = match self.prepare(entry) {
-            Ok(Some(export)) => export,
-            Ok(None) => return Ok(ExportOutcome::Fresh),
-            Err(error) => {
-                return Ok(ExportOutcome::Skipped {
-                    reason: format!("{error:#}"),
-                })
-            }
-        };
-        export.write(&ModelDirectory::at(self.out.join(entry.id.simple_hex())))?;
-        Ok(ExportOutcome::Exported(export.summary()))
-    }
-
-    fn prepare(&self, entry: &AssetEntry) -> anyhow::Result<Option<ModelExport>> {
+    fn source(&self) -> anyhow::Result<Source> {
         let content = self.content;
-        let file = content.model(entry)?;
-        let settings = file.training.settings;
-        let source = TrainingSource::read(&file.training, &content.dir, &content.registry)?;
-        let key = source.key(&settings)?;
-        let freshness = file.freshness_for(key, &content.dir, &content.registry);
-        if freshness == Freshness::Fresh && !self.force {
-            return Ok(None);
-        }
-        self.derive(entry.id, settings, source, key).map(Some)
+        let address = &self.settings.database;
+        let entry = content
+            .registry
+            .id_for_location(address)
+            .and_then(|id| content.registry.get(id))
+            .with_context(|| format!("no asset is at {address}"))?;
+        ensure!(
+            entry.is::<MotionDatabase>(),
+            "{address} is a {}, not a MotionDatabase",
+            entry.kind
+        );
+        let unreadable = || format!("the database {address} cannot be read");
+        let record = entry
+            .read_record_without_uncooked(&content.dir)
+            .with_context(unreadable)?;
+        let (_, database) =
+            decode_content_asset::<MotionDatabase>(&record).with_context(unreadable)?;
+        let inputs = pollster::block_on(DerivedInputs::read(
+            &content.root,
+            &content.registry,
+            &database.derived_inputs(),
+        ))
+        .with_context(|| format!("the skeleton or a clip of {address} cannot be read"))?;
+        Ok(Source { database, inputs })
     }
 
-    fn derive(
-        &self,
-        id: AssetId,
-        settings: TrainingSettings,
-        source: TrainingSource,
-        key: u64,
-    ) -> anyhow::Result<ModelExport> {
-        let TrainingSource {
+    fn export(&self) -> anyhow::Result<TrainingExport> {
+        OutputFiles::of(self.settings).check(&self.content.dir)?;
+        let address = &self.settings.database;
+        let Source {
             mut database,
             inputs,
-            address,
-            ..
-        } = source;
+        } = self.source()?;
         let underived = || format!("the database {address} cannot be derived");
         let channels = database.channels.clone();
         database.load_channels(self.types).with_context(underived)?;
@@ -224,7 +193,7 @@ impl Exporter<'_> {
             .filter(|(handle, _)| seen.insert(handle.id()))
             .map(|(_, clip)| clip.events().len())
             .sum();
-        Ok(ModelExport {
+        Ok(TrainingExport {
             manifest: Manifest::new(
                 &skeleton,
                 features,
@@ -236,11 +205,9 @@ impl Exporter<'_> {
                         end: span.end,
                     })
                     .collect(),
-                settings,
+                self.settings,
             ),
             source: TrainedSource {
-                model: id,
-                key,
                 skeleton: AssetHandle::weak(database.skeleton.id()),
                 channels,
                 trajectory: database.trajectory,
@@ -320,7 +287,7 @@ impl Rows<'_> {
     }
 }
 
-struct ModelExport {
+struct TrainingExport {
     manifest: Manifest,
     dataset: Dataset,
     source: TrainedSource,
@@ -328,16 +295,17 @@ struct ModelExport {
     animated_scale: bool,
 }
 
-impl ModelExport {
-    fn write(&self, directory: &ModelDirectory) -> anyhow::Result<()> {
-        directory.create()?;
+impl TrainingExport {
+    fn write(&self, directory: &TrainingDirectory, settings: &Path) -> anyhow::Result<()> {
+        directory.write_settings(settings)?;
         directory.write_manifest(&self.manifest)?;
         directory.write_dataset(&self.dataset)?;
         directory.write_source(&self.source)
     }
 
-    fn summary(&self) -> ExportedDataset {
-        ExportedDataset {
+    fn summary(&self, model: String) -> ExportedTraining {
+        ExportedTraining {
+            model,
             frames: self.manifest.frames,
             bones: self.manifest.bones,
             features: self.manifest.features,

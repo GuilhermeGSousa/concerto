@@ -8,15 +8,15 @@ natively and on the web.
 
 The design is in
 [.agents/specs/2026-12-20-learned-motion-matching-design.md](../../.agents/specs/2026-12-20-learned-motion-matching-design.md).
-This crate holds the model asset, the node that plays it, the training key, the
-export and import of a training, and the script that trains the networks
-between the two. A game runs the export and the import through
+This crate holds the model asset, the node that plays it, the export and import
+of a training, and the script that trains the networks between the two. A game runs the export and the import through
 [two flags of its own binary](#the-feature-and-the-flags), and
 [`cargo concerto train`](../project/README.md#train) builds the game and runs
 the export, the script and the import in turn.
 
 `LearnedMotionMatchingPlugin` registers the asset, the types it and the node
-name, and the node. It adds no system, since the node runs inside the
+name, and the node. The networks are assets of `concerto-neural`, whose
+`NeuralPlugin` registers them. It adds no system, since the node runs inside the
 animation player's update, and it needs an `AssetServer` and the
 `AnimationPlugin`. It registers no feature channel type; those come from the
 `MotionMatchingPlugin`.
@@ -32,24 +32,22 @@ concerto = { path = "../concerto", features = ["learned-motion-matching"] }
 ```
 
 With the feature, `concerto::lmm` is this crate,
-`DefaultPlugins` registers `LearnedMotionMatchingPlugin` right after
-`MotionMatchingPlugin`, natively and on the web, and a native
+`DefaultPlugins` registers `NeuralPlugin` and `LearnedMotionMatchingPlugin`
+right after `MotionMatchingPlugin`, natively and on the web, and a native
 `concerto::run` binary takes two more flags beside `--cook`. Each builds the
 recipe's `App` with no window, as the cook does, with the project's
 `content/` and `derived-cache/`, does its work and exits:
 
 | Flag | Does | Prints to stdout | Exits with |
 |---|---|---|---|
-| `--export-training <out> [--model <address>] [--force]` | [`export_training`](#export) into `<out>`; `--model` is `ExportOptions::model` and `--force` is `ExportOptions::force` | the export's lines | 0 |
-| `--import-training <dir>` | [`import_training`](#import) from `<dir>` | the import's lines | 0, or 1 when a model directory failed, after every line is printed |
+| `--export-training <out> --settings <file>` | [`export_training`](#export) of the [settings file](#the-settings-file) into `<out>` | the export's lines | 0 |
+| `--import-training <dir>` | [`import_training`](#import) from `<dir>` | the import's lines | 0 |
 
-An error of either function, such as a `--model` that names no model or an
-`<out>` that the export may not empty, is printed to stderr as
-`error: <reason>` with exit status 1. So is a flag with no value after it, or
-with another flag where its value should be. `--model` and `--force` mean
-something only beside `--export-training`, and the first of `--cook`,
-`--export-training` and `--import-training` on the command line is the one
-that runs.
+An error of either function is printed to stderr as `error: <reason>` with exit
+status 1. So is a flag with no value after it, or with another flag where its
+value should be, and an export without `--settings`. The first of `--cook`,
+`--export-training` and `--import-training` on the command line is the one that
+runs.
 
 Without the feature, a graph that holds a `LearnedMotionMatchingNode` loads
 with that node as a placeholder and a warning, as any unregistered node type
@@ -57,58 +55,35 @@ does, and the two flags print
 `error: this game was built without concerto's learned-motion-matching feature`
 to stderr and exit with 1.
 
-With the feature, `concerto::cook` also warns of every model that is not
-`Fresh`; see [Cook warnings](#cook-warnings).
-
 ## The model
 
-`LearnedMotionModel` is one asset: a definition an author edits, and a trained
-part a training writes. It is a `CreatableAsset` whose `new_asset()` is its
-`Default`, which is untrained, and it is `Reflect` over the definition only.
+A `LearnedMotionModel` is what a training wrote, so a model that exists is a
+trained one. Only the [import](#import) makes one; it is no `CreatableAsset`.
+Its fields are public:
 
-| Field | Meaning | Default |
-|---|---|---|
-| `database` | the `MotionDatabase` the model is trained from | none |
-| `training` | `TrainingSettings`: `latent_dims` (32), `iterations` (500 000, for each of the three trainings) and `seed` (0) | see left |
-
-`database` is only the identity of the source. It decodes as a weak handle, a
-load does not load it, and nothing at runtime reads it.
-
-`LearnedMotionModel` implements `Asset` by hand and stores its fields by name,
-as its nested types do, so a field added later raises no version.
-
-### The trained part
-
-`TrainedModel::new(source, start, networks, report)` builds it, and
-`model.with_trained(trained)` attaches it in place of any the model had. Its
-fields are private; it is saved in the model's file with the definition and is
-skipped by reflection, so an inspector never shows or edits it.
-
-| Part | Holds |
+| Field | Holds |
 |---|---|
-| `TrainedSource` | what the networks are only valid with: the `model` id and training `key` of the export, the database's `skeleton`, its `channels` as they were, its `trajectory` settings and `rate`, and the `offset` and `divisors` of its normalisation |
-| `StartState` | the `features` and `latent` of the database's first frame, where a node starts |
-| `OnnxNetworks` | the bytes of `decompressor`, `stepper` and `projector` |
-| `TrainingReport` | `frames`, `pose_error` in metres with its `worst_bone`, `step_drift` and `projection_error`, each an `ErrorStats` of `mean`, `p99` and `max` |
+| `networks` | `ModelNetworks`: handles to the `decompressor`, the `stepper` and the `projector`, each a `Network` asset in a file of its own |
+| `skeleton` | the database's skeleton |
+| `channels` | the database's feature channels, as they were |
+| `trajectory`, `rate` | how the trajectory the channels see is sampled, and the frames per second of database time the Stepper was trained at |
+| `normalisation` | the `offset` and the `divisors` of the database's normalisation |
+| `start` | the `StartState`: the `features` and the `latent` of the database's first frame, where a node starts |
 
 The channels are a copy and not a reference to the database: the networks are
 valid only for the channels they were trained with, and playing a model must
-not load its database. A raw feature vector is normalised as
-`(raw - offset) / divisor` per dimension; a divisor is infinite for a
-dimension that normalises to 0.
+not load its database. A model does not name its database. A raw feature vector
+is normalised as `(raw - offset) / divisor` per dimension; a divisor is
+infinite for a dimension that normalises to 0.
 
-`TrainingReport::lines()` gives the report as three lines:
-
-```
-Pose error: mean 0.4 cm · p99 1.9 cm · max 6.2 cm at LeftHand
-Step drift after 0.2 s: mean 0.03 · max 0.41
-Projection error: mean 0.01 · max 0.22
-```
+The fields are stored by name, as those of their nested types are, so a field
+added later raises no version.
 
 ### The networks
 
-`F` is the length of `offset`, `Z` the length of `start.latent`, and `B` the
-skeleton's bone count.
+`F` is `feature_dims()`, the length of `normalisation.offset`; `Z` is
+`latent_dims()`, the length of `start.latent`; and `B` is the skeleton's bone
+count.
 
 | Network | Input | Output |
 |---|---|---|
@@ -122,77 +97,34 @@ The pose holds, in the order of the skeleton's bones: the local translations
 (`3 B`), then the root velocity (3) and the root angular velocity (3) in the
 simulation bone's frame. Scale is not in it.
 
-Every ONNX file has one input named `input` and one output named `output`,
-both `[batch, width]` values of `f32` with a symbolic first axis, and its
-normalisation inside the graph, so the engine handles only feature vectors,
-latent vectors and poses.
+Each network has its normalisation inside, so the engine handles only feature
+vectors, latent vectors and poses. `Network` runs behind a shared reference, so
+many characters play one model at once.
 
 ### Loading
 
-A model loaded through the `AssetServer`, or given to `AssetServer::add`, is
-finished in `on_load`:
+Loading a model loads its networks and its skeleton. The load fails, with an
+error naming what is wrong, when:
 
-- an untrained model loads as it is, with no networks;
-- the skeleton is requested and held by a strong handle;
-- each channel is made live against the type registry. A channel that cannot
-  be, such as one whose type is not registered, stays stored with a warning,
-  and the model then loads but `can_build_queries()` is `false`;
-- each network is built once into a `Network`, for a batch of one.
-
-The load fails, with an error naming what is wrong and both numbers, when:
-
+- a channel cannot be made live against the type registry, such as one whose
+  type is not registered;
 - `divisors` or `start.features` is not `F` long;
-- every channel is live and the sum of their `dims()` is not `F`;
-- a network does not take the values the others imply, or the Stepper or the Projector
-  does not give `F + Z` values;
-- the Decompressor's output is not `15 B + 6` for a whole `B`.
+- the sum of the channels' `dims()` is not `F`.
 
-A load does not see the skeleton it requested, so comparing `bone_count()`
-with the skeleton's is the caller's check.
-
-`TrainedModel::validate()` makes the same checks outside a load and returns
-the same errors. It builds the three networks and drops them, so it costs what
-a load costs. The import of a training calls it before it writes a model.
-
-### Reading a model
-
-All of these are `None` while the model is untrained; `bone_count()` and
-`pose_dims()` are also `None` until it is loaded.
-
-| Method | Gives |
-|---|---|
-| `is_trained()`, `trained()`, `report()` | whether there is a trained part, the part, and its report |
-| `feature_dims()`, `latent_dims()` | `F` and `Z` |
-| `bone_count()`, `pose_dims()` | `B` and `15 B + 6`, from the Decompressor's output |
-| `skeleton()` | the skeleton's handle |
-| `live_channels()` | the live channels in feature order, `None` when one is not live |
-| `can_build_queries()` | whether the model is loaded and every channel is live, so the channels are known to write `F` values |
-| `trajectory()`, `rate()` | the trajectory settings and the frames per second the Stepper was trained at |
-| `offset()`, `divisors()` | the normalisation |
-| `start()` | the `StartState` |
-
-Three methods run the networks. Each takes and fills `f32` slices, and
-returns an error when the model is untrained or was not loaded, when a slice
-has the wrong length, or when the network fails to
-run:
-
-```rust
-model.decompress(&features, &latent, &mut pose)?;
-model.step(&features, &latent, &mut rate)?;
-model.project(&query, &mut projected)?;
-```
-
-Nothing clones a network out of the asset, and nothing rebuilds one after the
-load. `Network` is `Send + Sync`, so many characters read one model at once.
-Each call builds its input and its run state, so it allocates.
+A load does not see the networks and the skeleton it requested. The node checks
+their widths and bone counts once they are loaded.
 
 ## The node
 
-`LearnedMotionMatchingNode` plays a trained model. It goes in an animation
+`LearnedMotionMatchingNode` plays a model. It goes in an animation
 graph by hand where a `MotionMatchingNode` would: it reads the same
 `MotionMatchingTrajectory` from the blackboard and gives a pose and root
-motion. It loads the model and the model's skeleton, and never the database or
-its clips.
+motion. It loads the model, its networks and its skeleton, and never the
+database or its clips.
+
+In the editor, add it to an `AnimationGraph` in the graph tab and set its
+`model`, or over MCP with `graph_add_node` and `set_property`. The model names
+the three networks, so nothing else is set.
 
 ```rust
 let node = LearnedMotionMatchingNode::new(model)
@@ -218,7 +150,7 @@ The bones of the model's skeleton are matched to the player's by bone id.
 The node's state for a player is the model's normalised features `x` and
 latent `z`. With `r` the effective play rate and `dt` the frame's delta:
 
-1. **Start.** The first update with a trained model loaded sets `x` and `z` to
+1. **Start.** The first update with the model, its networks and its skeleton loaded sets `x` and `z` to
    the model's `start` and shows the pose decompressed from them. Nothing
    blends, nothing advances and the root does not move in that update. A
    search is due at the next one.
@@ -250,9 +182,9 @@ off the data. A published trajectory with fewer samples than the model's
 
 | What | The node |
 |---|---|
-| The model or its skeleton is missing or still loading | holds the pose it has, the rest pose at first, with no root motion |
-| The model is untrained | the same, with one warning |
-| The Decompressor's bone count is not its skeleton's, none of its bones is in the player's skeleton, a channel of the model is not live, or the model's `start` cannot be decompressed | logs an error and stops: `has_failed()` is true until the state is reset |
+| The model, one of its networks or its skeleton is missing or still loading | holds the pose it has, the rest pose at first, with no root motion |
+| It plays, and the networks or the skeleton no longer fit the model, as between the reloads of a training's four files | the same, until they fit |
+| When it would start, a network is not of the width the model gives it, the Decompressor's bone count is not its skeleton's, none of its bones is in the player's skeleton, or the model's `start` cannot be decompressed | logs an error and stops: `has_failed()` is true until the state is reset |
 | A network fails to run, `x` or `z` stops being finite after a step or a jump, or the model was reloaded with other widths or another bone count | starts again from the model's `start` with one warning, blending from the pose it was showing |
 
 ### What it does not do
@@ -273,9 +205,12 @@ off the data. A published trajectory with fewer samples than the model's
 
 | Method | Gives |
 |---|---|
-| `is_initialised()` | whether the node has started and plays |
+| `playing()` | what the node plays, as a `Playing`; `None` before it starts and once it has failed |
 | `has_failed()` | whether it stopped on a model it cannot play |
-| `features()` | `x`; empty until the node starts |
+
+| Method of `Playing` | Gives |
+|---|---|
+| `features()` | `x` |
 | `pose()` | the decompressed pose on the model's skeleton, before blending |
 | `last_projection()` | the last search as a `LastProjection`; `None` before the first, and after one skipped for a short trajectory |
 
@@ -288,115 +223,54 @@ the projected features in normalised feature space, and whether the node
 
 `graph_inspect` shows one line for the node:
 `projected 0.04 s ago · distance 0.031 · jumped`, without the last part when
-it did not jump, or `waiting for its model`, or `its model is not trained`. It
-shows none for a node that has stopped or has not searched yet.
-
-## Training key and freshness
-
-The `key` module says whether a model's networks are still the ones a training
-would produce. It reads the project's files, so it is native only: `key`,
-`Freshness` and `TRAINING_VERSION` do not exist on `wasm32`.
-
-```rust
-let key: u64 = model.training_key(&root, &registry)?;
-let freshness: Freshness = model.freshness(&root, &registry);
-```
-
-Both take the `ContentAssetRoot` and the `AssetRegistry` that
-`DerivedInputs::read` takes, and both are synchronous and read files, so they
-are called from a command, a cook or a worker thread, never from a frame.
-
-### The key
-
-`LearnedMotionModel::training_key` is the one place the key is computed. It is
-a `u64`, FNV-1a and so stable across builds and platforms, over:
-
-- `TRAINING_VERSION`, a constant of this crate, starting at 1. Raise it when
-  the export or the training script changes what a training produces; every
-  trained model then reads as stale;
-- `MotionDatabase::DERIVED_VERSION`;
-- the model's `TrainingSettings`, as reflection stores them;
-- `database.trained_hash(&skeleton_bytes, &clip_bytes)`, which covers
-  everything a bake reads and each channel's top-level `weight`.
-
-The database is decoded from its file and never loaded, so its channels are
-hashed as the file stores them; a derived database's live channels can hash
-differently for a file saved before a channel's type gained a field. The
-skeleton's and the clips' bytes come from `DerivedInputs`, in the order the
-database's own `derived_key` passes them: the skeleton, then the clip of each
-entry. As with a derived key, the code of a game's own `FeatureChannel` is in
-no key.
-
-An export records this value in the trained part's `TrainedSource::key`, and
-`TrainedModel::key()` reads it back.
-
-`training_key` returns an error when the model's `database` is not set, when
-the database, its skeleton or one of its clips is not in the registry, when
-one of their files cannot be read, or when the database's file does not
-decode. The skeleton and the clips are hashed as bytes and not decoded. The
-message names the asset, by its address when the registry holds it and by its
-id otherwise:
-
-```
-the model names no database
-the clip 5f0c2d9e4b7a4c1e9a3b6d8f0e1c2a3b is not in the content registry
-the database content/hero/locomotion.gasset cannot be read: no content asset at 'content/hero/locomotion.gasset'
-entry 2 of the database content/hero/locomotion.gasset has no clip
-```
-
-### Freshness
-
-`LearnedMotionModel::freshness` compares the key with the trained part's and
-never fails:
-
-| State | When | `line()` | `needs_training()` |
-|---|---|---|---|
-| `Untrained` | the model has no trained part, whatever its source | `Not trained` | yes |
-| `Fresh` | the keys are equal | `Fresh` | no |
-| `Stale` | they differ | `Stale: the database, its clips or its weights changed since training.` | yes |
-| `SourceMissing { reason }` | the model is trained and `training_key` returned an error, which is the reason | `Source missing: <reason>` | no |
-
-A trained model whose source is missing still plays; it cannot be trained
-again until the source is back. An untrained model reads `Untrained` even when
-its source is missing, so code that is about to train one, such as the export,
-calls `training_key` itself and reports its error.
-
-### Cook warnings
-
-`training::cook_warnings(&server)` reads the freshness of every
-`LearnedMotionModel` of the registry, in address order, and returns a
-`CookWarning { address, message }` of `concerto-foundation` for each that is
-not `Fresh`. `concerto::cook` adds them to its `CookReport` under the
-`learned-motion-matching` feature, and `--cook` prints each as
-`warning: <address>: <message>` after its `cooked <n> files` line. None of
-them fails the cook, since such a model still ships as it is.
-
-| State | Message |
-|---|---|
-| `Stale` | `trained from an older <database address>; run cargo concerto train <project dir>` |
-| `Untrained` | `not trained, so a LearnedMotionMatchingNode holds its pose in place of playing it; run cargo concerto train <project dir>` |
-| `SourceMissing { reason }` | `what it was trained from cannot be read, so it plays as it is and cannot be checked or trained again: <reason>` |
-
-`<project dir>` is the server's content root. Each model is decoded from its
-file without being loaded, and one whose file cannot be read or decoded is an
-error, which fails the cook. Like the export, it is native only and needs a
-content root that is a directory.
+it did not jump, or `waiting for its model`, or
+`waiting for its model to reload: <reason>`. It shows none for a node that has
+stopped or has not searched yet.
 
 ## Training
 
 A training has three steps: an export of the database's frames, a script that
-trains the networks from them, and an import that writes the networks into the
-model's file. The `training` module holds the first and the last. Both read and
-write the project's files, so the module is native only. The script is
+trains the networks from them, and an import that writes the networks and the
+model that plays them. The `training` module holds the first and the last. Both
+read and write the project's files, so the module is native only. The script is
 [`training/train.py`](training/train.py), which the export copies into the
 training directory; see [The training script](#the-training-script).
 
-```rust
-use concerto_lmm::training::{
-    export_training, import_training, ExportOptions,
-};
+Nothing says that a model is older than its database: train again when the
+database, its clips or its weights change.
 
-let exported = export_training(&server, &types, &out, &ExportOptions::default())?;
+### The settings file
+
+A TOML file says what to train. Keep one per model with the game, outside
+`content/` so it never ships, for example `training/hero.toml`:
+
+```toml
+model = "content/hero/learned.gasset"
+database = "content/hero/locomotion.gasset"
+latent_dims = 32
+iterations = 500000
+seed = 0
+```
+
+| Key | Meaning | Default |
+|---|---|---|
+| `model` | the address the model is written to; its networks go beside it | required |
+| `database` | the address of the `MotionDatabase` to train from | required |
+| `latent_dims` | the width of the latent | 32 |
+| `iterations` | the steps of each of the three trainings | 500 000 |
+| `seed` | the seed of the training's random numbers | 0 |
+
+`TrainingSettings::read` refuses a file with another key, a `latent_dims` or
+`iterations` of 0, or a `model` that is not the address of a `.gasset` file.
+
+### Running one
+
+`cargo concerto train training/hero.toml` does all three steps. In code:
+
+```rust
+use concerto_lmm::training::{export_training, import_training};
+
+let exported = export_training(&server, &types, &settings_file, &out)?;
 println!("{exported}");
 let imported = import_training(&server, &types, &out)?;
 println!("{imported}");
@@ -411,16 +285,16 @@ built with the `learned-motion-matching` feature calls both through
 
 ### The training directory
 
-`<out>` holds the marker file `.concerto-training`, the script `train.py` with
-its `requirements.txt`, and one directory per exported model, named by the
-model's asset id. The export writes three files into a model's directory, and
-the script adds four:
+`<out>` is one training. It holds the marker file `.concerto-training`, the
+script `train.py` with its `requirements.txt`, four files the export writes and
+four the script adds:
 
 | File | Written by | Holds |
 |---|---|---|
+| `settings.toml` | export | a copy of the settings file. Only the import reads it, for the model's address |
 | `manifest.json` | export | what the script needs to read the dataset; see below |
 | `dataset.bin` | export | the arrays the manifest lists, one whole array after another, each `frames × width` little-endian `f32`, one row per frame |
-| `source.bin` | export | a bincode `TrainedSource`: the model's id, the training key, and the database's skeleton, channels as its file stores them, trajectory settings, rate, `offset()` and `divisors()`. Only the import reads it |
+| `source.bin` | export | a bincode of the database's skeleton, channels as its file stores them, trajectory settings, rate, `offset()` and `divisors()`. Only the import reads it |
 | `decompressor.onnx`, `stepper.onnx`, `projector.onnx` | script | the three networks, as [The networks](#the-networks) describes them |
 | `latent.bin` | script | the latent of every frame: `frames × latent_dims` little-endian `f32` |
 
@@ -447,7 +321,8 @@ the script adds four:
 }
 ```
 
-`version` is `TRAINING_VERSION`. `parents` holds -1 for a parentless bone. A
+`version` is 1, and rises when the files change so that an import would read
+them wrong. `parents` holds -1 for a parentless bone. A
 span is a continuous run of frames of one clip, and its `end` is exclusive; a
 training window never crosses one. The arrays, in the order of the skeleton's
 bones:
@@ -466,57 +341,41 @@ Scale is in no array: a learned node plays each bone at its rest pose's scale.
 
 ### Export
 
-`export_training` empties `out` first. It refuses a directory that is not
-empty and holds no `.concerto-training` file, so it never empties a directory
-it did not write, and afterwards the directories in `out` are exactly the
-models this call exported. It then writes the marker, `train.py` and
-`requirements.txt`. The last two are embedded in this crate when it is built,
-so the script in a training directory always reads the files that export
-wrote.
+`export_training` reads the settings file, decodes the database from its file
+and derives it with `MotionDatabase::derived_with` and the server's derived
+cache, so an export that follows a load of the same database derives nothing.
+It then empties `out` and writes the files above. `train.py` and
+`requirements.txt` are embedded in this crate when it is built, so the script in
+a training directory always reads the files that export wrote.
 
-It then takes every `LearnedMotionModel` of the registry in address order, or
-only the one whose address `ExportOptions::model` gives, and returns an
-`ExportReport` with one `ExportedModel` for each. Its `lines()`, which
-`Display` joins, are what a command prints:
-
-| Outcome | When | Line |
-|---|---|---|
-| `Exported` | the model's directory was written | `exported <address>: <n> frames, <b> bones, <f> features` |
-| `Fresh` | the model's trained part has the key a training would have now, and `ExportOptions::force` is not set | `fresh <address>` |
-| `Skipped { reason }` | the model cannot be trained | `skipped <address>: <reason>` |
-
-A model is skipped when its file does not decode, when `training_key` fails
-for it, so its database, its skeleton or a clip is missing or unreadable, when
-a channel of the database cannot be made live or has an invalid weight, or
-when the database does not derive. The database is decoded from its file and
-derived with `MotionDatabase::derived_with` and the server's derived cache, so
-an export that follows a load of the same database derives nothing.
-
-An exported model has one or two more lines:
+It returns an `ExportedTraining`, whose `lines()`, which `Display` joins, are
+what a command prints:
 
 ```
-exported content/hero/locomotion-learned.gasset: 48210 frames, 65 bones, 27 features
+exported content/hero/learned.gasset: 48210 frames, 65 bones, 27 features
   Clip events a learned node will not fire: 12
-warning: content/hero/locomotion-learned.gasset: a frame's scale differs from the rest pose's, and a learned node plays the rest pose's scale
+warning: content/hero/learned.gasset: a frame's scale differs from the rest pose's, and a learned node plays the rest pose's scale
 ```
 
 The count is of the events on the database's clips, each clip once. The
 warning shows when a bone's scale in any frame is more than `1e-4` from the
 rest pose's.
 
-`export_training` returns an error, and no report, when the content root is
-not a directory, when `ExportOptions::model` is the address of no
-`LearnedMotionModel`, when `out` is not one it may empty, or when a file cannot
-be written.
+It returns an error, and leaves `out` as it was, when the content root is not a
+directory, when the settings file is refused, when no `MotionDatabase` is at
+`database`, when it, its skeleton or a clip cannot be read, when it cannot be
+derived, or when one of the four files the import would write holds another kind
+of asset. It refuses an `out` that is not empty and holds no
+`.concerto-training` file, so it never empties a directory it did not write.
 
 ### The training script
 
 ```sh
 pip install -r <out>/requirements.txt
-python3 <out>/train.py <out>/<model id>
+python3 <out>/train.py <out>
 ```
 
-`train.py` takes one model directory. It needs Python 3 with `torch`, `numpy`
+`train.py` takes the training directory. It needs Python 3 with `torch`, `numpy`
 and `onnx`, which `requirements.txt` lists, and uses a CUDA GPU when PyTorch
 finds one and the CPU otherwise. It reads `manifest.json` and `dataset.bin`,
 and writes `decompressor.onnx` and `latent.bin` when the first training ends,
@@ -594,48 +453,45 @@ training has tuned yet.
 
 ### Import
 
-`import_training` takes every directory in the training directory, in name
-order, as a model's. For each it reads the seven files, builds the networks,
-checks them with `TrainedModel::validate()` with the channels made live,
-measures [the report](#the-report), and rewrites the model's `.gasset`: the
-definition the file holds at that moment, with a new trained part made of
-`source.bin`, the networks, the report, and the features and latent of frame 0
-as the `StartState`. The file keeps its id. The database is not read again, so
-the networks are stored beside the channels and the normalisation they were
-trained with, and a model whose database changed while the training ran reads
-`Stale` straight away.
+`import_training` reads the training directory, builds the networks, checks
+them, measures [the report](#the-report), and writes four files. For the model
+`content/hero/learned.gasset` they are `learned.decompressor.gasset`,
+`learned.stepper.gasset` and `learned.projector.gasset` beside it, then the
+model itself. A file already at one of the four addresses is replaced and keeps
+its id, so a graph that names the model still does after another training.
 
-It returns an `ImportReport` with one `ImportedModel` for each directory:
+The database is not read again: the model holds the channels and the
+normalisation it was exported with. It returns an `ImportedTraining`, whose
+`lines()` are:
 
 ```
-trained content/hero/locomotion-learned.gasset
+trained content/hero/learned.gasset
   Pose error: mean 0.4 cm · p99 1.9 cm · max 6.2 cm at LeftHand
   Step drift after 0.2 s: mean 0.03 · max 0.41
   Projection error: mean 0.01 · max 0.22
-failed content/hero/crouch-learned.gasset: failed to read '<out>/<id>/latent.bin': No such file or directory (os error 2)
 ```
 
-A failed directory leaves its model's file untouched, and the directories
-after it are still imported. A `failed` line shows the directory's name when
-the model's address is not known. The import refuses a directory when:
+It returns an error, and writes nothing, when:
 
-- one of its files is missing, cannot be read or does not decode; the reason
-  names the file;
-- `manifest.json` has another `version` than `TRAINING_VERSION`, or lists
-  other arrays than this engine exports for its bone and feature counts;
+- the content root is not a directory;
+- a file is missing, cannot be read or does not decode; the error names it;
+- `manifest.json` has another `version`, or lists other arrays than this engine
+  exports for its bone and feature counts;
 - `dataset.bin` or `latent.bin` does not hold the number of values the
   manifest gives it;
-- the model `source.bin` names is not a `LearnedMotionModel` of the registry,
-  or the skeleton it names is not in the registry or has another bone count
-  than the dataset;
+- the skeleton is not in the registry or has another bone count than the
+  dataset;
 - a channel cannot be made live;
-- `TrainedModel::validate()` fails: a network of the wrong width, for one;
-- the Decompressor writes another number of bones than the dataset has;
-- a network gives a NaN or an infinity for a frame of the dataset; the reason
-  names the network and the frame.
+- a network has the wrong width, or the Decompressor writes another number of
+  bones than the dataset has;
+- a network gives a NaN or an infinity for a frame of the dataset; the error
+  names the network and the frame;
+- one of the four addresses holds another kind of asset.
 
-`import_training` returns an error, and no report, only when the content root
-is not a directory or the training directory cannot be read.
+Only a failure to write one of the four files can leave some of them written.
+
+An open editor keeps the content registry it opened the project with, so a
+model a first training wrote shows there once the project is opened again.
 
 The import writes into `content/`. Do not run it against `examples/*` or a
 sibling game repository; copy the project's `content/` somewhere disposable
@@ -643,7 +499,8 @@ first.
 
 ## The report
 
-The import measures the networks with `Network`, the runtime a game runs them
+The report is a `TrainingReport`, which the import returns and prints and no
+asset stores. The import measures the networks with `Network`, the runtime a game runs them
 with, so the numbers include what the ONNX export did to them. Every frame of
 the dataset goes through all three networks, with its features from
 `dataset.bin` and its latent from `latent.bin`.
@@ -668,7 +525,7 @@ meet inputs they were not trained on.
 
 ## Test fixtures
 
-`tests/fixtures/make_fixtures.py` writes the five ONNX files beside it, with
+`tests/fixtures/make_fixtures.py` writes the eight ONNX files beside it, with
 the `onnx` and `numpy` packages: `python3 make_fixtures.py`. The files are
 committed, so no test needs Python. Each is one `Gemm` over two bones, five
 features and two latent values, with the constants the script names:
@@ -681,14 +538,15 @@ features and two latent values, with the constants the script names:
 | `projector.onnx` | the query as the features, and the latent `(0.5, 2)` |
 | `decompressor_wrong_width.onnx` | 35 zeros, which is no whole number of bones |
 
+`narrow_decompressor.onnx`, `narrow_stepper.onnx` and `narrow_projector.onnx` are
+the same three for a narrower latent, for a reload with other widths.
+
 `fixture.rs` also holds `Project`, a project in a temporary directory with a
-registry and four `.gasset` files under `content/`: the two-bone skeleton, a
-two-second walk clip, a `MotionDatabase` of that clip with the fixtures' two
-channels, which derives to 60 frames of five features, and an untrained
-`LearnedMotionModel` of it with two latent dimensions. `save_database(weight)`
-writes the database again with another weight on its trajectory channel,
-`model()` decodes the model from its file, `server()` and `types()` give the
-`AssetServer` and the type registry an export and an import take, and
-`derived_database()` derives the database on its own. `TrainingDirectory` reads
-a model's exported directory as the script would, and writes networks and a
-`latent.bin` into it in the script's place.
+registry and three `.gasset` files under `content/`: the two-bone skeleton, a
+two-second walk clip and a `MotionDatabase` of that clip with the fixtures' two
+channels, which derives to 60 frames of five features. `write_settings(text)`
+writes a settings file beside them, `model()` decodes the model an import wrote,
+`server()` and `types()` give the `AssetServer` and the type registry an export
+and an import take, and `derived_database()` derives the database on its own.
+`TrainingDirectory` reads an exported directory as the script would, and writes
+networks and a `latent.bin` into it in the script's place.

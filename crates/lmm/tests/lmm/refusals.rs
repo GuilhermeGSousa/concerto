@@ -1,12 +1,9 @@
 use std::time::Duration;
 
-use concerto_asset_format::Tagged;
 use concerto_foundation::assets::{handle::AssetHandle, AssetId};
-use concerto_lmm::{LearnedMotionMatchingNode, LearnedMotionModel, TrainingSettings};
+use concerto_lmm::{LearnedMotionMatchingNode, LearnedMotionModel};
 use concerto_mesh::Skeleton;
-use concerto_motion_matching::{
-    FeatureChannelData, MotionDatabase, MotionMatchingTrajectory, TrajectorySample,
-};
+use concerto_motion_matching::{FeatureChannelData, MotionMatchingTrajectory, TrajectorySample};
 use concerto_reflect::ReflectedValue;
 use glam::Vec3;
 
@@ -21,7 +18,7 @@ const MISSING: AssetId = AssetId::from_bytes([7; 16]);
 
 enum Outcome {
     FailsToLoad { naming: &'static str },
-    Rests { warned: bool },
+    Rests,
     WaitsForItsStepper,
     Fails { naming: &'static [&'static str] },
     PlaysUnsearched,
@@ -37,24 +34,7 @@ struct Refusal {
 }
 
 fn fixture_model(stage: &Stage) -> Option<LearnedMotionModel> {
-    Some(LearnedMotionModel::trained_from(stage.trained(networks())))
-}
-
-#[derive(Tagged)]
-struct ModelBeforeNetworkAssets {
-    database: AssetHandle<MotionDatabase>,
-    training: TrainingSettings,
-    trained: Option<Vec<u8>>,
-}
-
-fn model_before_network_assets(_: &Stage) -> Option<LearnedMotionModel> {
-    let stored = bincode::serialize(&ModelBeforeNetworkAssets {
-        database: AssetHandle::default(),
-        training: TrainingSettings::default(),
-        trained: Some(vec![1]),
-    })
-    .unwrap();
-    Some(bincode::deserialize(&stored).unwrap())
+    Some(stage.trained(networks()))
 }
 
 fn unregistered_channel(stage: &Stage) -> Option<LearnedMotionModel> {
@@ -63,7 +43,7 @@ fn unregistered_channel(stage: &Stage) -> Option<LearnedMotionModel> {
         type_name: "NoSuchChannel".to_owned(),
         value: ReflectedValue::Struct(Vec::new()),
     };
-    Some(LearnedMotionModel::trained_from(trained))
+    Some(trained)
 }
 
 #[test]
@@ -74,21 +54,7 @@ fn a_model_that_cannot_play_is_refused_and_a_node_recovers_from_one_that_breaks(
             model: |_| None,
             player: skeleton,
             samples: None,
-            outcome: Outcome::Rests { warned: false },
-        },
-        Refusal {
-            name: "an untrained model",
-            model: |_| Some(LearnedMotionModel::default()),
-            player: skeleton,
-            samples: None,
-            outcome: Outcome::Rests { warned: true },
-        },
-        Refusal {
-            name: "a model from before its networks were assets",
-            model: model_before_network_assets,
-            player: skeleton,
-            samples: None,
-            outcome: Outcome::Rests { warned: true },
+            outcome: Outcome::Rests,
         },
         Refusal {
             name: "a feature channel that is not registered",
@@ -104,7 +70,7 @@ fn a_model_that_cannot_play_is_refused_and_a_node_recovers_from_one_that_breaks(
             model: |stage| {
                 let mut trained = stage.trained(networks());
                 trained.networks.stepper = AssetHandle::weak(MISSING);
-                Some(LearnedMotionModel::trained_from(trained))
+                Some(trained)
             },
             player: skeleton,
             samples: None,
@@ -112,11 +78,7 @@ fn a_model_that_cannot_play_is_refused_and_a_node_recovers_from_one_that_breaks(
         },
         Refusal {
             name: "a decompressor of the wrong width",
-            model: |stage| {
-                Some(LearnedMotionModel::trained_from(
-                    stage.trained(wrong_width_networks()),
-                ))
-            },
+            model: |stage| Some(stage.trained(wrong_width_networks())),
             player: skeleton,
             samples: None,
             outcome: Outcome::Fails {
@@ -141,11 +103,7 @@ fn a_model_that_cannot_play_is_refused_and_a_node_recovers_from_one_that_breaks(
         },
         Refusal {
             name: "a stepper that returns a NaN",
-            model: |stage| {
-                Some(LearnedMotionModel::trained_from(
-                    stage.trained(nan_stepper_networks()),
-                ))
-            },
+            model: |stage| Some(stage.trained(nan_stepper_networks())),
             player: skeleton,
             samples: None,
             outcome: Outcome::Restarts,
@@ -197,16 +155,11 @@ fn a_model_that_cannot_play_is_refused_and_a_node_recovers_from_one_that_breaks(
         let start = Vec3::new(0.25, 1.0, 0.0);
         match row.outcome {
             Outcome::FailsToLoad { .. } => unreachable!(),
-            Outcome::Rests { warned } => {
+            Outcome::Rests => {
                 assert!(!initialised && !failed, "{name}");
                 assert_eq!(child, rest, "{name}: the node holds the rest pose");
                 assert_eq!(motion.translation, Vec3::ZERO, "{name}");
-                let warnings = log.warnings();
-                assert_eq!(
-                    warnings.len(),
-                    usize::from(warned),
-                    "{name}: one warning for an untrained model and none for a missing one: {warnings:?}"
-                );
+                assert_eq!(log.warnings().len(), 0, "{name}: {:?}", log.warnings());
             }
             Outcome::WaitsForItsStepper => {
                 assert!(!initialised && !failed, "{name}");

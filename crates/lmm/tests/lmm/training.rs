@@ -1,15 +1,16 @@
 use concerto_animation::{inertialization::PoseVelocity, pose::Pose};
-use concerto_lmm::{
-    training::{export_training, import_training, ExportOptions},
-    Freshness, LearnedMotionModel, TRAINING_VERSION,
-};
-use concerto_neural::Network;
+use concerto_asset_format::Tagged;
+use concerto_foundation::assets::{content::ContentAssetHeader, handle::AssetHandle, AssetId};
+use concerto_lmm::training::{export_training, import_training};
+use concerto_mesh::Skeleton;
+use concerto_motion_matching::{FeatureChannelData, TrajectorySettings};
 use glam::{Quat, Vec3};
 use serde_json::json;
 
 use crate::fixture::{
     child_translation, nan_stepper_networks, networks, skeleton, walk_clip, wrong_width_networks,
-    Project, TrainingDirectory, KEYS_PER_SECOND, LATENT, MODEL_ADDRESS, ROOT_TURN,
+    OnnxFiles, Project, TrainingDirectory, DATABASE_ADDRESS, KEYS_PER_SECOND, LATENT,
+    MODEL_ADDRESS, ROOT_TURN, SKELETON_ADDRESS,
 };
 
 const FRAMES: usize = 60;
@@ -18,7 +19,6 @@ const LAST: usize = FRAMES - 1;
 const STEPPER_RATE: [f32; 5] = [0.25, -0.5, 1.0, 2.0, -1.0];
 const DRIFT_SECONDS: f32 = 0.2;
 const DRIFT_FRAMES: usize = 6;
-const NETWORKS: [&str; 3] = ["decompressor", "stepper", "projector"];
 const NEAR: f32 = 1e-4;
 
 fn assert_near(actual: &[f32], expected: &[f32], what: &str) {
@@ -39,33 +39,82 @@ fn indented(lines: Vec<String>) -> Vec<String> {
     lines.into_iter().map(|line| format!("  {line}")).collect()
 }
 
-fn assert_networks_changed(project: &Project) {
-    let Freshness::NetworksChanged { reason } = project.freshness() else {
-        panic!(
-            "a model whose stepper is not the one trained is {:?}",
-            project.freshness()
-        );
-    };
-    assert!(reason.contains("stepper"), "{reason}");
+fn settings(rest: &str) -> String {
+    format!("model = \"{MODEL_ADDRESS}\"\ndatabase = \"{DATABASE_ADDRESS}\"\n{rest}")
+}
+
+#[derive(Tagged)]
+struct SourceBeforeSettingsFiles {
+    model: AssetId,
+    key: u64,
+    skeleton: AssetHandle<Skeleton>,
+    channels: Vec<FeatureChannelData>,
+    trajectory: TrajectorySettings,
+    rate: f32,
+    offset: Vec<f32>,
+    divisors: Vec<f32>,
+}
+
+struct RefusedSettings {
+    text: String,
+    naming: &'static str,
+}
+
+struct RefusedNetworks {
+    networks: OnnxFiles,
+    naming: [&'static str; 2],
 }
 
 #[test]
-fn a_model_is_exported_imported_and_fresh_until_its_database_or_its_clips_change() {
+fn a_settings_file_is_exported_and_its_trained_networks_imported_beside_the_model() {
     let mut project = Project::new();
     let server = project.server();
     let types = project.types();
     let out = project.root().join("training");
 
-    assert_eq!(project.freshness(), Freshness::Untrained);
+    let refused = [
+        RefusedSettings {
+            text: settings("latent = 2"),
+            naming: "latent",
+        },
+        RefusedSettings {
+            text: settings("latent_dims = 0"),
+            naming: "latent_dims",
+        },
+        RefusedSettings {
+            text: format!("model = \"{MODEL_ADDRESS}\""),
+            naming: "database",
+        },
+        RefusedSettings {
+            text: format!("model = \"{MODEL_ADDRESS}\"\ndatabase = \"content/none.gasset\""),
+            naming: "content/none.gasset",
+        },
+        RefusedSettings {
+            text: format!("model = \"{MODEL_ADDRESS}\"\ndatabase = \"{SKELETON_ADDRESS}\""),
+            naming: "Skeleton",
+        },
+        RefusedSettings {
+            text: format!("model = \"{SKELETON_ADDRESS}\"\ndatabase = \"{DATABASE_ADDRESS}\""),
+            naming: "Skeleton",
+        },
+        RefusedSettings {
+            text: format!("model = \"../a.gasset\"\ndatabase = \"{DATABASE_ADDRESS}\""),
+            naming: "../a.gasset",
+        },
+    ];
+    for RefusedSettings { text, naming } in refused {
+        let file = project.write_settings(&text);
+        let error = export_training(&server, &types.read(), &file, &out).unwrap_err();
+        let error = format!("{error:#}");
+        assert!(
+            error.contains(naming) && error.contains("locomotion.toml"),
+            "{text}: {error}"
+        );
+        assert!(!out.exists(), "{text}: a refused export writes nothing");
+    }
 
-    let elsewhere = ExportOptions {
-        model: Some("content/elsewhere.gasset".to_owned()),
-        ..ExportOptions::default()
-    };
-    assert!(export_training(&server, &types.read(), &out, &elsewhere).is_err());
-
-    let exported =
-        export_training(&server, &types.read(), &out, &ExportOptions::default()).unwrap();
+    let file = project.write_settings(&settings(&format!("latent_dims = {LATENT}")));
+    let exported = export_training(&server, &types.read(), &file, &out).unwrap();
     assert_eq!(
         exported.lines(),
         [
@@ -75,14 +124,13 @@ fn a_model_is_exported_imported_and_fresh_until_its_database_or_its_clips_change
     );
     assert!(
         out.join("train.py").is_file() && out.join("requirements.txt").is_file(),
-        "an export writes the training script and its requirements beside the model directories"
+        "an export writes the training script and its requirements"
     );
-    let directory = out.join(project.model.simple_hex());
-    let files = TrainingDirectory::read(directory.clone());
+    let files = TrainingDirectory::read(out.clone());
     assert_eq!(
         files.manifest,
         json!({
-            "version": TRAINING_VERSION,
+            "version": 1,
             "frames": FRAMES,
             "bones": 2,
             "features": 5,
@@ -160,21 +208,11 @@ fn a_model_is_exported_imported_and_fresh_until_its_database_or_its_clips_change
     files.write_trained(&networks(), &latent);
     let imported = import_training(&server, &types.read(), &out).unwrap();
 
-    assert_eq!(
-        project.freshness(),
-        Freshness::Fresh,
-        "a registry read before the import finds the networks it wrote"
-    );
-    let model = project.model();
-    let trained = model.trained().unwrap();
-    for network in NETWORKS {
-        assert!(project.network_file(network).is_file(), "{network}");
-    }
+    let trained = project.model();
     let start = &trained.start;
     assert_near(&start.features, &features(0), "the start features");
     assert_eq!(start.latent, [0.0, 0.0]);
-    let training = project.training();
-    let report = training.result().unwrap().report();
+    let report = &imported.report;
     let mut lines = vec![format!("trained {MODEL_ADDRESS}")];
     lines.extend(indented(report.lines()));
     assert_eq!(imported.lines(), lines);
@@ -236,112 +274,91 @@ fn a_model_is_exported_imported_and_fresh_until_its_database_or_its_clips_change
         "the error of a projector that returns its query",
     );
 
-    let again = export_training(&server, &types.read(), &out, &ExportOptions::default()).unwrap();
-    assert_eq!(again.lines(), [format!("fresh {MODEL_ADDRESS}")]);
-    assert!(!directory.exists());
-
-    let forced = ExportOptions {
-        force: true,
-        ..ExportOptions::default()
+    let ids = || -> Vec<AssetId> {
+        let files = project.trained_files();
+        let id = |file: &std::path::PathBuf| ContentAssetHeader::read_file(file).unwrap().asset_id;
+        files.iter().map(id).collect()
     };
-    let exported = export_training(&server, &types.read(), &out, &forced).unwrap();
-    assert!(exported.lines()[0].starts_with("exported "));
-
-    let copy = "content/locomotion-copy.gasset";
-    project.save(&LearnedMotionModel::trained_from(trained.clone()), copy);
-    let server = project.server();
-    TrainingDirectory::read(directory.clone()).write_trained(&networks(), &latent);
-    let imported = import_training(&server, &types.read(), &out).unwrap();
-    let last = imported.lines().pop().unwrap();
-    assert!(
-        last.starts_with(&format!("warning: {copy}: ")),
-        "an import names a copy that plays the networks it replaced: {last}"
+    let first = ids();
+    assert_eq!(
+        [
+            trained.networks.decompressor.id(),
+            trained.networks.stepper.id(),
+            trained.networks.projector.id(),
+        ],
+        first[..3],
+        "the model names the networks written beside it"
+    );
+    let source = SourceBeforeSettingsFiles {
+        model: AssetId::new(),
+        key: 7,
+        skeleton: AssetHandle::weak(project.skeleton),
+        channels: trained.channels.clone(),
+        trajectory: trained.trajectory,
+        rate: trained.rate,
+        offset: trained.normalisation.offset.clone(),
+        divisors: trained.normalisation.divisors.clone(),
+    };
+    std::fs::write(out.join("source.bin"), bincode::serialize(&source).unwrap()).unwrap();
+    import_training(&server, &types.read(), &out).unwrap();
+    assert_eq!(
+        ids(),
+        first,
+        "a second import keeps the ids of the model and its networks"
     );
     assert_eq!(
-        project.model().trained().unwrap().networks,
-        trained.networks,
-        "a second import keeps the ids of the networks"
+        project.model(),
+        trained,
+        "a source from before settings files, which also names a model and a key, imports the same"
     );
-    assert_eq!(project.freshness(), Freshness::Fresh);
 
-    let stepper = project.network_file("stepper");
-    let trained_stepper = std::fs::read(&stepper).unwrap();
-    let other = Network::from_onnx(nan_stepper_networks().stepper.to_vec()).unwrap();
-    project.save(&other, "content/locomotion-learned.stepper.gasset");
-    assert_networks_changed(&project);
-    let unforced = ExportOptions {
-        model: Some(MODEL_ADDRESS.to_owned()),
-        ..ExportOptions::default()
-    };
-    let exported = export_training(&server, &types.read(), &out, &unforced).unwrap();
-    assert!(exported.lines()[0].starts_with("exported "), "{exported}");
-    std::fs::remove_file(&stepper).unwrap();
-    assert_networks_changed(&project);
-
-    project.save(&skeleton(), "content/locomotion-learned.stepper.gasset");
-    let files = || {
-        let networks = NETWORKS.map(|network| project.network_file(network));
-        networks
-            .into_iter()
-            .chain([project.model_file()])
+    let contents = || -> Vec<Vec<u8>> {
+        let files = project.trained_files();
+        files
+            .iter()
             .map(|file| std::fs::read(file).unwrap())
-            .collect::<Vec<_>>()
+            .collect()
     };
-    let before = files();
-    TrainingDirectory::read(directory.clone()).write_trained(&networks(), &latent);
-    let refused = import_training(&server, &types.read(), &out).unwrap();
+    let before = contents();
+    let refused = [
+        RefusedNetworks {
+            networks: wrong_width_networks(),
+            naming: ["decompressor", "35"],
+        },
+        RefusedNetworks {
+            networks: nan_stepper_networks(),
+            naming: ["stepper", "not finite"],
+        },
+    ];
+    for RefusedNetworks { networks, naming } in refused {
+        files.write_trained(&networks, &latent);
+        let error = import_training(&server, &types.read(), &out).unwrap_err();
+        let error = format!("{error:#}");
+        assert!(naming.iter().all(|name| error.contains(name)), "{error}");
+        assert!(contents() == before, "a refused import writes nothing");
+    }
+
+    files.write_trained(&networks(), &latent);
+    project.save(&skeleton(), "content/learned/other.gasset");
+    std::fs::copy(
+        project.root().join("content/learned/other.gasset"),
+        project.network_file("stepper"),
+    )
+    .unwrap();
+    let before = project
+        .trained_files()
+        .iter()
+        .map(|file| std::fs::read(file).unwrap())
+        .collect::<Vec<_>>();
+    let error = import_training(&server, &types.read(), &out).unwrap_err();
+    assert!(format!("{error:#}").contains("stepper"), "{error:#}");
+    let after = project
+        .trained_files()
+        .iter()
+        .map(|file| std::fs::read(file).unwrap())
+        .collect::<Vec<_>>();
     assert!(
-        refused.lines()[0].starts_with(&format!("failed {MODEL_ADDRESS}: "))
-            && refused.lines()[0].contains("stepper"),
-        "{refused}"
-    );
-    assert!(
-        files() == before,
+        after == before,
         "an import that would replace a skeleton writes nothing"
     );
-    std::fs::write(&stepper, trained_stepper).unwrap();
-
-    let before = std::fs::read(project.model_file()).unwrap();
-    TrainingDirectory::read(directory.clone()).write_trained(&wrong_width_networks(), &latent);
-    let refused = import_training(&server, &types.read(), &out).unwrap();
-    let lines = refused.lines();
-    assert_eq!(lines.len(), 1);
-    assert!(
-        lines[0].starts_with(&format!("failed {MODEL_ADDRESS}: "))
-            && lines[0].contains("decompressor"),
-        "{lines:?}"
-    );
-    assert_eq!(std::fs::read(project.model_file()).unwrap(), before);
-
-    TrainingDirectory::read(directory).write_trained(&nan_stepper_networks(), &latent);
-    let refused = import_training(&server, &types.read(), &out).unwrap();
-    let lines = refused.lines();
-    assert_eq!(lines.len(), 1);
-    assert!(
-        lines[0].starts_with(&format!("failed {MODEL_ADDRESS}: "))
-            && lines[0].contains("stepper")
-            && lines[0].contains("not finite"),
-        "{lines:?}"
-    );
-    assert_eq!(std::fs::read(project.model_file()).unwrap(), before);
-
-    project.save_database(2.0);
-    assert_eq!(project.freshness(), Freshness::Stale);
-
-    project.registry.remove(project.clip);
-    let Freshness::SourceMissing { reason } = project.freshness() else {
-        panic!("a model whose clip is not in the registry has no source");
-    };
-    assert!(
-        reason.contains("clip") && reason.contains(&project.clip.simple_hex()),
-        "{reason}"
-    );
-    project.save(&LearnedMotionModel::default(), MODEL_ADDRESS);
-    assert_eq!(
-        project.freshness(),
-        Freshness::Untrained,
-        "whatever its source"
-    );
-    let skipped = export_training(&project.server(), &types.read(), &out, &unforced).unwrap();
-    assert!(skipped.lines()[0].starts_with("skipped "), "{skipped}");
 }

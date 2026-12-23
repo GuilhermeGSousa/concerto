@@ -13,7 +13,7 @@ use log::{error, warn};
 
 use crate::{
     decompressed::DecompressedPose,
-    model::{Networks, TrainedModel},
+    model::{LearnedMotionModel, Networks},
     node::LearnedMotionMatchingNode,
 };
 
@@ -55,7 +55,7 @@ impl Step {
 }
 
 pub(crate) struct Sources<'a> {
-    pub(crate) model: &'a TrainedModel,
+    pub(crate) model: &'a LearnedMotionModel,
     pub(crate) networks: Networks<'a>,
     pub(crate) skeleton: &'a Skeleton,
     pub(crate) player_skeleton: &'a Skeleton,
@@ -117,50 +117,24 @@ struct Query {
     trajectory: Vec<TrajectorySample>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Wait {
-    Loading,
-    Untrained,
-}
-
-impl Wait {
-    fn describe(self) -> &'static str {
-        match self {
-            Self::Loading => "waiting for its model",
-            Self::Untrained => "its model is not trained",
-        }
-    }
-
-    fn enter(self, from: Option<Self>) {
-        if self == Self::Untrained && from != Some(self) {
-            warn!("LearnedMotionMatchingNode plays nothing: its model is not trained");
-        }
-    }
-}
+const WAITING: &str = "waiting for its model";
 
 enum Hold {
-    Waiting(Wait),
+    Missing,
     Mismatched(String),
 }
 
 impl Hold {
-    fn wait(&self) -> Option<Wait> {
-        match self {
-            Self::Waiting(wait) => Some(*wait),
-            Self::Mismatched(_) => None,
-        }
-    }
-
     fn describe(&self) -> String {
         match self {
-            Self::Waiting(wait) => wait.describe().to_owned(),
+            Self::Missing => WAITING.to_owned(),
             Self::Mismatched(reason) => format!("waiting for its model to reload: {reason}"),
         }
     }
 }
 
 enum Playback {
-    Waiting(Wait),
+    Waiting,
     Playing(Box<Playing>),
     Failed,
 }
@@ -175,7 +149,7 @@ pub struct LearnedMotionMatchingState {
 impl LearnedMotionMatchingState {
     pub(crate) fn new() -> Self {
         Self {
-            playback: Playback::Waiting(Wait::Loading),
+            playback: Playback::Waiting,
             delta: RootMotion::IDENTITY,
         }
     }
@@ -187,7 +161,7 @@ impl LearnedMotionMatchingState {
     pub fn playing(&self) -> Option<&Playing> {
         match &self.playback {
             Playback::Playing(playing) => Some(playing),
-            Playback::Waiting(_) | Playback::Failed => None,
+            Playback::Waiting | Playback::Failed => None,
         }
     }
 
@@ -198,24 +172,16 @@ impl LearnedMotionMatchingState {
 
     pub(crate) fn describe(&self) -> Option<String> {
         match &self.playback {
-            Playback::Waiting(wait) => Some(wait.describe().to_owned()),
+            Playback::Waiting => Some(WAITING.to_owned()),
             Playback::Playing(playing) => playing.describe(),
             Playback::Failed => None,
         }
     }
 
-    pub(crate) fn wait(&mut self, wait: Wait) {
+    pub(crate) fn wait(&mut self) {
         self.delta = RootMotion::IDENTITY;
-        match &mut self.playback {
-            Playback::Waiting(current) => {
-                wait.enter(Some(*current));
-                *current = wait;
-            }
-            Playback::Playing(playing) => {
-                wait.enter(playing.held.as_ref().and_then(Hold::wait));
-                playing.held = Some(Hold::Waiting(wait));
-            }
-            Playback::Failed => {}
+        if let Playback::Playing(playing) = &mut self.playback {
+            playing.held = Some(Hold::Missing);
         }
     }
 
@@ -247,7 +213,7 @@ impl LearnedMotionMatchingState {
             blackboard.get::<MotionMatchingTrajectory>(MotionMatchingTrajectory::key());
         let stepped = match &mut self.playback {
             Playback::Failed => return,
-            Playback::Waiting(_) => Playing::start(node, sources).map(|mut playing| {
+            Playback::Waiting => Playing::start(node, sources).map(|mut playing| {
                 playing.show(node, step.delta_time);
                 self.playback = Playback::Playing(Box::new(playing));
             }),

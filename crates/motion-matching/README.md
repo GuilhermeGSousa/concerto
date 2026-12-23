@@ -400,17 +400,7 @@ name and value with its top-level `weight` field left out.
 
 `MotionDatabase::weights` gives each live channel's `weight()`, in order.
 
-```rust
-let key = database.trained_hash(&skeleton_bytes, &clip_bytes);
-```
-
-`trained_hash` takes the same arguments and covers what `weightless_hash`
-covers plus each channel's top-level `weight` field, so it changes whenever
-`weightless_hash` does, and also when a search weight does. It is the hash for
-data computed from the normalised features, which the weights scale; it is not
-a derived key.
-
-A stored and a live channel with the same value hash the same, under both.
+A stored and a live channel with the same value hash the same.
 
 The key covers the definition and the inputs' bytes, not the code of a
 channel. Changing the `extract` of a channel a game registers changes no key,

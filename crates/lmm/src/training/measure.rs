@@ -3,12 +3,11 @@ use concerto_mesh::{JointName, JointPose, Skeleton};
 use concerto_neural::Network;
 use glam::Vec3;
 
-use super::files::{Dataset, Latent, Manifest};
-use crate::{
-    decompressed::DecompressedPose,
-    definition::{ErrorStats, TrainingReport},
-    model::Networks,
+use super::{
+    files::{Dataset, Latent, Manifest},
+    report::{ErrorStats, TrainingReport},
 };
+use crate::{decompressed::DecompressedPose, model::Networks};
 
 const SAMPLE_EVERY: usize = 10;
 const DRIFT_SECONDS: f32 = 0.2;

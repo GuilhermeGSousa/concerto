@@ -2,11 +2,6 @@ use concerto_animation::{param::Param, plugin::AnimationAppExt};
 use concerto_app::{plugins::Plugin, App};
 use concerto_foundation::assets::handle::AssetHandle;
 use concerto_neural::Network;
-#[cfg(not(target_arch = "wasm32"))]
-use {
-    crate::definition::{ModelTraining, TrainingSettings},
-    concerto_motion_matching::MotionDatabase,
-};
 
 use crate::{model::LearnedMotionModel, node::LearnedMotionMatchingNode};
 
@@ -23,9 +18,5 @@ impl Plugin for LearnedMotionMatchingPlugin {
             .register_type::<AssetHandle<LearnedMotionModel>>()
             .register_type::<Param<f32>>()
             .register_animation_node::<LearnedMotionMatchingNode>();
-        #[cfg(not(target_arch = "wasm32"))]
-        app.register_type::<ModelTraining>()
-            .register_type::<TrainingSettings>()
-            .register_type::<AssetHandle<MotionDatabase>>();
     }
 }

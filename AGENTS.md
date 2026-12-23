@@ -78,7 +78,7 @@ cargo concerto new|editor <dir> [--engine <path>]
 cargo concerto editor <dir> --update [--engine <path>]
 cargo concerto build <dir> [--cook] [--release] [--target wasm32-unknown-unknown]
 cargo concerto run <dir> [--cook] [--release] [-- <game args>]
-cargo concerto train [<dir>] [--model <address>] [--force] [--release] [--python <exe>]
+cargo concerto train <settings.toml> [--release] [--python <exe>]
 cargo concerto build ../tech-demo --cook --release --target wasm32-unknown-unknown --public-url ./ --dist <dir>
 ```
 

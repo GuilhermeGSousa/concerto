@@ -1,7 +1,7 @@
 use std::f32::consts::FRAC_PI_2;
 use std::time::Duration;
 
-use concerto_lmm::{LearnedMotionMatchingNode, LearnedMotionModel, StartState, TrainedModel};
+use concerto_lmm::{LearnedMotionMatchingNode, LearnedMotionModel, StartState};
 use concerto_motion_matching::{MotionMatchingTrajectory, TrajectorySample};
 use concerto_name::name;
 use glam::{Quat, Vec3};
@@ -57,7 +57,7 @@ fn towards(normalised: [f32; 2]) -> MotionMatchingTrajectory {
 fn a_node_plays_its_model_from_the_start_steps_it_and_jumps_to_what_the_projector_finds() {
     let mut stage = Stage::new();
     let trained = stage.trained(networks());
-    let model = stage.add(LearnedMotionModel::trained_from(trained.clone()));
+    let model = stage.add(trained.clone());
     let node = LearnedMotionMatchingNode::new(model.clone())
         .with_search_period(0.02)
         .with_play_rate(PLAY_RATE)
@@ -218,14 +218,14 @@ fn a_node_plays_its_model_from_the_start_steps_it_and_jumps_to_what_the_projecto
     assert_eq!(last.trajectory, rescaled);
 
     let held = stage.bone(&character, CHILD).translation;
-    let narrow = TrainedModel {
+    let narrow = LearnedMotionModel {
         start: StartState {
             latent: vec![0.75],
             ..trained.start.clone()
         },
         ..trained.clone()
     };
-    stage.put(model.id(), LearnedMotionModel::trained_from(narrow));
+    stage.put(model.id(), narrow);
     let onnx = narrow_networks();
     let reloaded = trained.networks;
     for (network, onnx) in [
@@ -264,7 +264,7 @@ fn a_node_plays_its_model_from_the_start_steps_it_and_jumps_to_what_the_projecto
 fn jumped_after(frames: &[Duration]) -> Vec3 {
     let mut stage = Stage::new();
     let trained = stage.trained(networks());
-    let model = stage.add(LearnedMotionModel::trained_from(trained));
+    let model = stage.add(trained);
     let node = LearnedMotionMatchingNode::new(model).with_search_period(0.02);
     let character = stage.play(node, stage.skeleton.clone());
     for frame in frames {

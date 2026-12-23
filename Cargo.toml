@@ -148,9 +148,7 @@ console_error_panic_hook = "0.1.7"
 
 [dev-dependencies]
 serde = { version = "1", features = ["derive"] }
-glam.workspace = true
 tempfile = "3"
-uuid = "1.18.1"
 
 [profile.dev]
 opt-level = 1

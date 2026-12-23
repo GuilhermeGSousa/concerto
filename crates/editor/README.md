@@ -346,9 +346,9 @@ or `Hiding …`, refuses an `entity` that is no link with `not_a_link`, and, whe
 holds an entity of your own under one of its nodes, answers that it stays open.
 The switch changes the hierarchy panel only; `scene_tree` is as before. While a game plays every link lists its nodes, so the tool is refused and `inspect` answers `shown`.
 `inspect` of a link also answers `nodes`, `shown` or `hidden`.
-The files an `AssetsWritten` names, such as a scene's after a save or an import,
-are reloaded in every open edit, parked and preview `App`, so a scene's links
-spawn again; a playing game is never reloaded.
+A save or an import that rewrites a scene's file reloads it in every open edit,
+parked and preview `App`, so its links spawn again; a playing game is never
+reloaded.
 `delete_entity` deletes `entity` and its descendants and answers what is
 selected afterwards. `duplicate_entity` copies `entity` beside it and answers
 the copy's id. `rename_entity` renames `entity` to `name`, trimmed; an empty
@@ -471,20 +471,6 @@ and that the graph has not run it yet, without states. An
 edit the tab refuses, such as a connection that would close a cycle or opening
 a node whose graph is not set, answers `refused` with the reason and what to
 do.
-
-`learned_model_status` comes with
-[`concerto-lmm-editor`](../lmm-editor/README.md#the-tool).
-It takes `asset`, a `LearnedMotionModel` by address or id, reads its file on a
-worker thread, so the model need not be open, and answers once it is read with
-`<address> · LearnedMotionModel`
-followed by the lines of the model tab's Training block: `Source:` and the
-database's address, or `none`; `Fresh`, `Stale: …`, `Not trained`,
-`Source missing: <reason>` or `Networks changed: <reason>`;
-`Run: cargo concerto train <project dir>` for a model that is untrained or
-stale or whose networks changed; and the pose error, step drift and projection
-error once it is trained. A call after a training in a terminal also adds the
-networks it wrote to the project and reloads them in open scenes and previews. An asset of another kind answers `wrong_kind`, naming
-its kind.
 
 `save` writes `document`, or the active document without one, to its file as
 Ctrl+S does, and answers `Saved <address>.` once it is written, naming every
@@ -611,7 +597,6 @@ A failed call is a tool result marked `isError` whose text is
 | `not_a_list` | `list_push` or `list_remove` on a path that is not a list, or on a `Vec` with an editor registered for its exact type |
 | `index_out_of_range` | `list_remove` with an index past the end; the message names the length |
 | `unknown_asset` | The asset is not in the catalogue |
-| `wrong_kind` | The asset is of another kind than the tool reads; the message names its kind |
 | `unknown_gizmo` | The scene has no gizmo kind of that name; the message lists those it has |
 | `open_failed` | The project or asset did not open; the message is the editor's status |
 | `unsaved_changes` | The call would discard unsaved edits; retry with `unsaved` |
@@ -795,8 +780,8 @@ app.register_asset_icon(AnimationClip::name(), glyph::WAVEFORM);
 ```
 
 `concerto-animation-editor` registers `AnimationClip`, `AnimationGraph`,
-`BoneMask` and `RetargetRig`, `concerto-motion-matching-editor` registers
-`MotionDatabase`, and `concerto-lmm-editor` registers `LearnedMotionModel`.
+`BoneMask` and `RetargetRig`, and `concerto-motion-matching-editor` registers
+`MotionDatabase`.
 
 The recipe is the `recipe: fn(&mut App)` field of `EditorPlugin`.
 `concerto_editor::run` passes the game's recipe, such as `tech_demo::game`, the
@@ -1130,10 +1115,7 @@ while it ran; a save by any asset editor sends the files it wrote, the
 `written` of its `SceneSaved`, so an asset editor's save reports them by
 writing `SceneSaved`, and a tab that saves several files, or another file than
 the one it shows, lists exactly those; and
-a New in the Asset Browser sends the created asset. An extension that finds
-files written outside the editor sends it too, once the `AssetRegistry` holds
-them, as `concerto-lmm-editor` does for the networks of a training. The editor
-reloads the named files in open scenes and previews. Code that keeps data
+a New in the Asset Browser sends the created asset. Code that keeps data
 derived from other assets reads it to know when to derive again.
 
 Replacing the open scene, closing a dirty tab, switching project, and closing

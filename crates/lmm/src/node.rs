@@ -14,10 +14,10 @@ use uuid::Uuid;
 
 use crate::{
     model::LearnedMotionModel,
-    state::{LearnedMotionMatchingState, Sources, Step, Wait},
+    state::{LearnedMotionMatchingState, Sources, Step},
 };
 
-/// Plays a trained [`LearnedMotionModel`], jumping to the state its Projector finds for the character's predicted trajectory.
+/// Plays a [`LearnedMotionModel`], jumping to the state its Projector finds for the character's predicted trajectory.
 ///
 /// It goes in a graph where a
 /// [`MotionMatchingNode`](concerto_motion_matching::MotionMatchingNode) would: it reads the same
@@ -28,8 +28,7 @@ use crate::{
 /// The node keeps the model's features and latent for its player. Each update the Stepper
 /// advances them, a search that is due projects a query built from them and the trajectory, and
 /// the Decompressor turns them into the pose. While the model, one of its networks or its skeleton is
-/// missing, or the model is untrained, the node holds the pose it has, the rest pose at first, and moves the
-/// root by nothing.
+/// missing, the node holds the pose it has, the rest pose at first, and moves the root by nothing.
 ///
 /// It fires no clip events, has no
 /// [`MatchMode`](concerto_motion_matching::MatchMode), no frame and no clip time, and takes each
@@ -37,7 +36,7 @@ use crate::{
 #[derive(Clone, Reflect)]
 #[reflect(AnimationNode, Default)]
 pub struct LearnedMotionMatchingNode {
-    /// The model to play; the node waits until it is loaded and trained.
+    /// The model to play; the node waits until it is loaded.
     pub model: AssetHandle<LearnedMotionModel>,
     /// The time between searches, in seconds; also the least time between two forced searches.
     pub search_period: f32,
@@ -167,17 +166,14 @@ impl AnimationNode for LearnedMotionMatchingNode {
         context: &mut AnimationGraphContext<'_>,
     ) {
         let Some(model) = models.get(&self.model) else {
-            return state.wait(Wait::Loading);
-        };
-        let Some(model) = model.trained() else {
-            return state.wait(Wait::Untrained);
+            return state.wait();
         };
         let (Some(networks), Some(skeleton), Some(player_skeleton)) = (
             model.networks(networks),
             skeletons.get(&model.skeleton),
             context.skeleton(),
         ) else {
-            return state.wait(Wait::Loading);
+            return state.wait();
         };
         let step = Step {
             delta_time,

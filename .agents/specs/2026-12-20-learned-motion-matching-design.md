@@ -2,6 +2,9 @@
 
 Status: approved by the owner on 2026-12-20.
 
+The model, its training settings and the editor crate described here are
+superseded by [2026-12-23-train-from-a-file-design.md](2026-12-23-train-from-a-file-design.md).
+
 `MotionMatchingNode` plays a `MotionDatabase` by searching the feature vector
 of every baked frame and sampling the pose from the clips, so a game that
 plays a database holds its features and all of its clips in memory. Learned

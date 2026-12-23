@@ -27,9 +27,7 @@ use concerto_foundation::{
     assets::{
         asset_server::AssetServer,
         asset_store::AssetStore,
-        content::{
-            decode_content_asset, save_content_asset_into, save_content_asset_with_uncooked,
-        },
+        content::{decode_content_asset, save_content_asset_into},
         derived::DerivedInputs,
         handle::AssetHandle,
         registry::AssetRegistry,
@@ -39,9 +37,8 @@ use concerto_foundation::{
     transform::Transform,
 };
 use concerto_lmm::{
-    Freshness, LearnedMotionMatchingNode, LearnedMotionMatchingPlugin, LearnedMotionMatchingState,
-    LearnedMotionModel, ModelNetworks, ModelTraining, Normalisation, Playing, StartState,
-    TrainedModel,
+    LearnedMotionMatchingNode, LearnedMotionMatchingPlugin, LearnedMotionMatchingState,
+    LearnedMotionModel, ModelNetworks, Normalisation, Playing, StartState,
 };
 use concerto_mesh::{skeleton::SkeletonComponent, JointPose, Skeleton};
 use concerto_motion_matching::{
@@ -188,10 +185,10 @@ pub fn narrow_networks() -> OnnxFiles {
     }
 }
 
-const SKELETON_ADDRESS: &str = "content/skeleton.gasset";
+pub const SKELETON_ADDRESS: &str = "content/skeleton.gasset";
 const CLIP_ADDRESS: &str = "content/walk.gasset";
-const DATABASE_ADDRESS: &str = "content/locomotion.gasset";
-pub const MODEL_ADDRESS: &str = "content/locomotion-learned.gasset";
+pub const DATABASE_ADDRESS: &str = "content/locomotion.gasset";
+pub const MODEL_ADDRESS: &str = "content/learned/locomotion.gasset";
 
 pub struct Project {
     directory: TempDir,
@@ -200,7 +197,6 @@ pub struct Project {
     pub skeleton: AssetId,
     pub clip: AssetId,
     pub database: AssetId,
-    pub model: AssetId,
 }
 
 impl Project {
@@ -218,21 +214,10 @@ impl Project {
             skeleton: AssetId::nil(),
             clip: AssetId::nil(),
             database: AssetId::nil(),
-            model: AssetId::nil(),
         };
         project.skeleton = project.save(&skeleton(), SKELETON_ADDRESS);
         project.clip = project.save(&walk_clip(), CLIP_ADDRESS);
         project.save_database(1.0);
-        let mut training = ModelTraining::new(AssetHandle::weak(project.database));
-        training.settings.latent_dims = LATENT;
-        project.model = save_content_asset_with_uncooked(
-            &LearnedMotionModel::default(),
-            &training,
-            project.directory.path(),
-            MODEL_ADDRESS,
-            &mut project.registry,
-        )
-        .unwrap();
         project
     }
 
@@ -310,27 +295,28 @@ impl Project {
     }
 
     pub fn model(&self) -> LearnedMotionModel {
-        decode_content_asset::<LearnedMotionModel>(&self.record(self.model))
+        decode_content_asset::<LearnedMotionModel>(&std::fs::read(self.model_file()).unwrap())
             .unwrap()
             .1
     }
 
-    pub fn training(&self) -> ModelTraining {
-        ModelTraining::read(self.root(), self.registry.get(self.model).unwrap()).unwrap()
-    }
-
-    pub fn freshness(&self) -> Freshness {
-        Freshness::of(
-            self.root(),
-            &self.registry,
-            self.registry.get(self.model).unwrap(),
-        )
-        .unwrap()
-    }
-
     pub fn network_file(&self, network: &str) -> PathBuf {
         self.root()
-            .join(format!("content/locomotion-learned.{network}.gasset"))
+            .join(format!("content/learned/locomotion.{network}.gasset"))
+    }
+
+    pub fn trained_files(&self) -> Vec<PathBuf> {
+        ["decompressor", "stepper", "projector"]
+            .map(|network| self.network_file(network))
+            .into_iter()
+            .chain([self.model_file()])
+            .collect()
+    }
+
+    pub fn write_settings(&self, text: &str) -> PathBuf {
+        let file = self.root().join("locomotion.toml");
+        std::fs::write(&file, text).unwrap();
+        file
     }
 }
 
@@ -420,9 +406,9 @@ impl Stage {
         handle
     }
 
-    pub fn trained(&self, networks: OnnxFiles) -> TrainedModel {
+    pub fn trained(&self, networks: OnnxFiles) -> LearnedMotionModel {
         let network = |onnx: &[u8]| self.server.add(Network::from_onnx(onnx.to_vec()).unwrap());
-        TrainedModel {
+        LearnedMotionModel {
             networks: ModelNetworks {
                 decompressor: network(networks.decompressor),
                 stepper: network(networks.stepper),

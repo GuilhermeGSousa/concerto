@@ -963,13 +963,11 @@ dependencies = [
  "console_error_panic_hook",
  "console_log",
  "env_logger",
- "glam 0.33.12",
  "log",
  "pollster",
  "profiling",
  "serde",
  "tempfile",
- "uuid",
 ]
 
 [[package]]
@@ -1405,34 +1403,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
- "uuid",
-]
-
-[[package]]
-name = "concerto-lmm-editor"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "concerto-animation",
- "concerto-app",
- "concerto-ecs",
- "concerto-editor",
- "concerto-foundation",
- "concerto-lmm",
- "concerto-mcp",
- "concerto-mesh",
- "concerto-motion-matching",
- "concerto-neural",
- "concerto-reflect",
- "concerto-render",
- "concerto-ui",
- "glam 0.33.12",
- "rmcp",
- "schemars",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
+ "toml",
  "uuid",
 ]
 

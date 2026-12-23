@@ -39,7 +39,7 @@ use concerto_foundation::{
 };
 use concerto_lmm::{
     LearnedMotionMatchingNode, LearnedMotionMatchingPlugin, LearnedMotionMatchingState,
-    LearnedMotionModel, ModelNetworks, Normalisation, StartState, TrainedModel,
+    LearnedMotionModel, ModelNetworks, Normalisation, StartState,
 };
 use concerto_mesh::{skeleton::SkeletonComponent, JointPose, Skeleton};
 use concerto_motion_matching::{
@@ -278,8 +278,8 @@ fn skeleton() -> Skeleton {
     .unwrap()
 }
 
-fn trained(server: &AssetServer, skeleton: AssetHandle<Skeleton>) -> TrainedModel {
-    TrainedModel {
+fn trained(server: &AssetServer, skeleton: AssetHandle<Skeleton>) -> LearnedMotionModel {
+    LearnedMotionModel {
         networks: networks(server),
         skeleton,
         channels: reference_channels(),
@@ -328,10 +328,7 @@ impl Character {
         world.insert_resource(compiled);
         let server = app.get_resource::<AssetServer>().unwrap().clone();
         let skeleton = server.add(skeleton());
-        let model = server.add(LearnedMotionModel::trained_from(trained(
-            &server,
-            skeleton.clone(),
-        )));
+        let model = server.add(trained(&server, skeleton.clone()));
         let node = LearnedMotionMatchingNode::new(model)
             .with_search_period(search_period)
             .with_same_state_tolerance(0.0);
