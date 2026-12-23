@@ -365,7 +365,7 @@ impl Character {
         for _ in 0..3 {
             character.update();
         }
-        let playing = character.state(|state| state.is_initialised() && !state.has_failed());
+        let playing = character.state(|state| state.playing().is_some());
         assert!(playing, "the node plays its model");
         character
     }

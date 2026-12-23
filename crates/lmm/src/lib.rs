@@ -30,4 +30,4 @@ pub use key::{Freshness, TRAINING_VERSION};
 pub use model::{LearnedMotionModel, ModelNetworks, Normalisation, StartState, TrainedModel};
 pub use node::LearnedMotionMatchingNode;
 pub use plugin::LearnedMotionMatchingPlugin;
-pub use state::{LastProjection, LearnedMotionMatchingState};
+pub use state::{LastProjection, LearnedMotionMatchingState, Playing};

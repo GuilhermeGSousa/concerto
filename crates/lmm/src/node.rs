@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use crate::{
     model::LearnedMotionModel,
-    state::{LearnedMotionMatchingState, Sources, Step},
+    state::{LearnedMotionMatchingState, Sources, Step, Wait},
 };
 
 /// Plays a trained [`LearnedMotionModel`], jumping to the state its Projector finds for the character's predicted trajectory.
@@ -152,7 +152,7 @@ impl AnimationNode for LearnedMotionMatchingNode {
         _: &(),
         _context: &AnimationGraphContext<'_>,
     ) -> LearnedMotionMatchingState {
-        LearnedMotionMatchingState::new(self.search_period)
+        LearnedMotionMatchingState::new()
     }
 
     fn update(
@@ -167,17 +167,17 @@ impl AnimationNode for LearnedMotionMatchingNode {
         context: &mut AnimationGraphContext<'_>,
     ) {
         let Some(model) = models.get(&self.model) else {
-            return state.wait();
+            return state.wait(Wait::Loading);
         };
         let Some(model) = model.trained() else {
-            return state.wait_untrained();
+            return state.wait(Wait::Untrained);
         };
         let (Some(networks), Some(skeleton), Some(player_skeleton)) = (
             model.networks(networks),
             skeletons.get(&model.skeleton),
             context.skeleton(),
         ) else {
-            return state.wait();
+            return state.wait(Wait::Loading);
         };
         let step = Step {
             delta_time,
@@ -223,7 +223,7 @@ impl AnimationNode for LearnedMotionMatchingNode {
     }
 
     fn reset(&self, state: &mut LearnedMotionMatchingState) {
-        *state = LearnedMotionMatchingState::new(self.search_period);
+        *state = LearnedMotionMatchingState::new();
     }
 }
 

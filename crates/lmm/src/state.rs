@@ -1,6 +1,5 @@
 use concerto_animation::{
     blackboard::AnimationBlackboard,
-    inertialization::PoseVelocity,
     playback::{BoneMap, InertializedPose},
     pose::{AnimationFrame, Pose, RootMotion},
 };
@@ -10,7 +9,6 @@ use concerto_motion_matching::{
     BakeError, ChannelSource, FeatureQuery, MotionMatchingTrajectory, SearchSchedule,
     TrajectorySample,
 };
-use glam::Vec3;
 use log::{error, warn};
 
 use crate::{
@@ -64,6 +62,16 @@ pub(crate) struct Sources<'a> {
 }
 
 impl Sources<'_> {
+    fn check(&self) -> anyhow::Result<()> {
+        let bones = self.networks.check(self.model)?;
+        anyhow::ensure!(
+            self.skeleton.bone_count() == bones,
+            "the decompressor writes {bones} bones and the model's skeleton has {}",
+            self.skeleton.bone_count()
+        );
+        Ok(())
+    }
+
     fn decompress(&self, features: &[f32], latent: &[f32]) -> anyhow::Result<DecompressedPose> {
         let rest = &self.skeleton.rest_pose;
         let mut values = vec![0.0; DecompressedPose::len_for(rest.len())];
@@ -109,122 +117,122 @@ struct Query {
     trajectory: Vec<TrajectorySample>,
 }
 
-/// The per-player state of a learned motion matching node: the model's features and latent it plays, and the pose they decompress to.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Wait {
+    Loading,
+    Untrained,
+}
+
+impl Wait {
+    fn describe(self) -> &'static str {
+        match self {
+            Self::Loading => "waiting for its model",
+            Self::Untrained => "its model is not trained",
+        }
+    }
+
+    fn enter(self, from: Option<Self>) {
+        if self == Self::Untrained && from != Some(self) {
+            warn!("LearnedMotionMatchingNode plays nothing: its model is not trained");
+        }
+    }
+}
+
+enum Hold {
+    Waiting(Wait),
+    Mismatched(String),
+}
+
+impl Hold {
+    fn wait(&self) -> Option<Wait> {
+        match self {
+            Self::Waiting(wait) => Some(*wait),
+            Self::Mismatched(_) => None,
+        }
+    }
+
+    fn describe(&self) -> String {
+        match self {
+            Self::Waiting(wait) => wait.describe().to_owned(),
+            Self::Mismatched(reason) => format!("waiting for its model to reload: {reason}"),
+        }
+    }
+}
+
+enum Playback {
+    Waiting(Wait),
+    Playing(Box<Playing>),
+    Failed,
+}
+
+/// The per-player state of a learned motion matching node: waiting for its model, playing it, or
+/// stopped on one it cannot play.
 pub struct LearnedMotionMatchingState {
-    initialised: bool,
-    failed: bool,
-    untrained: bool,
-    features: Vec<f32>,
-    latent: Vec<f32>,
-    schedule: SearchSchedule,
-    pose: Pose,
-    velocity: PoseVelocity,
-    root_velocity: Vec3,
-    root_angular_velocity: Vec3,
-    shown: Option<InertializedPose>,
-    output: AnimationFrame,
-    query: Option<FeatureQuery>,
-    last_projection: Option<LastProjection>,
-    since_projection: f32,
-    bones: Option<BoneMap>,
+    playback: Playback,
     delta: RootMotion,
 }
 
 impl LearnedMotionMatchingState {
-    pub(crate) fn new(search_period: f32) -> Self {
+    pub(crate) fn new() -> Self {
         Self {
-            initialised: false,
-            failed: false,
-            untrained: false,
-            features: Vec::new(),
-            latent: Vec::new(),
-            schedule: SearchSchedule::new(search_period),
-            pose: Pose::identity(0),
-            velocity: PoseVelocity::zero(0),
-            root_velocity: Vec3::ZERO,
-            root_angular_velocity: Vec3::ZERO,
-            shown: None,
-            output: AnimationFrame::identity(0),
-            query: None,
-            last_projection: None,
-            since_projection: 0.0,
-            bones: None,
+            playback: Playback::Waiting(Wait::Loading),
             delta: RootMotion::IDENTITY,
         }
     }
 
-    /// Whether the node has started from its model's start and plays.
-    pub fn is_initialised(&self) -> bool {
-        self.initialised
+    /// What the node plays, once it has started from its model's start.
+    ///
+    /// It stays while the node holds its pose because its model, a network or a skeleton is
+    /// missing or being reloaded, and is `None` before the node starts and once it has failed.
+    pub fn playing(&self) -> Option<&Playing> {
+        match &self.playback {
+            Playback::Playing(playing) => Some(playing),
+            Playback::Waiting(_) | Playback::Failed => None,
+        }
     }
 
     /// Whether the node stopped on a model it cannot play; it stays stopped.
     pub fn has_failed(&self) -> bool {
-        self.failed
-    }
-
-    /// The normalised feature vector the node plays, as the model's Stepper and Projector left
-    /// it; empty until the node starts.
-    pub fn features(&self) -> &[f32] {
-        &self.features
-    }
-
-    /// The local pose decompressed from the node's features and latent, on the model's skeleton,
-    /// before blending.
-    pub fn pose(&self) -> &Pose {
-        &self.pose
-    }
-
-    /// The last search's query and projection; `None` before the first search, and after a
-    /// search skipped for a trajectory with too few samples.
-    pub fn last_projection(&self) -> Option<&LastProjection> {
-        self.last_projection.as_ref()
+        matches!(self.playback, Playback::Failed)
     }
 
     pub(crate) fn describe(&self) -> Option<String> {
-        if self.untrained {
-            return Some("its model is not trained".into());
+        match &self.playback {
+            Playback::Waiting(wait) => Some(wait.describe().to_owned()),
+            Playback::Playing(playing) => playing.describe(),
+            Playback::Failed => None,
         }
-        if self.failed {
-            return None;
-        }
-        if !self.initialised {
-            return Some("waiting for its model".into());
-        }
-        let last = self.last_projection.as_ref()?;
-        let jumped = if last.jumped { " · jumped" } else { "" };
-        Some(format!(
-            "projected {:.2} s ago · distance {:.3}{jumped}",
-            self.since_projection, last.distance
-        ))
     }
 
-    pub(crate) fn wait(&mut self) {
+    pub(crate) fn wait(&mut self, wait: Wait) {
         self.delta = RootMotion::IDENTITY;
-        self.untrained = false;
-    }
-
-    pub(crate) fn wait_untrained(&mut self) {
-        self.delta = RootMotion::IDENTITY;
-        if !self.untrained {
-            warn!("LearnedMotionMatchingNode plays nothing: its model is not trained");
-            self.untrained = true;
+        match &mut self.playback {
+            Playback::Waiting(current) => {
+                wait.enter(Some(*current));
+                *current = wait;
+            }
+            Playback::Playing(playing) => {
+                wait.enter(playing.held.as_ref().and_then(Hold::wait));
+                playing.held = Some(Hold::Waiting(wait));
+            }
+            Playback::Failed => {}
         }
     }
 
     pub(crate) fn delta(&self, bone_count: usize) -> RootMotion {
-        if !self.initialised || self.output.len() != bone_count {
-            return RootMotion::IDENTITY;
+        match self.playing() {
+            Some(playing) if playing.output.len() == bone_count => self.delta,
+            _ => RootMotion::IDENTITY,
         }
-        self.delta
     }
 
-    pub(crate) fn write_output(&self, output: &mut AnimationFrame) -> bool {
-        if !self.initialised || self.output.len() != output.len() {
-            return false;
+    pub(crate) fn write_output(&self, output: &mut AnimationFrame) {
+        if let Some(playing) = self
+            .playing()
+            .filter(|playing| playing.output.len() == output.len())
+        {
+            output.copy_from(&playing.output);
         }
-        output.copy_from(&self.output);
-        true
     }
 
     pub(crate) fn step(
@@ -235,89 +243,151 @@ impl LearnedMotionMatchingState {
         sources: &Sources,
     ) {
         self.delta = RootMotion::IDENTITY;
-        self.untrained = false;
-        if self.failed {
-            return;
-        }
         let trajectory =
             blackboard.get::<MotionMatchingTrajectory>(MotionMatchingTrajectory::key());
-        let played = if self.initialised {
-            self.play(node, step, trajectory, sources)
-                .or_else(|stop| self.recover(stop, step, sources))
-        } else {
-            self.start(step, sources)
+        let stepped = match &mut self.playback {
+            Playback::Failed => return,
+            Playback::Waiting(_) => Playing::start(node, sources).map(|mut playing| {
+                playing.show(node, step.delta_time);
+                self.playback = Playback::Playing(Box::new(playing));
+            }),
+            Playback::Playing(playing) => playing
+                .step(node, step, trajectory, sources)
+                .map(|delta| self.delta = delta),
         };
-        match played {
-            Ok(()) => self.show(node, step.delta_time),
-            Err(reason) => {
-                error!("learned motion matching stopped: {reason}");
-                self.failed = true;
-                self.initialised = false;
-            }
+        if let Err(reason) = stepped {
+            error!("learned motion matching stopped: {reason}");
+            self.playback = Playback::Failed;
         }
     }
+}
 
-    fn recover(&mut self, stop: Stop, step: Step, sources: &Sources) -> Result<(), String> {
-        match stop {
-            Stop::Fail(reason) => Err(reason),
-            Stop::Restart(reason) => {
-                warn!("LearnedMotionMatchingNode restarts from its model's start: {reason}");
-                self.start(step, sources)
-            }
-        }
+/// What a learned motion matching node plays: the model's features and latent, and the pose they
+/// decompress to.
+pub struct Playing {
+    features: Vec<f32>,
+    latent: Vec<f32>,
+    schedule: SearchSchedule,
+    decompressed: DecompressedPose,
+    shown: InertializedPose,
+    output: AnimationFrame,
+    query: FeatureQuery,
+    last_projection: Option<LastProjection>,
+    since_projection: f32,
+    bones: BoneMap,
+    held: Option<Hold>,
+}
+
+impl Playing {
+    /// The normalised feature vector the node plays, as the model's Stepper and Projector left
+    /// it.
+    pub fn features(&self) -> &[f32] {
+        &self.features
     }
 
-    fn prepare(&mut self, sources: &Sources) -> Result<(), String> {
-        let model = sources.model;
-        let bone_count = sources
-            .networks
-            .check(model)
-            .map_err(|error| format!("{error:#}"))?;
-        if sources.skeleton.bone_count() != bone_count {
-            return Err(format!(
-                "the model's networks are for {bone_count} bones and its skeleton has {}",
-                sources.skeleton.bone_count()
-            ));
+    /// The local pose decompressed from the node's features and latent, on the model's skeleton,
+    /// before blending.
+    pub fn pose(&self) -> &Pose {
+        &self.decompressed.pose
+    }
+
+    /// The last search's query and projection; `None` before the first search, and after a
+    /// search skipped for a trajectory with too few samples.
+    pub fn last_projection(&self) -> Option<&LastProjection> {
+        self.last_projection.as_ref()
+    }
+
+    fn describe(&self) -> Option<String> {
+        if let Some(held) = &self.held {
+            return Some(held.describe());
         }
+        let last = self.last_projection.as_ref()?;
+        let jumped = if last.jumped { " · jumped" } else { "" };
+        Some(format!(
+            "projected {:.2} s ago · distance {:.3}{jumped}",
+            self.since_projection, last.distance
+        ))
+    }
+
+    fn start(node: &LearnedMotionMatchingNode, sources: &Sources) -> Result<Self, String> {
+        sources.check().map_err(|error| format!("{error:#}"))?;
         let bones = BoneMap::new(sources.skeleton, sources.player_skeleton)
             .ok_or("no bone of the model's skeleton is in the player's skeleton")?;
-        let channels = model.live_channels().map_err(|error| error.to_string())?;
-        self.query = Some(FeatureQuery::from_channels(
-            channels
-                .into_iter()
-                .map(|channel| channel.dyn_clone())
-                .collect(),
-        ));
-        self.output = AnimationFrame::new(Pose::from_joints(
-            sources.player_skeleton.rest_pose.to_vec(),
-        ));
-        self.bones = Some(bones);
-        Ok(())
-    }
-
-    fn start(&mut self, step: Step, sources: &Sources) -> Result<(), String> {
-        self.initialised = false;
-        self.prepare(sources)?;
-        let start = &sources.model.start;
+        let channels = sources
+            .model
+            .live_channels()
+            .map_err(|error| error.to_string())?;
         let candidate = Candidate {
-            features: start.features.clone(),
-            latent: start.latent.clone(),
+            features: sources.model.start.features.clone(),
+            latent: sources.model.start.latent.clone(),
         };
         let decompressed = candidate
             .decompressed(sources)
             .map_err(|error| format!("the model's start cannot be decompressed: {error:#}"))?;
-        let bone_count = decompressed.pose.len();
-        self.shown.take_if(|shown| shown.pose().len() != bone_count);
-        if self.shown.is_some() {
-            self.transition_to(&decompressed, step.play_rate);
-        } else {
-            self.shown = Some(InertializedPose::start(decompressed.pose.clone()));
+        let mut schedule = SearchSchedule::new(node.search_period);
+        schedule.restart();
+        Ok(Self {
+            features: candidate.features,
+            latent: candidate.latent,
+            schedule,
+            shown: InertializedPose::start(decompressed.pose.clone()),
+            decompressed,
+            output: AnimationFrame::new(Pose::from_joints(
+                sources.player_skeleton.rest_pose.to_vec(),
+            )),
+            query: FeatureQuery::from_channels(
+                channels
+                    .into_iter()
+                    .map(|channel| channel.dyn_clone())
+                    .collect(),
+            ),
+            last_projection: None,
+            since_projection: 0.0,
+            bones,
+            held: None,
+        })
+    }
+
+    fn restart(
+        &mut self,
+        node: &LearnedMotionMatchingNode,
+        step: Step,
+        sources: &Sources,
+    ) -> Result<(), String> {
+        let mut fresh = Self::start(node, sources)?;
+        std::mem::swap(&mut fresh.schedule, &mut self.schedule);
+        fresh.schedule.restart();
+        if self.pose().len() == fresh.pose().len() {
+            self.transition_to(&fresh.decompressed, step.play_rate);
+            std::mem::swap(&mut fresh.shown, &mut self.shown);
         }
-        self.adopt(candidate, decompressed);
-        self.schedule.restart();
-        self.last_projection = None;
-        self.initialised = true;
+        *self = fresh;
         Ok(())
+    }
+
+    fn step(
+        &mut self,
+        node: &LearnedMotionMatchingNode,
+        step: Step,
+        trajectory: Option<&MotionMatchingTrajectory>,
+        sources: &Sources,
+    ) -> Result<RootMotion, String> {
+        if let Err(error) = sources.check() {
+            self.held = Some(Hold::Mismatched(format!("{error:#}")));
+            return Ok(RootMotion::IDENTITY);
+        }
+        self.held = None;
+        let delta = match self.play(node, step, trajectory, sources) {
+            Ok(delta) => delta,
+            Err(Stop::Fail(reason)) => return Err(reason),
+            Err(Stop::Restart(reason)) => {
+                warn!("LearnedMotionMatchingNode restarts from its model's start: {reason}");
+                self.restart(node, step, sources)?;
+                RootMotion::IDENTITY
+            }
+        };
+        self.show(node, step.delta_time);
+        Ok(delta)
     }
 
     fn play(
@@ -326,7 +396,7 @@ impl LearnedMotionMatchingState {
         step: Step,
         trajectory: Option<&MotionMatchingTrajectory>,
         sources: &Sources,
-    ) -> Result<(), Stop> {
+    ) -> Result<RootMotion, Stop> {
         self.check_widths(sources)?;
         let dt = step.delta_time;
         self.schedule.tick(dt);
@@ -346,20 +416,18 @@ impl LearnedMotionMatchingState {
         if let Some(candidate) = candidate {
             self.jump(candidate, step, sources)?;
         } else if step.played() > 0.0 {
-            let decompressed = sources
+            self.decompressed = sources
                 .decompress(&self.features, &self.latent)
                 .map_err(Stop::restart)?;
-            self.adopt_pose(decompressed);
         }
-        self.delta = self.root_delta(step);
-        Ok(())
+        Ok(self.root_delta(step))
     }
 
     fn check_widths(&self, sources: &Sources) -> Result<(), Stop> {
         let model = sources.model;
         let same = model.feature_dims() == self.features.len()
             && model.latent_dims() == self.latent.len()
-            && sources.skeleton.bone_count() == self.pose.len();
+            && sources.skeleton.bone_count() == self.pose().len();
         if same {
             Ok(())
         } else {
@@ -424,10 +492,7 @@ impl LearnedMotionMatchingState {
                 trajectory: Vec::new(),
             }));
         };
-        let channels = self
-            .query
-            .as_ref()
-            .ok_or_else(|| Stop::Fail("the node has no query".into()))?;
+        let channels = &self.query;
         let simulation =
             Transform::from_translation_rotation(trajectory.translation, trajectory.rotation);
         let samples = trajectory.rescaled(step.play_rate);
@@ -511,7 +576,9 @@ impl LearnedMotionMatchingState {
         }
         let decompressed = candidate.decompressed(sources).map_err(Stop::restart)?;
         self.transition_to(&decompressed, step.play_rate);
-        self.adopt(candidate, decompressed);
+        self.features = candidate.features;
+        self.latent = candidate.latent;
+        self.decompressed = decompressed;
         if let Some(last) = self.last_projection.as_mut() {
             last.jumped = true;
         }
@@ -519,26 +586,11 @@ impl LearnedMotionMatchingState {
     }
 
     fn transition_to(&mut self, destination: &DecompressedPose, play_rate: f32) {
-        if let Some(shown) = self.shown.as_mut() {
-            shown.transition(
-                &destination.pose,
-                &destination.velocity.scaled(play_rate),
-                &self.velocity.scaled(play_rate),
-            );
-        }
-    }
-
-    fn adopt(&mut self, candidate: Candidate, decompressed: DecompressedPose) {
-        self.features = candidate.features;
-        self.latent = candidate.latent;
-        self.adopt_pose(decompressed);
-    }
-
-    fn adopt_pose(&mut self, decompressed: DecompressedPose) {
-        self.pose = decompressed.pose;
-        self.velocity = decompressed.velocity;
-        self.root_velocity = decompressed.root_velocity;
-        self.root_angular_velocity = decompressed.root_angular_velocity;
+        self.shown.transition(
+            &destination.pose,
+            &destination.velocity.scaled(play_rate),
+            &self.decompressed.velocity.scaled(play_rate),
+        );
     }
 
     fn root_delta(&self, step: Step) -> RootMotion {
@@ -547,16 +599,18 @@ impl LearnedMotionMatchingState {
             return RootMotion::IDENTITY;
         }
         RootMotion {
-            translation: self.root_velocity * played,
-            rotation: from_scaled_angle_axis(self.root_angular_velocity * played),
+            translation: self.decompressed.root_velocity * played,
+            rotation: from_scaled_angle_axis(self.decompressed.root_angular_velocity * played),
         }
     }
 
     fn show(&mut self, node: &LearnedMotionMatchingNode, dt: f32) {
-        let (Some(shown), Some(bones)) = (&mut self.shown, &self.bones) else {
-            return;
-        };
-        shown.update(&self.pose, &self.velocity, node.blend_halflife, dt);
-        bones.write(shown.pose(), &mut self.output);
+        self.shown.update(
+            &self.decompressed.pose,
+            &self.decompressed.velocity,
+            node.blend_halflife,
+            dt,
+        );
+        self.bones.write(self.shown.pose(), &mut self.output);
     }
 }

@@ -1,12 +1,12 @@
 use std::f32::consts::FRAC_PI_2;
 use std::time::Duration;
 
-use concerto_lmm::{LearnedMotionMatchingNode, LearnedMotionModel};
+use concerto_lmm::{LearnedMotionMatchingNode, LearnedMotionModel, StartState, TrainedModel};
 use concerto_motion_matching::{MotionMatchingTrajectory, TrajectorySample};
 use concerto_name::name;
 use glam::{Quat, Vec3};
 
-use crate::fixture::{networks, Stage, CHILD};
+use crate::fixture::{narrow_networks, networks, Stage, CHILD};
 
 const FRAME: Duration = Duration::from_millis(50);
 const PLAY_RATE: f32 = 2.0;
@@ -57,17 +57,17 @@ fn towards(normalised: [f32; 2]) -> MotionMatchingTrajectory {
 fn a_node_plays_its_model_from_the_start_steps_it_and_jumps_to_what_the_projector_finds() {
     let mut stage = Stage::new();
     let trained = stage.trained(networks());
-    let model = stage.add(LearnedMotionModel::trained_from(trained));
-    let node = LearnedMotionMatchingNode::new(model)
+    let model = stage.add(LearnedMotionModel::trained_from(trained.clone()));
+    let node = LearnedMotionMatchingNode::new(model.clone())
         .with_search_period(0.02)
         .with_play_rate(PLAY_RATE)
         .with_play_rate_param(name!("rate"));
 
     let character = stage.play(node, stage.skeleton.clone());
 
-    assert!(stage.state(&character, |state| state.is_initialised()));
+    assert!(stage.state(&character, |state| state.playing().is_some()));
     assert_features(
-        &stage.state(&character, |state| state.features().to_vec()),
+        &stage.playing(&character, |playing| playing.features().to_vec()),
         &START,
         "the node starts from the model's start",
     );
@@ -92,7 +92,7 @@ fn a_node_plays_its_model_from_the_start_steps_it_and_jumps_to_what_the_projecto
 
     stage.advance(FRAME);
     assert_features(
-        &stage.state(&character, |state| state.features().to_vec()),
+        &stage.playing(&character, |playing| playing.features().to_vec()),
         &stepped(START, 1.0),
         "an update advances the features by the stepper's rate times dt * r",
     );
@@ -105,11 +105,11 @@ fn a_node_plays_its_model_from_the_start_steps_it_and_jumps_to_what_the_projecto
     stage.publish(&character, towards([0.15, 0.0]));
     stage.advance(FRAME);
     assert_features(
-        &stage.state(&character, |state| state.features().to_vec()),
+        &stage.playing(&character, |playing| playing.features().to_vec()),
         &stepped(START, 2.0),
         "a projection within same_state_tolerance changes nothing",
     );
-    let last = stage.state(&character, |state| state.last_projection().cloned());
+    let last = stage.playing(&character, |playing| playing.last_projection().cloned());
     let last = last.expect("the node searched");
     assert!(!last.jumped);
     let child = stage.bone(&character, CHILD).translation;
@@ -120,13 +120,15 @@ fn a_node_plays_its_model_from_the_start_steps_it_and_jumps_to_what_the_projecto
     stage.advance(FRAME);
     let expected = stepped(START, 3.0);
     assert_features(
-        &stage.state(&character, |state| state.features().to_vec()),
+        &stage.playing(&character, |playing| playing.features().to_vec()),
         &[1.0, 1.0, expected[2], expected[3], expected[4]],
         "a projection beyond same_state_tolerance replaces the features",
     );
-    let last = stage.state(&character, |state| state.last_projection().cloned());
+    let last = stage.playing(&character, |playing| playing.last_projection().cloned());
     assert!(last.expect("the node searched").jumped);
-    let target = stage.state(&character, |state| state.pose().joints()[CHILD].translation);
+    let target = stage.playing(&character, |playing| {
+        playing.pose().joints()[CHILD].translation
+    });
     assert!(
         target.distance(Vec3::new(PROJECTED_LATENT[0], 1.0, 0.0)) < NEAR,
         "the node's pose is the candidate's: {target:?}"
@@ -154,16 +156,18 @@ fn a_node_plays_its_model_from_the_start_steps_it_and_jumps_to_what_the_projecto
         motion.rotation
     );
 
-    let held = stage.state(&character, |state| state.features().to_vec());
+    let held = stage.playing(&character, |playing| playing.features().to_vec());
     stage.set_float(&character, name!("rate"), 0.0);
     stage.publish(&character, towards([-1.0, -1.0]));
     stage.advance(FRAME);
     assert_features(
-        &stage.state(&character, |state| state.features().to_vec()),
+        &stage.playing(&character, |playing| playing.features().to_vec()),
         &held,
         "a play rate of 0 advances nothing and drops the search that is due",
     );
-    let target = stage.state(&character, |state| state.pose().joints()[CHILD].translation);
+    let target = stage.playing(&character, |playing| {
+        playing.pose().joints()[CHILD].translation
+    });
     assert!(
         target.distance(Vec3::new(PROJECTED_LATENT[0], 1.0, 0.0)) < NEAR,
         "a play rate of 0 holds the pose: {target:?}"
@@ -187,7 +191,7 @@ fn a_node_plays_its_model_from_the_start_steps_it_and_jumps_to_what_the_projecto
     stage.set_float(&character, name!("rate"), 1.0);
     stage.publish(&character, published.clone());
     stage.advance(FRAME);
-    let last = stage.state(&character, |state| state.last_projection().cloned());
+    let last = stage.playing(&character, |playing| playing.last_projection().cloned());
     let last = last.expect("the node searched");
     let rescaled = published.rescaled(PLAY_RATE);
     let local = published.rotation.inverse() * (rescaled[0].position - published.translation);
@@ -213,6 +217,42 @@ fn a_node_plays_its_model_from_the_start_steps_it_and_jumps_to_what_the_projecto
     assert_eq!(last.simulation.rotation, published.rotation);
     assert_eq!(last.trajectory, rescaled);
 
+    let held = stage.bone(&character, CHILD).translation;
+    let narrow = TrainedModel {
+        start: StartState {
+            latent: vec![0.75],
+            ..trained.start.clone()
+        },
+        ..trained.clone()
+    };
+    stage.put(model.id(), LearnedMotionModel::trained_from(narrow));
+    let onnx = narrow_networks();
+    let reloaded = trained.networks;
+    for (network, onnx) in [
+        (&reloaded.decompressor, onnx.decompressor),
+        (&reloaded.stepper, onnx.stepper),
+        (&reloaded.projector, onnx.projector),
+    ] {
+        stage.advance(FRAME);
+        assert_eq!(
+            stage.bone(&character, CHILD).translation,
+            held,
+            "a node holds its pose while its model and networks do not fit each other"
+        );
+        assert_eq!(stage.root_motion(&character).translation, Vec3::ZERO);
+        assert!(!stage.state(&character, |state| state.has_failed()));
+        stage.put_network(network, onnx);
+    }
+    stage.advance(FRAME);
+    assert_features(
+        &stage.playing(&character, |playing| playing.features().to_vec()),
+        &START,
+        "a node starts again once its reloaded model and networks fit",
+    );
+    stage.advance(FRAME);
+    let child = stage.bone(&character, CHILD).translation;
+    assert!(child.distance(held) > 0.001, "it plays again: {child:?}");
+
     let unpaused = jumped_after(&[FRAME; 4]);
     let paused = jumped_after(&[FRAME, FRAME, FRAME, FRAME, Duration::ZERO]);
     assert!(
@@ -232,7 +272,7 @@ fn jumped_after(frames: &[Duration]) -> Vec3 {
     }
     stage.publish(&character, towards([1.0, 1.0]));
     stage.advance(FRAME);
-    let last = stage.state(&character, |state| state.last_projection().cloned());
+    let last = stage.playing(&character, |playing| playing.last_projection().cloned());
     assert!(last.expect("the node searched").jumped);
     stage.bone(&character, CHILD).translation
 }

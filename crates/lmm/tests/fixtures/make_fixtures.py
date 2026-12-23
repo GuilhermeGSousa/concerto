@@ -40,6 +40,9 @@ PROJECTED_LATENT = [0.5, 2.0]
 
 WRONG_POSE = POSE - 1
 
+NARROW_LATENT = 1
+NARROW_STATE = FEATURES + NARROW_LATENT
+
 
 def dense(shape, entries):
     values = numpy.zeros(shape, dtype=numpy.float32)
@@ -90,6 +93,23 @@ def main():
         "decompressor_wrong_width",
         numpy.zeros((WRONG_POSE, STATE), dtype=numpy.float32),
         numpy.zeros(WRONG_POSE, dtype=numpy.float32),
+    )
+    write(
+        "narrow_decompressor",
+        dense((POSE, NARROW_STATE), {(CHILD_TRANSLATION + 0, FEATURES + 0): 1.0}),
+        dense(POSE, DECOMPRESSOR_BIAS),
+    )
+    write(
+        "narrow_stepper",
+        numpy.zeros((NARROW_STATE, NARROW_STATE), dtype=numpy.float32),
+        numpy.array(STEPPER_RATE[:NARROW_STATE], dtype=numpy.float32),
+    )
+    write(
+        "narrow_projector",
+        numpy.eye(NARROW_STATE, FEATURES, dtype=numpy.float32),
+        numpy.array(
+            [0.0] * FEATURES + PROJECTED_LATENT[:NARROW_LATENT], dtype=numpy.float32
+        ),
     )
 
 

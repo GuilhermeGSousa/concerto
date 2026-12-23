@@ -33,14 +33,15 @@ use concerto_foundation::{
         derived::DerivedInputs,
         handle::AssetHandle,
         registry::AssetRegistry,
-        Asset, AssetId, ContentAssetRoot,
+        Asset, AssetId, ContentAssetRoot, LoadableAsset,
     },
     time::Time,
     transform::Transform,
 };
 use concerto_lmm::{
     Freshness, LearnedMotionMatchingNode, LearnedMotionMatchingPlugin, LearnedMotionMatchingState,
-    LearnedMotionModel, ModelNetworks, ModelTraining, Normalisation, StartState, TrainedModel,
+    LearnedMotionModel, ModelNetworks, ModelTraining, Normalisation, Playing, StartState,
+    TrainedModel,
 };
 use concerto_mesh::{skeleton::SkeletonComponent, JointPose, Skeleton};
 use concerto_motion_matching::{
@@ -176,6 +177,14 @@ pub fn nan_stepper_networks() -> OnnxFiles {
     OnnxFiles {
         stepper: include_bytes!("../fixtures/stepper_nan.onnx"),
         ..networks()
+    }
+}
+
+pub fn narrow_networks() -> OnnxFiles {
+    OnnxFiles {
+        decompressor: include_bytes!("../fixtures/narrow_decompressor.onnx"),
+        stepper: include_bytes!("../fixtures/narrow_stepper.onnx"),
+        projector: include_bytes!("../fixtures/narrow_projector.onnx"),
     }
 }
 
@@ -444,6 +453,14 @@ impl Stage {
         self.server.add(skeleton)
     }
 
+    pub fn put<A: LoadableAsset>(&self, id: AssetId, asset: A) {
+        self.server.insert_loaded(id, asset);
+    }
+
+    pub fn put_network(&self, network: &AssetHandle<Network>, onnx: &[u8]) {
+        self.put(network.id(), Network::from_onnx(onnx.to_vec()).unwrap());
+    }
+
     pub fn model(&self, handle: &AssetHandle<LearnedMotionModel>) -> Option<&LearnedMotionModel> {
         self.app
             .get_resource::<AssetStore<LearnedMotionModel>>()
@@ -539,6 +556,14 @@ impl Stage {
                 result = Some(read(state));
             });
         result.expect("the player plays a learned motion matching node")
+    }
+}
+
+impl Stage {
+    pub fn playing<R>(&mut self, character: &Character, read: impl Fn(&Playing) -> R) -> R {
+        self.state(character, |state| {
+            read(state.playing().expect("the node plays"))
+        })
     }
 }
 

@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use concerto_asset_format::Tagged;
-use concerto_foundation::assets::handle::AssetHandle;
+use concerto_foundation::assets::{handle::AssetHandle, AssetId};
 use concerto_lmm::{LearnedMotionMatchingNode, LearnedMotionModel, TrainingSettings};
 use concerto_mesh::Skeleton;
 use concerto_motion_matching::{
@@ -17,10 +17,12 @@ use crate::fixture::{
 
 const FRAME: Duration = Duration::from_millis(50);
 const FRAMES: usize = 4;
+const MISSING: AssetId = AssetId::from_bytes([7; 16]);
 
 enum Outcome {
     FailsToLoad { naming: &'static str },
     Rests { warned: bool },
+    WaitsForItsStepper,
     Fails { naming: &'static [&'static str] },
     PlaysUnsearched,
     Restarts,
@@ -98,6 +100,17 @@ fn a_model_that_cannot_play_is_refused_and_a_node_recovers_from_one_that_breaks(
             },
         },
         Refusal {
+            name: "a model whose stepper is missing",
+            model: |stage| {
+                let mut trained = stage.trained(networks());
+                trained.networks.stepper = AssetHandle::weak(MISSING);
+                Some(LearnedMotionModel::trained_from(trained))
+            },
+            player: skeleton,
+            samples: None,
+            outcome: Outcome::WaitsForItsStepper,
+        },
+        Refusal {
             name: "a decompressor of the wrong width",
             model: |stage| {
                 Some(LearnedMotionModel::trained_from(
@@ -171,9 +184,13 @@ fn a_model_that_cannot_play_is_refused_and_a_node_recovers_from_one_that_breaks(
             stage.advance(FRAME);
         }
 
-        let initialised = stage.state(&character, |state| state.is_initialised());
+        let initialised = stage.state(&character, |state| state.playing().is_some());
         let failed = stage.state(&character, |state| state.has_failed());
-        let searched = stage.state(&character, |state| state.last_projection().is_some());
+        let searched = stage.state(&character, |state| {
+            state
+                .playing()
+                .is_some_and(|playing| playing.last_projection().is_some())
+        });
         let child = stage.bone(&character, CHILD).translation;
         let motion = stage.root_motion(&character);
         let rest = Vec3::new(0.0, 1.0, 0.0);
@@ -189,6 +206,18 @@ fn a_model_that_cannot_play_is_refused_and_a_node_recovers_from_one_that_breaks(
                     warnings.len(),
                     usize::from(warned),
                     "{name}: one warning for an untrained model and none for a missing one: {warnings:?}"
+                );
+            }
+            Outcome::WaitsForItsStepper => {
+                assert!(!initialised && !failed, "{name}");
+                assert_eq!(child, rest, "{name}: the node holds the rest pose");
+                assert_eq!(log.warnings().len(), 0, "{name}: {:?}", log.warnings());
+                stage.put_network(&AssetHandle::weak(MISSING), networks().stepper);
+                stage.advance(FRAME);
+                stage.advance(FRAME);
+                assert!(
+                    stage.state(&character, |state| state.playing().is_some()),
+                    "{name}: it plays once the network is there"
                 );
             }
             Outcome::Fails { naming } => {
