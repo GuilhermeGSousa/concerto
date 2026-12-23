@@ -10,7 +10,7 @@ use serde_json::json;
 use crate::fixture::{
     child_translation, nan_stepper_networks, networks, skeleton, walk_clip, wrong_width_networks,
     OnnxFiles, Project, TrainingDirectory, DATABASE_ADDRESS, KEYS_PER_SECOND, LATENT,
-    MODEL_ADDRESS, ROOT_TURN, SKELETON_ADDRESS,
+    MODEL_ADDRESS, ROOT_TURN, SHORT_DATABASE_ADDRESS, SKELETON_ADDRESS,
 };
 
 const FRAMES: usize = 60;
@@ -98,6 +98,14 @@ fn a_settings_file_is_exported_and_its_trained_networks_imported_beside_the_mode
             naming: "Skeleton",
         },
         RefusedSettings {
+            text: format!("model = \"{MODEL_ADDRESS}\"\ndatabase = \"{SHORT_DATABASE_ADDRESS}\""),
+            naming: "20 frames",
+        },
+        RefusedSettings {
+            text: format!("model = \"learned.gasset\"\ndatabase = \"{DATABASE_ADDRESS}\""),
+            naming: "content/",
+        },
+        RefusedSettings {
             text: format!("model = \"../a.gasset\"\ndatabase = \"{DATABASE_ADDRESS}\""),
             naming: "../a.gasset",
         },
@@ -121,6 +129,12 @@ fn a_settings_file_is_exported_and_its_trained_networks_imported_beside_the_mode
             format!("exported {MODEL_ADDRESS}: 60 frames, 2 bones, 5 features"),
             "  Clip events a learned node will not fire: 0".to_owned(),
         ]
+    );
+    let again = export_training(&server, &types.read(), &out.join("settings.toml"), &out);
+    assert_eq!(
+        again.unwrap(),
+        exported,
+        "an export takes the settings an earlier one left in its directory"
     );
     assert!(
         out.join("train.py").is_file() && out.join("requirements.txt").is_file(),

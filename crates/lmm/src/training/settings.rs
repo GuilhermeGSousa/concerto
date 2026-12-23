@@ -6,6 +6,7 @@ use std::{
 use anyhow::{ensure, Context};
 use serde::Deserialize;
 
+const CONTENT: &str = "content/";
 const EXTENSION: &str = ".gasset";
 
 /// What a training is run with, read from its settings file.
@@ -54,25 +55,29 @@ impl TrainingSettings {
     ///
     /// Returns an error naming the file when it cannot be read, is not TOML, lacks `model` or
     /// `database`, has a key that is not a setting, sets `latent_dims` or `iterations` to 0, or
-    /// names a `model` that is not the address of a `.gasset` file.
+    /// names a `model` that is not the address of a `.gasset` file under `content/`.
     pub fn read(path: &Path) -> anyhow::Result<Self> {
-        Self::parse(path).with_context(|| Self::of_file(path))
+        Self::parse(&Self::text(path)?).with_context(|| Self::of_file(path))
     }
 
     pub(crate) fn of_file(path: &Path) -> String {
         format!("the training settings '{}'", path.display())
     }
 
-    fn parse(path: &Path) -> anyhow::Result<Self> {
-        let settings: Self = toml::from_str(&fs::read_to_string(path)?)?;
+    pub(crate) fn text(path: &Path) -> anyhow::Result<String> {
+        fs::read_to_string(path).with_context(|| Self::of_file(path))
+    }
+
+    pub(crate) fn parse(text: &str) -> anyhow::Result<Self> {
+        let settings: Self = toml::from_str(text)?;
         ensure!(settings.latent_dims > 0, "latent_dims is 0");
         ensure!(settings.iterations > 0, "iterations is 0");
         let plain = Path::new(&settings.model)
             .components()
             .all(|component| matches!(component, Component::Normal(_)));
         ensure!(
-            plain && settings.model.ends_with(EXTENSION),
-            "model = \"{}\" is not the address of a {EXTENSION} file of the project",
+            plain && settings.model.starts_with(CONTENT) && settings.model.ends_with(EXTENSION),
+            "model = \"{}\" is not the address of a {EXTENSION} file under {CONTENT}",
             settings.model
         );
         Ok(settings)

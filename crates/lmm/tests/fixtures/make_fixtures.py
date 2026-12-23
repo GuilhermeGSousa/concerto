@@ -90,6 +90,11 @@ def main():
         numpy.array([0.0] * FEATURES + PROJECTED_LATENT, dtype=numpy.float32),
     )
     write(
+        "projector_nan",
+        numpy.zeros((STATE, FEATURES), dtype=numpy.float32),
+        numpy.array([float("nan")] * STATE, dtype=numpy.float32),
+    )
+    write(
         "decompressor_wrong_width",
         numpy.zeros((WRONG_POSE, STATE), dtype=numpy.float32),
         numpy.zeros(WRONG_POSE, dtype=numpy.float32),

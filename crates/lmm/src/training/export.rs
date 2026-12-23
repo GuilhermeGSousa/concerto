@@ -20,6 +20,7 @@ use super::{
 };
 
 const SCALE_TOLERANCE: f32 = 1.0e-4;
+const SHORTEST_TRAINED_SPAN: usize = 20;
 
 struct SharedFile {
     name: &'static str,
@@ -57,7 +58,7 @@ const SHARED_FILES: [SharedFile; 3] = [
 /// # Errors
 ///
 /// Returns an error when the settings cannot be [read](TrainingSettings::read), when their
-/// database is not one of the registry or cannot be derived, when a file the import would write
+/// database is not one of the registry, cannot be derived or has no span of 20 frames, when a file the import would write
 /// holds another kind of asset, or when the content root is not a directory; `out` is then as it
 /// was. Returns one too when `out` holds anything but an earlier export, or cannot be written.
 ///
@@ -71,7 +72,9 @@ pub fn export_training(
     out: &Path,
 ) -> anyhow::Result<ExportedTraining> {
     let content = Content::of(server)?;
-    let read = TrainingSettings::read(settings)?;
+    let text = TrainingSettings::text(settings)?;
+    let read =
+        TrainingSettings::parse(&text).with_context(|| TrainingSettings::of_file(settings))?;
     let exporter = Exporter {
         content: &content,
         types,
@@ -82,7 +85,7 @@ pub fn export_training(
         .export()
         .with_context(|| TrainingSettings::of_file(settings))?;
     empty(out)?;
-    export.write(&TrainingDirectory::at(out), settings)?;
+    export.write(&TrainingDirectory::at(out), &text)?;
     Ok(export.summary(read.model))
 }
 
@@ -173,6 +176,11 @@ impl Exporter<'_> {
             .with_context(underived)?;
         let unbaked = || anyhow::anyhow!("the database {address} holds no baked frames");
         let features = database.feature_dims().ok_or_else(unbaked)?;
+        let spans: Vec<Range<usize>> = database.spans().ok_or_else(unbaked)?.collect();
+        ensure!(
+            spans.iter().any(|span| span.len() >= SHORTEST_TRAINED_SPAN),
+            "the database {address} has no clip range of {SHORTEST_TRAINED_SPAN} frames, which a training needs"
+        );
         let mut rows = Rows {
             database: &database,
             skeleton: &skeleton,
@@ -180,7 +188,6 @@ impl Exporter<'_> {
             dataset: Dataset::new(skeleton.bone_count(), features),
             animated_scale: false,
         };
-        let spans: Vec<Range<usize>> = database.spans().ok_or_else(unbaked)?.collect();
         for span in &spans {
             rows.add_span(span.clone()).with_context(|| {
                 format!("the frames of the database {address} cannot be made into training rows")
@@ -296,7 +303,7 @@ struct TrainingExport {
 }
 
 impl TrainingExport {
-    fn write(&self, directory: &TrainingDirectory, settings: &Path) -> anyhow::Result<()> {
+    fn write(&self, directory: &TrainingDirectory, settings: &str) -> anyhow::Result<()> {
         directory.write_settings(settings)?;
         directory.write_manifest(&self.manifest)?;
         directory.write_dataset(&self.dataset)?;

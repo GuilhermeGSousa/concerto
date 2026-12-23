@@ -280,8 +280,9 @@ cargo concerto train ../my-game/training/hero.toml --release
 The game is the nearest directory above the file that holds a `Cargo.toml`. It
 must be built with concerto's `learned-motion-matching` feature. The training
 directory `<out>` is `<target>/training/<pkg>/<name of the settings file>`, in
-the target directory `cargo metadata` reports, so trainings of other settings
-files are left alone. The steps:
+the target directory `cargo metadata` reports, so trainings of settings
+files with other names are left alone, and two files of the same name in
+different directories share one. The steps:
 
 1. Cargo: the native build of `build`, with `--release` when given.
 2. Export: runs `<exe> --export-training <out> --settings <settings.toml>`,

@@ -354,9 +354,8 @@ impl TrainingDirectory {
         TrainingSettings::read(&self.path.join(SETTINGS))
     }
 
-    pub(crate) fn write_settings(&self, settings: &Path) -> anyhow::Result<()> {
-        let bytes = fs::read(settings).with_context(|| TrainingSettings::of_file(settings))?;
-        self.write(SETTINGS, &bytes)
+    pub(crate) fn write_settings(&self, text: &str) -> anyhow::Result<()> {
+        self.write(SETTINGS, text.as_bytes())
     }
 
     pub(crate) fn manifest(&self) -> anyhow::Result<Manifest> {

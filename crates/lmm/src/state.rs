@@ -13,7 +13,7 @@ use log::{error, warn};
 
 use crate::{
     decompressed::DecompressedPose,
-    model::{LearnedMotionModel, Networks},
+    model::{LearnedMotionModel, Networks, StartState},
     node::LearnedMotionMatchingNode,
 };
 
@@ -233,6 +233,7 @@ impl LearnedMotionMatchingState {
 pub struct Playing {
     features: Vec<f32>,
     latent: Vec<f32>,
+    started_from: StartState,
     schedule: SearchSchedule,
     decompressed: DecompressedPose,
     shown: InertializedPose,
@@ -295,6 +296,7 @@ impl Playing {
         Ok(Self {
             features: candidate.features,
             latent: candidate.latent,
+            started_from: sources.model.start.clone(),
             schedule,
             shown: InertializedPose::start(decompressed.pose.clone()),
             decompressed,
@@ -363,7 +365,7 @@ impl Playing {
         trajectory: Option<&MotionMatchingTrajectory>,
         sources: &Sources,
     ) -> Result<RootMotion, Stop> {
-        self.check_widths(sources)?;
+        self.check_unchanged(sources)?;
         let dt = step.delta_time;
         self.schedule.tick(dt);
         self.since_projection += dt;
@@ -389,16 +391,14 @@ impl Playing {
         Ok(self.root_delta(step))
     }
 
-    fn check_widths(&self, sources: &Sources) -> Result<(), Stop> {
-        let model = sources.model;
-        let same = model.feature_dims() == self.features.len()
-            && model.latent_dims() == self.latent.len()
+    fn check_unchanged(&self, sources: &Sources) -> Result<(), Stop> {
+        let same = sources.model.start == self.started_from
             && sources.skeleton.bone_count() == self.pose().len();
         if same {
             Ok(())
         } else {
             Err(Stop::Restart(
-                "its model was reloaded with other widths".into(),
+                "its model was reloaded from another training".into(),
             ))
         }
     }
@@ -516,6 +516,11 @@ impl Playing {
             features: projected,
             latent,
         };
+        if !candidate.is_finite() {
+            return Err(Stop::Restart(
+                "the projector gave a value that is not finite".into(),
+            ));
+        }
         let from_query = squared_distance(&candidate.features, &query.normalised);
         let nearer = trajectory.is_none()
             || from_query < squared_distance(&self.features, &query.normalised);
@@ -535,11 +540,6 @@ impl Playing {
     }
 
     fn jump(&mut self, candidate: Candidate, step: Step, sources: &Sources) -> Result<(), Stop> {
-        if !candidate.is_finite() {
-            return Err(Stop::Restart(
-                "the projector gave a value that is not finite".into(),
-            ));
-        }
         let decompressed = candidate.decompressed(sources).map_err(Stop::restart)?;
         self.transition_to(&decompressed, step.play_rate);
         self.features = candidate.features;

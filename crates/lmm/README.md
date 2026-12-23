@@ -7,7 +7,8 @@ its clips in memory. The networks are ONNX files run on the CPU by
 natively and on the web.
 
 The design is in
-[.agents/specs/2026-12-20-learned-motion-matching-design.md](../../.agents/specs/2026-12-20-learned-motion-matching-design.md).
+[.agents/specs/2026-12-20-learned-motion-matching-design.md](../../.agents/specs/2026-12-20-learned-motion-matching-design.md),
+except for the model, its settings and the editor, which this file describes.
 This crate holds the model asset, the node that plays it, the export and import
 of a training, and the script that trains the networks between the two. A game runs the export and the import through
 [two flags of its own binary](#the-feature-and-the-flags), and
@@ -185,7 +186,7 @@ off the data. A published trajectory with fewer samples than the model's
 | The model, one of its networks or its skeleton is missing or still loading | holds the pose it has, the rest pose at first, with no root motion |
 | It plays, and the networks or the skeleton no longer fit the model, as between the reloads of a training's four files | the same, until they fit |
 | When it would start, a network is not of the width the model gives it, the Decompressor's bone count is not its skeleton's, none of its bones is in the player's skeleton, or the model's `start` cannot be decompressed | logs an error and stops: `has_failed()` is true until the state is reset |
-| A network fails to run, `x` or `z` stops being finite after a step or a jump, or the model was reloaded with other widths or another bone count | starts again from the model's `start` with one warning, blending from the pose it was showing |
+| A network fails to run, a step or a projection gives a value that is not finite, or the model was reloaded as another training wrote it, with another `start` or bone count | starts again from the model's `start` with one warning, blending from the pose it was showing |
 
 ### What it does not do
 
@@ -261,7 +262,8 @@ seed = 0
 | `seed` | the seed of the training's random numbers | 0 |
 
 `TrainingSettings::read` refuses a file with another key, a `latent_dims` or
-`iterations` of 0, or a `model` that is not the address of a `.gasset` file.
+`iterations` of 0, or a `model` that is not the address of a `.gasset` file
+under `content/`.
 
 ### Running one
 
@@ -364,7 +366,7 @@ rest pose's.
 It returns an error, and leaves `out` as it was, when the content root is not a
 directory, when the settings file is refused, when no `MotionDatabase` is at
 `database`, when it, its skeleton or a clip cannot be read, when it cannot be
-derived, or when one of the four files the import would write holds another kind
+derived, when none of its ranges bakes at least 20 frames, or when one of the four files the import would write holds another kind
 of asset. It refuses an `out` that is not empty and holds no
 `.concerto-training` file, so it never empties a directory it did not write.
 

@@ -43,8 +43,8 @@ use concerto_lmm::{
 use concerto_mesh::{skeleton::SkeletonComponent, JointPose, Skeleton};
 use concerto_motion_matching::{
     BonePositions, FeatureChannelData, JointAxis, MotionDatabase, MotionEntry,
-    MotionMatchingTrajectory, SimulationBoneSettings, SimulationFacing, TrajectoryPositions,
-    TrajectorySettings,
+    MotionMatchingTrajectory, SimulationBoneSettings, SimulationFacing, TimeRange,
+    TrajectoryPositions, TrajectorySettings,
 };
 use concerto_name::Name;
 use concerto_neural::Network;
@@ -177,6 +177,13 @@ pub fn nan_stepper_networks() -> OnnxFiles {
     }
 }
 
+pub fn nan_projector_networks() -> OnnxFiles {
+    OnnxFiles {
+        projector: include_bytes!("../fixtures/projector_nan.onnx"),
+        ..networks()
+    }
+}
+
 pub fn narrow_networks() -> OnnxFiles {
     OnnxFiles {
         decompressor: include_bytes!("../fixtures/narrow_decompressor.onnx"),
@@ -188,6 +195,7 @@ pub fn narrow_networks() -> OnnxFiles {
 pub const SKELETON_ADDRESS: &str = "content/skeleton.gasset";
 const CLIP_ADDRESS: &str = "content/walk.gasset";
 pub const DATABASE_ADDRESS: &str = "content/locomotion.gasset";
+pub const SHORT_DATABASE_ADDRESS: &str = "content/short.gasset";
 pub const MODEL_ADDRESS: &str = "content/learned/locomotion.gasset";
 
 pub struct Project {
@@ -218,6 +226,16 @@ impl Project {
         project.skeleton = project.save(&skeleton(), SKELETON_ADDRESS);
         project.clip = project.save(&walk_clip(), CLIP_ADDRESS);
         project.save_database(1.0);
+        project.save(
+            &project.database(
+                1.0,
+                vec![TimeRange {
+                    start: 0.0,
+                    end: 0.5,
+                }],
+            ),
+            SHORT_DATABASE_ADDRESS,
+        );
         project
     }
 
@@ -271,12 +289,12 @@ impl Project {
         save_content_asset_into(value, self.directory.path(), address, &mut self.registry).unwrap()
     }
 
-    pub fn save_database(&mut self, trajectory_weight: f32) {
-        let database = MotionDatabase {
+    fn database(&self, trajectory_weight: f32, ranges: Vec<TimeRange>) -> MotionDatabase {
+        MotionDatabase {
             skeleton: AssetHandle::weak(self.skeleton),
             entries: vec![MotionEntry {
                 clip: AssetHandle::weak(self.clip),
-                ranges: Vec::new(),
+                ranges,
                 mirrored: false,
             }],
             rate: 30.0,
@@ -290,8 +308,14 @@ impl Project {
             },
             channels: channels(trajectory_weight),
             ..Default::default()
-        };
-        self.database = self.save(&database, DATABASE_ADDRESS);
+        }
+    }
+
+    pub fn save_database(&mut self, trajectory_weight: f32) {
+        self.database = self.save(
+            &self.database(trajectory_weight, Vec::new()),
+            DATABASE_ADDRESS,
+        );
     }
 
     pub fn model(&self) -> LearnedMotionModel {

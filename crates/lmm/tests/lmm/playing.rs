@@ -217,6 +217,24 @@ fn a_node_plays_its_model_from_the_start_steps_it_and_jumps_to_what_the_projecto
     assert_eq!(last.simulation.rotation, published.rotation);
     assert_eq!(last.trajectory, rescaled);
 
+    let retrained = StartState {
+        features: vec![0.5, 0.0, 0.0, 1.0, 0.0],
+        ..trained.start.clone()
+    };
+    stage.put(
+        model.id(),
+        LearnedMotionModel {
+            start: retrained.clone(),
+            ..trained.clone()
+        },
+    );
+    stage.advance(FRAME);
+    assert_features(
+        &stage.playing(&character, |playing| playing.features().to_vec()),
+        &retrained.features,
+        "a node starts again from a model that another training wrote",
+    );
+
     let held = stage.bone(&character, CHILD).translation;
     let narrow = LearnedMotionModel {
         start: StartState {

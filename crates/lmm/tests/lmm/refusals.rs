@@ -8,8 +8,8 @@ use concerto_reflect::ReflectedValue;
 use glam::Vec3;
 
 use crate::fixture::{
-    nan_stepper_networks, networks, skeleton, stranger_skeleton, wrong_width_networks, ErrorLog,
-    Stage, CHILD,
+    nan_projector_networks, nan_stepper_networks, networks, skeleton, stranger_skeleton,
+    wrong_width_networks, ErrorLog, Stage, CHILD,
 };
 
 const FRAME: Duration = Duration::from_millis(50);
@@ -104,6 +104,13 @@ fn a_model_that_cannot_play_is_refused_and_a_node_recovers_from_one_that_breaks(
         Refusal {
             name: "a stepper that returns a NaN",
             model: |stage| Some(stage.trained(nan_stepper_networks())),
+            player: skeleton,
+            samples: None,
+            outcome: Outcome::Restarts,
+        },
+        Refusal {
+            name: "a projector that returns a NaN",
+            model: |stage| Some(stage.trained(nan_projector_networks())),
             player: skeleton,
             samples: None,
             outcome: Outcome::Restarts,
