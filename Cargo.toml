@@ -69,6 +69,7 @@ concerto-motion-matching-gizmos = { path = "crates/motion-matching-gizmos", vers
 concerto-name = { path = "crates/name", version = "0.1.0" }
 concerto-navigation = { path = "crates/navigation", version = "0.1.0" }
 concerto-navigation-gizmos = { path = "crates/navigation-gizmos", version = "0.1.0" }
+concerto-net = { path = "crates/net", version = "0.1.0" }
 concerto-noise = { path = "crates/noise", version = "0.1.0" }
 concerto-obj = { path = "crates/obj", version = "0.1.0" }
 concerto-particles = { path = "crates/particles", version = "0.1.0" }

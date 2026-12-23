@@ -25,6 +25,7 @@
 "crates/navigation" = 23
 "crates/navigation-gizmos" = 1
 "crates/net" = 3
+"crates/net-renet" = 1
 "crates/noise" = 3
 "crates/obj" = 2
 "crates/particles" = 3

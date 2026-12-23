@@ -5,10 +5,8 @@ hosts and simulates; the others join and copy it. It is built for small co-op
 sessions on a good connection: there is no client prediction, so a joiner's
 own character moves when the host's answer arrives.
 
-Not built yet: matching the entities of a scene file between machines,
-smoothing of received transforms, and a transport over the network
-(`concerto-net-renet`). Until the last one lands, a session runs only between
-`App`s in one process, over the in-memory transport.
+Not built yet: matching the entities of a scene file between machines, and
+smoothing of received transforms.
 
 ## Setting up
 
@@ -90,6 +88,26 @@ and removed components travel reliably and in order. Changed values travel
 unreliably: each is sent again every step until the other end acknowledges a
 step that carried it, so a lost packet never holds back newer data. A system
 ordered after `NetSet::Send` writes values the next step carries.
+
+## Over the network: `concerto-net-renet`
+
+```rust
+use concerto_net_renet::{HostSession, JoinSession, RenetPlugin};
+
+app.register_plugin(RenetPlugin);
+
+cmd.trigger(HostSession { port: 7777, max_joiners: 3 });
+cmd.trigger(JoinSession { address: "192.168.1.20:7777".parse()? });
+```
+
+`HostSession` listens on a UDP port on every interface; port 0 takes any free
+one, and a `Hosting` event gives the address bound. `JoinSession` connects to
+a host's address and port. A socket that cannot be opened ends in a
+`SessionEnded` with the reason. The host must be reachable at that address: a
+LAN, a VPN or a forwarded port. There is no lobby, invite or relay.
+
+Connections are neither encrypted nor authenticated. Anyone who can reach the
+port and runs the same build can join.
 
 ## The in-memory transport
 
