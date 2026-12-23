@@ -1733,6 +1733,7 @@ dependencies = [
  "concerto-reflect-macros",
  "glam 0.33.12",
  "log",
+ "proptest",
  "serde",
  "serde_json",
  "uuid",

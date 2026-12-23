@@ -6,6 +6,7 @@
 
 extern crate self as concerto_reflect;
 
+pub mod compact;
 mod json;
 mod kinds;
 mod leaves;
