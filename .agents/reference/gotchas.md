@@ -131,6 +131,13 @@ fix the entry in the same commit as the change that made it false.
   later is in no system's access, and `get` refuses it. Read an `InputSet`
   system's access only after `initialize`: before it, the system declares a
   read of the whole world.
+- **A `Mirror` entity is simulated somewhere else.** `Mirror`
+  (`concerto_foundation::mirror`) marks an entity whose simulated state is
+  written from outside this world. A system that decides or integrates state
+  excludes it with `Without<Mirror>`, as `follow_nav_steering` and
+  `steer_nav_agents` do; one that forgets overwrites what the outside wrote. A
+  system that derives presentation from that state, such as animation, still
+  runs on it.
 
 ## Rendering
 

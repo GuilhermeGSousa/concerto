@@ -418,6 +418,14 @@ fn a_link_spawns_its_scene_applies_its_changes_and_respawns_keeping_own_children
         })
     );
     assert_eq!(
+        at(&["inner", "room/chair"]).find_linked_by(outer, |link| {
+            app.main()
+                .world()
+                .get_component_for_entity::<SceneLink>(link)
+        }),
+        Some(deep_chair)
+    );
+    assert_eq!(
         parent(&app, guest),
         Some(linked(&mut app, inner, "room/chair#1"))
     );

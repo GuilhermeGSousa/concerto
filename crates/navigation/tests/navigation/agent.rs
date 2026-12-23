@@ -16,6 +16,7 @@ use concerto_ecs::{
 };
 use concerto_foundation::{
     assets::{AssetId, asset_server::AssetServer, handle::AssetHandle},
+    mirror::Mirror,
     transform::Transform,
 };
 use concerto_name::Name;
@@ -164,7 +165,11 @@ fn an_agent_sent_to_an_anchor_walks_there_and_takes_the_points_facing() {
         c,
     );
     app.update();
+    let start = Vec3::new(0.0, 0.0, -0.5);
+    let mirror =
+        world(&mut app).spawn((Transform::from_translation(start), NavAgent::new(), Mirror));
     world(&mut app).insert(NavDestination::to_anchor(Name::new("corner")), agent);
+    world(&mut app).insert(NavDestination::to_anchor(Name::new("corner")), mirror);
 
     let arrived = walk_until_arrived(&mut app, 600);
 
@@ -179,6 +184,7 @@ fn an_agent_sent_to_an_anchor_walks_there_and_takes_the_points_facing() {
     assert!(!has_destination(&mut app, agent));
     assert!(route(&mut app, agent).is_none());
     assert!(position(&mut app, agent).distance(Vec3::new(4.0, 0.0, 4.0)) <= 0.25 + 1e-3);
+    assert_eq!(position(&mut app, mirror), start);
 }
 
 #[test]

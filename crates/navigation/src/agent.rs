@@ -8,6 +8,7 @@ use concerto_ecs::{
 };
 use concerto_foundation::{
     assets::{AssetId, asset_server::AssetServer, asset_store::AssetStore},
+    mirror::Mirror,
     transform::GlobalTransform,
 };
 use concerto_name::Name;
@@ -351,15 +352,20 @@ pub fn plan_nav_routes(
 }
 
 /// Moves each agent's `NavSteering` along its route, and stops it on the last point.
+///
+/// An agent that is a [`Mirror`] is not steered: what it mirrors steers it.
 pub fn steer_nav_agents(
-    mut agents: Query<(
-        Entity,
-        &NavAgent,
-        &NavDestination,
-        &GlobalTransform,
-        &mut NavRoute,
-        &mut NavSteering,
-    )>,
+    mut agents: Query<
+        (
+            Entity,
+            &NavAgent,
+            &NavDestination,
+            &GlobalTransform,
+            &mut NavRoute,
+            &mut NavSteering,
+        ),
+        Without<Mirror>,
+    >,
     graph: Res<NavGraph>,
     mut arrived: EventWriter<NavArrived>,
     mut cmd: CommandQueue,
