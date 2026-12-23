@@ -1,9 +1,11 @@
+use concerto_ecs::component::removed::RemovedComponents;
 use concerto_ecs::component::{Component, ComponentLifecycleCallback, ComponentLifecycleContext};
 use concerto_ecs::reflect::{ReflectComponent, ReflectSceneComponent};
 use concerto_ecs::world::RestrictedWorld;
-use concerto_ecs::{Changed, CommandQueue, Entity, Query, Res, ResMut, Without};
+use concerto_ecs::{Added, Changed, CommandQueue, Entity, Query, Res, ResMut, With, Without};
 
 use concerto_foundation::assets::handle::AssetHandle;
+use concerto_foundation::mirror::Mirror;
 use concerto_foundation::transform::GlobalTransform;
 use concerto_mesh::Mesh;
 use concerto_reflect::{Reflect, ReflectDefault};
@@ -191,6 +193,10 @@ pub fn build_box_colliders(
 /// [`CollisionLayers`] if present, reports contacts when [`Contacts`] is present, and gets a
 /// [`TransformInterpolation`] when it has a `RigidBody`. A `Sensor` on a mesh collider is ignored,
 /// and a sensor with a dynamic rigid body is made kinematic.
+///
+/// A [`Mirror`] with a `RigidBody` gets a kinematic body whatever the `RigidBody` says and no
+/// `TransformInterpolation`: its `Transform` moves the body, see
+/// [`step_simulation`](crate::simulation::step_simulation).
 pub fn register_colliders(
     colliders: Query<
         (
@@ -205,6 +211,7 @@ pub fn register_colliders(
             Option<&Contacts>,
             Option<&GravityScale>,
             Option<&CollisionLayers>,
+            Option<&Mirror>,
         ),
         Without<BodyId>,
     >,
@@ -224,6 +231,7 @@ pub fn register_colliders(
         contacts,
         gravity_scale,
         layers,
+        mirror,
     ) in colliders.iter()
     {
         let Some(shape) = collider.shape(mesh_shapes.as_deref()) else {
@@ -246,10 +254,16 @@ pub fn register_colliders(
             (None, _) => false,
         };
         let transform = global_transform.to_transform();
+        let followed = rigid_body
+            .filter(|_| mirror.is_some())
+            .map(|rigid_body| RigidBody {
+                motion_type: MotionType::Kinematic,
+                ..rigid_body.clone()
+            });
         let body_id = physics_state.create_body(
             shape,
             &transform,
-            rigid_body,
+            followed.as_ref().or(rigid_body),
             offset,
             sensor,
             gravity_scale.map_or(1.0, |scale| scale.0),
@@ -265,8 +279,29 @@ pub fn register_colliders(
         }
         cmd.insert(body_id, entity);
 
-        if rigid_body.is_some() {
+        if rigid_body.is_some() && mirror.is_none() {
             cmd.insert(TransformInterpolation::from_transform(&transform), entity);
         }
+    }
+}
+
+/// Destroys the body of every [`RigidBody`] entity that gained or lost [`Mirror`], so that
+/// [`register_colliders`], ordered after this, builds it again the other way: followed or
+/// simulated. The entity's [`BodyId`] changes.
+pub fn rebuild_mirrored_bodies(
+    gained: Query<Entity, (Added<Mirror>, With<BodyId>, With<RigidBody>)>,
+    mut lost: RemovedComponents<Mirror>,
+    bodies: Query<&BodyId, With<RigidBody>>,
+    mut physics_state: ResMut<PhysicsState>,
+    mut cmd: CommandQueue,
+) {
+    for entity in gained.iter().chain(lost.read()) {
+        let Some(&body) = bodies.get_entity(entity) else {
+            continue;
+        };
+        physics_state.destroy_body(body);
+        physics_state.unregister_body_entity(body);
+        cmd.remove::<BodyId>(entity);
+        cmd.remove::<TransformInterpolation>(entity);
     }
 }

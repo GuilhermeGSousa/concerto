@@ -67,10 +67,11 @@ pub enum MotionType {
 /// Marks an entity's [`Collider`](crate::collider::Collider) as a dynamic
 /// body and describes its dynamics.
 ///
-/// The body itself is created by `Collider`'s lifecycle: spawn `RigidBody`
-/// in the same bundle as (or before) the `Collider` so it is visible when
-/// the body is created. Fields are read at that moment only — changing them
-/// afterwards does not affect the live body.
+/// The body itself is created by
+/// [`register_colliders`](crate::collider::register_colliders) in `LateUpdate`, for a `Collider`
+/// that has no body yet. The fields are read at that moment only: changing them afterwards
+/// does not affect the live body. On a [`Mirror`](concerto_foundation::mirror::Mirror) the body
+/// is kinematic whatever `motion_type` says.
 #[derive(Component, Clone, Debug)]
 pub struct RigidBody {
     /// Density in kg/m³; the body's mass is the collider shape's volume times

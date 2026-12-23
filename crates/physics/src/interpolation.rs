@@ -2,6 +2,8 @@ use concerto_ecs::{query::Query, resource::Res, Component};
 use concerto_foundation::{time::Time, transform::Transform};
 use glam::{Quat, Vec3};
 
+use crate::ragdoll::BodyPose;
+
 /// The last two fixed-step poses of a physics body.
 ///
 /// Physics advances in [`Time::fixed_delta_time`] increments, so a body's raw
@@ -37,8 +39,13 @@ impl TransformInterpolation {
         self.curr_rotation = transform.rotation;
     }
 
-    pub(crate) fn sample(&self, alpha: f32) -> (Vec3, Quat) {
-        (
+    pub(crate) fn sample(&self, alpha: f32) -> BodyPose {
+        if self.prev_translation == self.curr_translation
+            && self.prev_rotation == self.curr_rotation
+        {
+            return BodyPose::new(self.curr_translation, self.curr_rotation);
+        }
+        BodyPose::new(
             self.prev_translation.lerp(self.curr_translation, alpha),
             self.prev_rotation.slerp(self.curr_rotation, alpha),
         )
@@ -48,15 +55,20 @@ impl TransformInterpolation {
 /// Writes the interpolated fixed-step pose into each body's [`Transform`] so
 /// frame-rate systems (transform propagation, rendering) see smooth motion
 /// instead of the raw once-per-step jumps.
+///
+/// A `Transform` that already holds the pose is not written, so a body at rest does not read as
+/// changed.
 pub fn interpolate_body_transforms(
     mut bodies: Query<(&TransformInterpolation, &mut Transform)>,
     time: Res<Time>,
 ) {
     let alpha = time.fixed_alpha();
     for (interpolation, mut transform) in bodies.iter_mut() {
-        let (translation, rotation) = interpolation.sample(alpha);
-        transform.translation = translation;
-        transform.rotation = rotation;
+        let pose = interpolation.sample(alpha);
+        if transform.translation != pose.translation || transform.rotation != pose.rotation {
+            transform.translation = pose.translation;
+            transform.rotation = pose.rotation;
+        }
     }
 }
 

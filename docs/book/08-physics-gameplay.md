@@ -49,6 +49,15 @@ only to entities with a `RigidBody`. Moving the entity does not move its body,
 though; insert its `Collider` or `BoxCollider` again to rebuild the body where
 the entity now is, as a door does when it swings.
 
+The simulation writes a pose back only when it differs from what the
+`Transform` holds, so a body at rest does not read as `Changed<Transform>`.
+
+A `RigidBody` entity marked `Mirror` (`concerto::foundation::mirror`) goes the
+other way: its body is kinematic whatever the `RigidBody` says, each fixed
+step sends the body to the entity's `Transform`, and the simulation never
+writes that `Transform`. Adding or removing `Mirror` on a live body rebuilds
+it, so the entity's `BodyId` changes.
+
 The body is built from the `Collider` once. Inserting a new `Collider` on the
 entity rebuilds its body from the new shape, which is how editing a
 `BoxCollider` in the inspector or over MCP takes effect. A `BoxCollider` on an

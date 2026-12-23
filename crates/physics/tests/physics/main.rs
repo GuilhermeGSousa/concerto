@@ -10,6 +10,7 @@ mod edit_app;
 mod falls;
 mod ground;
 mod layers;
+mod mirror;
 #[cfg(not(any(target_arch = "wasm32", feature = "force-rapier")))]
 mod ragdoll;
 mod raycast;

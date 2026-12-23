@@ -138,6 +138,15 @@ fix the entry in the same commit as the change that made it false.
   `steer_nav_agents` do; one that forgets overwrites what the outside wrote. A
   system that derives presentation from that state, such as animation, still
   runs on it.
+- **A `Mirror` with a `RigidBody` has a kinematic body that follows its
+  `Transform`.** `step_simulation` sends the body to the `Transform` each fixed
+  step and never writes it, and the entity has no `TransformInterpolation`.
+  Adding or removing `Mirror` on a live body makes `rebuild_mirrored_bodies`
+  destroy it and `register_colliders` build it again in the same `LateUpdate`,
+  with a new `BodyId`. A collider without a `RigidBody` stays static.
+- **Physics writes a `Transform` only when the pose differs.** A body at rest
+  is not `Changed<Transform>` after a step or a frame; do not use the stamp as
+  "a step ran".
 
 ## Rendering
 
