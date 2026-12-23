@@ -4,7 +4,7 @@ use concerto_foundation::assets::{
     asset_server::{AssetLoadContext, AssetServer},
     asset_store::AssetStore,
     handle::AssetHandle,
-    Asset, CreatableAsset, LoadableAsset,
+    Asset, AssetId, CreatableAsset, LoadableAsset,
 };
 use concerto_mesh::Skeleton;
 use concerto_motion_matching::{BakeError, FeatureChannel, FeatureChannelData, TrajectorySettings};
@@ -40,6 +40,15 @@ pub struct ModelNetworks {
 }
 
 impl ModelNetworks {
+    /// The ids of the networks: the decompressor, the stepper, then the projector.
+    pub fn ids(&self) -> [AssetId; 3] {
+        [
+            self.decompressor.id(),
+            self.stepper.id(),
+            self.projector.id(),
+        ]
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn shares_one_with(&self, other: &Self) -> bool {
         self.decompressor.id() == other.decompressor.id()

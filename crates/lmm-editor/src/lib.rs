@@ -61,6 +61,7 @@ pub fn install(app: &mut App) {
         .register_type::<TrainingSettings>()
         .register_type::<AssetHandle<MotionDatabase>>()
         .register_asset_icon(LearnedMotionModel::name(), glyph::LIGHTBULB);
+    app.insert_resource(status::ReadModels::default());
     app.register_creatable_asset_editor::<LearnedMotionModel, LearnedMotionModelEditor>()
         .expect("the editor's App holds the asset-editor registry")
         .add_system(

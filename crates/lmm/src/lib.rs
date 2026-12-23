@@ -26,7 +26,7 @@ pub use definition::{
     ErrorStats, ModelTraining, NetworkHashes, TrainingReport, TrainingResult, TrainingSettings,
 };
 #[cfg(not(target_arch = "wasm32"))]
-pub use key::{Freshness, TRAINING_VERSION};
+pub use key::{Freshness, PlayedFiles, TRAINING_VERSION};
 pub use model::{LearnedMotionModel, ModelNetworks, Normalisation, StartState, TrainedModel};
 pub use node::LearnedMotionMatchingNode;
 pub use plugin::LearnedMotionMatchingPlugin;

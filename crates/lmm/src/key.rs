@@ -3,7 +3,7 @@ use std::path::Path;
 use anyhow::{ensure, Context};
 use concerto_foundation::{
     assets::{
-        content::decode_content_asset,
+        content::{decode_content_asset, ContentAssetHeader},
         derived::{DerivedData, DerivedInputs},
         handle::AssetHandle,
         registry::{AssetEntry, AssetRegistry},
@@ -216,6 +216,51 @@ impl ModelTraining {
     /// its address when `registry` holds it and by its id otherwise.
     pub fn training_key(&self, root: &Path, registry: &AssetRegistry) -> anyhow::Result<u64> {
         TrainingSource::read(self, root, registry)?.key(&self.settings)
+    }
+}
+
+/// The files a trained [`LearnedMotionModel`] plays from, as they are on disk.
+///
+/// A training imported outside the editor writes them without telling it. Comparing two reads
+/// tells whether one was: they are equal when the model's payload and its networks are the same.
+/// An edit of the model's [`ModelTraining`] changes neither.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlayedFiles {
+    /// The networks found, the decompressor first, then the stepper and the projector.
+    ///
+    /// It is empty for an untrained model, and lacks a network whose file is missing. A network
+    /// that the registry does not hold is found beside the model, so its entry can be one to add
+    /// to the registry.
+    pub networks: Vec<AssetEntry>,
+    hash: u64,
+}
+
+impl PlayedFiles {
+    /// Reads and hashes the files that the model `entry` names plays from, under `root`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the model's file cannot be read or does not decode.
+    pub fn read(root: &Path, registry: &AssetRegistry, entry: &AssetEntry) -> anyhow::Result<Self> {
+        let record = entry.read_record_without_uncooked(root)?;
+        let (_, payload) = ContentAssetHeader::read(&record)?;
+        let (_, model) = decode_content_asset::<LearnedMotionModel>(&record)?;
+        let mut hash = Fnv1a::new();
+        hash.raw(payload);
+        let mut networks = Vec::new();
+        if let Some(trained) = model.trained() {
+            let files = NetworkFiles::of(entry);
+            for (file, id) in files.iter().zip(trained.networks.ids()) {
+                if let Ok(found) = file.find(root, registry, id) {
+                    hash.raw(&found.hash.to_le_bytes());
+                    networks.push(found.entry);
+                }
+            }
+        }
+        Ok(Self {
+            networks,
+            hash: hash.finish(),
+        })
     }
 }
 

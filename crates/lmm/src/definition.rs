@@ -126,6 +126,30 @@ impl NetworkFiles {
     }
 }
 
+pub(crate) struct FoundNetwork {
+    pub(crate) entry: AssetEntry,
+    pub(crate) hash: u64,
+}
+
+impl FoundNetwork {
+    fn of(
+        record: &[u8],
+        id: AssetId,
+        entry: impl FnOnce(ContentAssetHeader) -> AssetEntry,
+    ) -> Option<Self> {
+        let (header, payload) = ContentAssetHeader::read(record).ok()?;
+        if header.asset_id != id || header.kind != Network::name() {
+            return None;
+        }
+        let mut hash = Fnv1a::new();
+        hash.raw(payload);
+        Some(Self {
+            entry: entry(header),
+            hash: hash.finish(),
+        })
+    }
+}
+
 impl NetworkFile {
     pub(crate) fn check_writable(&self, root: &Path) -> anyhow::Result<()> {
         let path = root.join(&self.address);
@@ -144,41 +168,36 @@ impl NetworkFile {
         Ok(())
     }
 
-    fn record(
+    pub(crate) fn find(
         &self,
         root: &Path,
         registry: &AssetRegistry,
         id: AssetId,
-    ) -> anyhow::Result<Vec<u8>> {
-        let registered = registry
-            .get(id)
-            .and_then(|entry| entry.read_record_without_uncooked(root).ok())
-            .filter(|record| Self::holds(record, id));
-        if let Some(record) = registered {
-            return Ok(record);
+    ) -> anyhow::Result<FoundNetwork> {
+        let registered = registry.get(id).and_then(|entry| {
+            let record = entry.read_record_without_uncooked(root).ok()?;
+            FoundNetwork::of(&record, id, |_| entry.clone())
+        });
+        if let Some(found) = registered {
+            return Ok(found);
         }
         read_content_without_uncooked(&root.join(&self.address))
             .ok()
-            .filter(|record| Self::holds(record, id))
+            .and_then(|record| {
+                FoundNetwork::of(&record, id, |header| AssetEntry {
+                    id,
+                    address: self.address.clone(),
+                    kind: header.kind,
+                    provenance: header.provenance,
+                    embedded_in: None,
+                })
+            })
             .with_context(|| {
                 let address = registry
                     .get(id)
                     .map_or_else(|| self.address.clone(), AssetEntry::location);
                 format!("the {} is not at {address}", self.name)
             })
-    }
-
-    fn holds(record: &[u8], id: AssetId) -> bool {
-        ContentAssetHeader::read(record)
-            .is_ok_and(|(header, _)| header.asset_id == id && header.kind == Network::name())
-    }
-
-    fn hash(&self, root: &Path, registry: &AssetRegistry, id: AssetId) -> anyhow::Result<u64> {
-        let record = self.record(root, registry, id)?;
-        let (_, payload) = ContentAssetHeader::read(&record)?;
-        let mut hash = Fnv1a::new();
-        hash.raw(payload);
-        Ok(hash.finish())
     }
 
     fn check_hash(
@@ -189,7 +208,7 @@ impl NetworkFile {
         expected: u64,
     ) -> anyhow::Result<()> {
         ensure!(
-            self.hash(root, registry, id)? == expected,
+            self.find(root, registry, id)?.hash == expected,
             "the {} is not the one the training wrote",
             self.name
         );
@@ -213,7 +232,7 @@ impl NetworkHashes {
         networks: &ModelNetworks,
     ) -> anyhow::Result<Self> {
         let hash = |file: &NetworkFile, network: &AssetHandle<Network>| {
-            file.hash(root, registry, network.id())
+            anyhow::Ok(file.find(root, registry, network.id())?.hash)
         };
         Ok(Self {
             decompressor: hash(&files.decompressor, &networks.decompressor)?,

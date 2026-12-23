@@ -346,9 +346,9 @@ or `Hiding …`, refuses an `entity` that is no link with `not_a_link`, and, whe
 holds an entity of your own under one of its nodes, answers that it stays open.
 The switch changes the hierarchy panel only; `scene_tree` is as before. While a game plays every link lists its nodes, so the tool is refused and `inspect` answers `shown`.
 `inspect` of a link also answers `nodes`, `shown` or `hidden`.
-A save or an import that rewrites a scene's file reloads it in every open edit,
-parked and preview `App`, so its links spawn again; a playing game is never
-reloaded.
+The files an `AssetsWritten` names, such as a scene's after a save or an import,
+are reloaded in every open edit, parked and preview `App`, so a scene's links
+spawn again; a playing game is never reloaded.
 `delete_entity` deletes `entity` and its descendants and answers what is
 selected afterwards. `duplicate_entity` copies `entity` beside it and answers
 the copy's id. `rename_entity` renames `entity` to `name`, trimmed; an empty
@@ -478,10 +478,12 @@ It takes `asset`, a `LearnedMotionModel` by address or id, reads its file on a
 worker thread, so the model need not be open, and answers once it is read with
 `<address> · LearnedMotionModel`
 followed by the lines of the model tab's Training block: `Source:` and the
-database's address, or `none`; `Fresh`, `Stale: …`, `Not trained` or
-`Source missing: <reason>`; `Run: cargo concerto train <project dir>` for a
-model that is untrained or stale; and the pose error, step drift and projection
-error once it is trained. An asset of another kind answers `wrong_kind`, naming
+database's address, or `none`; `Fresh`, `Stale: …`, `Not trained`,
+`Source missing: <reason>` or `Networks changed: <reason>`;
+`Run: cargo concerto train <project dir>` for a model that is untrained or
+stale or whose networks changed; and the pose error, step drift and projection
+error once it is trained. A call after a training in a terminal also adds the
+networks it wrote to the project and reloads them in open scenes and previews. An asset of another kind answers `wrong_kind`, naming
 its kind.
 
 `save` writes `document`, or the active document without one, to its file as
@@ -1128,7 +1130,10 @@ while it ran; a save by any asset editor sends the files it wrote, the
 `written` of its `SceneSaved`, so an asset editor's save reports them by
 writing `SceneSaved`, and a tab that saves several files, or another file than
 the one it shows, lists exactly those; and
-a New in the Asset Browser sends the created asset. Code that keeps data
+a New in the Asset Browser sends the created asset. An extension that finds
+files written outside the editor sends it too, once the `AssetRegistry` holds
+them, as `concerto-lmm-editor` does for the networks of a training. The editor
+reloads the named files in open scenes and previews. Code that keeps data
 derived from other assets reads it to know when to derive again.
 
 Replacing the open scene, closing a dirty tab, switching project, and closing

@@ -1422,6 +1422,7 @@ dependencies = [
  "concerto-mcp",
  "concerto-mesh",
  "concerto-motion-matching",
+ "concerto-neural",
  "concerto-reflect",
  "concerto-render",
  "concerto-ui",

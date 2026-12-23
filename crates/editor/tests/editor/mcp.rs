@@ -27,12 +27,11 @@ use concerto_editor::{
     asset_editor::{AssetEditor, AssetEditorAppExt, AssetEditorRegistry, EditorDocument, Unsaved},
     guard::UnsavedGuard,
     hosted::{EditTarget, EditWorld, EditWorldSignals, Hosted, WarmUpLimit},
-    import::ImportFinished,
     inspector::{
         DocumentValue, EditContext, EditError, EditableApp, InspectedValues, PropertyEditor,
         PropertyTarget,
     },
-    project::{EditorCommand, EditorCommands, ProjectState},
+    project::{AssetsWritten, EditorCommand, EditorCommands, ProjectState},
     tools::{
         camera::FlyCamera, edits::PropertyCommitted, entity_ops::EntityEdit, scene::SceneRoot,
     },
@@ -49,7 +48,6 @@ use concerto_foundation::{
     time::Time,
     transform::{GlobalTransform, Transform, systems::propagate_global_transforms},
 };
-use concerto_import::ImportedSource as Imported;
 use concerto_mcp::{AppMcpExt, McpTool, Needs, ToolCalls, host::run_with};
 use concerto_mesh::Aabb;
 use concerto_reflect::{Reflect, ReflectDefault, ReflectInternal};
@@ -3054,23 +3052,15 @@ struct Reimported {}
 fn reimported(
     mut calls: ToolCalls<Reimported>,
     registry: Res<AssetRegistry>,
-    mut finished: EventWriter<ImportFinished>,
+    mut written: EventWriter<AssetsWritten>,
 ) {
     for (_, reply) in calls.read() {
-        let assets = registry
+        let ids = registry
             .iter()
             .filter(|asset| asset.address == PROPS || asset.address == NOTE)
-            .cloned()
+            .map(|asset| asset.id)
             .collect();
-        finished.write(ImportFinished {
-            destination: "assets/props.gltf".into(),
-            settings: String::new(),
-            result: Ok(Imported {
-                assets,
-                siblings: vec![],
-                removed: vec![],
-            }),
-        });
+        written.write(AssetsWritten { ids });
         reply.ok("finished");
     }
 }

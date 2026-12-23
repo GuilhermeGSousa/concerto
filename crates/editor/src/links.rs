@@ -1,7 +1,7 @@
-//! Scene links in the editor: how links and linked nodes show in the tree and the inspector, the tool that removes a link's change, and reloading the files a save or an import rewrote.
+//! Scene links in the editor: how links and linked nodes show in the tree and the inspector, the tool that removes a link's change, and reloading the files that were written.
 use concerto_app::{
     App, Plugin,
-    schedule_groups::{LateUpdate, Update},
+    schedule_groups::{First, LateUpdate},
 };
 use concerto_ecs::{
     Component, Entity, IntoSystemConfig, Query, Ref, Res,
@@ -23,11 +23,7 @@ use concerto_ecs::{
         listener::{IntoListener, Listener},
     },
 };
-use concerto_foundation::assets::{
-    AssetId,
-    asset_store::AssetStore,
-    registry::{AssetEntry, AssetRegistry},
-};
+use concerto_foundation::assets::{AssetId, asset_store::AssetStore, registry::AssetRegistry};
 use concerto_mcp::{AppMcpExt, McpTool, Needs, PendingCall, ToolCalls, ToolError, ToolRegistry};
 use concerto_reflect::TypeRegistry;
 use concerto_scene::{
@@ -54,11 +50,10 @@ use crate::{
     hierarchy::{RowLook, RowLooks, playing, reconcile_content},
     hosted::{
         EditTarget, EditWorld, EditWorldSignals, HostRole, Hosted, HostedApp, HostedEventsAppExt,
-        ParkedEditApp, PendingApp, PlayState,
+        ParkedEditApp, PendingApp, PlayState, forward_registry,
     },
-    import::ImportFinished,
     inspector::{InspectedComponent, InspectorHeader, ReadOnlyCard, WriteRefusal},
-    scene::SceneSaved,
+    project::AssetsWritten,
     tools::{
         entity_ops::scene_member_by,
         links::{OpenLinks, ShowLinkedNodes, added_component, linked_in_open_scene_by},
@@ -68,17 +63,17 @@ use crate::{
 
 pub use crate::tools::links::{LinkChangeRemoved, RemoveLinkChange};
 
-/// Shows links and their linked nodes in the tree and the inspector, and reloads what a save or
-/// an import rewrote.
+/// Shows links and their linked nodes in the tree and the inspector, and reloads what was written.
 ///
-/// In every `App` but a playing game's, the assets of the rewritten files are reloaded, so the
-/// links to their scenes spawn again.
+/// In every `App` but a playing game's, the assets of the files that [`AssetsWritten`] names are
+/// reloaded, so the links to their scenes spawn again. They reload once those `App`s have the
+/// registry of that write, so an asset may refer to one written with it for the first time.
 pub struct LinksPlugin;
 
 impl Plugin for LinksPlugin {
     fn build(&self, app: &mut App) {
         app.forward_hosted_event::<LinkChangeRemoved>()
-            .add_system(Update, reload_rewritten_files)
+            .add_system(First, reload_rewritten_files.after(forward_registry))
             .add_system(LateUpdate, look_linked_rows.before(reconcile_content))
             .add_system(LateUpdate, lock_linked_cards)
             .add_system(LateUpdate, fill_inspector_headers);
@@ -660,28 +655,20 @@ pub(crate) fn change_lines(
         .collect()
 }
 
-fn rewritten_files<'a>(
-    saved: impl Iterator<Item = &'a SceneSaved>,
-    imported: impl Iterator<Item = &'a ImportFinished>,
-) -> Vec<AssetId> {
-    let saved = saved.flat_map(|saved| std::iter::once(&saved.asset).chain(&saved.written));
-    let imported = imported
-        .filter_map(|finished| finished.result.as_ref().ok())
-        .flat_map(|source| &source.assets);
-    let mut files: Vec<AssetId> = saved.chain(imported).map(AssetEntry::file).collect();
-    files.sort_unstable();
-    files.dedup();
-    files
-}
-
 fn reload_rewritten_files(
-    mut saved: EventReader<SceneSaved>,
-    mut imported: EventReader<ImportFinished>,
+    mut written: EventReader<AssetsWritten>,
+    registry: Option<Res<AssetRegistry>>,
     hosted: Query<&HostedApp>,
     parked: Query<&ParkedEditApp>,
     pending: Query<&PendingApp>,
 ) {
-    let files = rewritten_files(saved.read(), imported.read());
+    let mut files: Vec<AssetId> = written
+        .read()
+        .flat_map(|written| &written.ids)
+        .filter_map(|id| Some(registry.as_deref()?.get(*id)?.file()))
+        .collect();
+    files.sort_unstable();
+    files.dedup();
     if files.is_empty() {
         return;
     }

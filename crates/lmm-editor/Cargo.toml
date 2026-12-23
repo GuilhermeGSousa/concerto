@@ -23,6 +23,7 @@ serde = { version = "1", features = ["derive"] }
 [dev-dependencies]
 concerto-animation.workspace = true
 concerto-mesh.workspace = true
+concerto-neural.workspace = true
 concerto-render.workspace = true
 glam.workspace = true
 rmcp = { version = "3.5", features = ["client", "transport-io"] }

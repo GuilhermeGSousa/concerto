@@ -29,17 +29,16 @@ gives the kind the lightbulb icon in the content browser.
 
 ## The tab
 
-The tab is the generic form of an inspected asset: the value
-`LearnedMotionModel`, with `database`, the motion database the model is trained
-from, and `training`, its `latent_dims`, `iterations` and `seed`. It opens,
-marks unsaved, saves and discards as any inspected asset's tab does. The trained
-part is not in the form and the tab never owns it.
+The tab is the generic form of an inspected asset over the model's
+`ModelTraining`, the section of its file that only the editor and the training
+read: `database`, the motion database the model is trained from, and
+`settings`, its `latent_dims`, `iterations` and `seed`. It opens, marks
+unsaved, saves and discards as any inspected asset's tab does. What the model
+plays and what its last training gave are not in the form, and the tab never
+owns them.
 
-The editor gives this tab only when the game's editor lists this crate. A game
-built with the feature whose editor does not list it opens a model in the
-generic inspected-asset tab, whose save writes back the trained part it read
-on opening, so a training that finished while that tab was open is lost.
-List the crate in any editor used on learned models.
+The editor gives a model a tab only when the game's editor lists this crate.
+List it in any editor used on learned models.
 
 Above the form, a Training block shows plain lines:
 
@@ -53,26 +52,31 @@ Projection error: mean 0.01 · max 0.22
 ```
 
 `Source:` names the database, or reads `none`. The second line is `Fresh`,
-`Stale: …`, `Not trained` or `Source missing: <reason>`. The `Run:` line shows
-for a model that is untrained or stale, and the three error lines once it is
-trained. A line saying why stands alone when the model's file cannot be read.
+`Stale: …`, `Not trained`, `Source missing: <reason>` or
+`Networks changed: <reason>`, when a network is missing or is not the one the
+model's training wrote. The `Run:` line shows for a model that is untrained or
+stale or whose networks changed, and the three error lines once it is trained. A line saying why stands alone when the model's file cannot be read.
 `training_lines` builds the lines, and the tool calls it too.
 
 A worker thread reads the model's file and computes the lines when the tab
-opens, after each save, when the editor writes the database, its skeleton or
-one of its clips, and when **Refresh**, the button under the lines, is pressed.
-The document holds `BackgroundWork` while it runs. A training rewrites the file
-from outside the editor, which tells the editor nothing, so Refresh is how the
-block catches up.
+opens, after each save, when an `AssetsWritten` names the database, its
+skeleton, one of its clips or one of the model's networks, and when
+**Refresh**, the button under the lines, is pressed. The document holds
+`BackgroundWork` while it runs.
 
-A save never writes old networks back. The tab's record is
-`InspectedAsset::of::<LearnedMotionModel>()` with its `save` replaced by one
-that reads the model's file as it is at that moment, takes its trained part if
-the file holds one and decodes, and writes the tab's `database` and `training`
-with it; when the file has none, the saved model has none, whatever the tab's
-value holds. Ctrl+S, the unsaved-changes prompt and the MCP `save` tool all go
-through it, so a training that finished while the tab was open survives a save
-from that tab.
+A training writes the model and its networks from outside the editor, which
+tells the editor nothing. Refresh, or a call of the tool below, is how the
+editor catches up. When either finds that the model or its networks are not the
+ones it last read, it adds the networks to the `AssetRegistry` and writes one
+`AssetsWritten` naming them and the model, so `list_assets` shows them and open
+scenes and previews reload them together. The first read of a trained model in
+a session counts as such a find.
+
+A save never undoes a training. It reads the model's file as it is at that
+moment and writes the tab's `database` and `settings` with the payload and the
+training result found there. When the file cannot be read back, the save fails
+and leaves it as it is. Ctrl+S, the unsaved-changes prompt and the MCP `save`
+tool all go through it.
 
 ## The tool
 
@@ -80,7 +84,7 @@ from that tab.
 shows it, reads the model's file on every call, so the model need not be open,
 and answers `<address> · LearnedMotionModel` followed by the Training block's
 lines. Like the block, it computes them on a worker thread, since that reads
-and hashes the database and every clip, and answers once they are read. It
+and hashes the database, every clip and the networks, and answers once they are read. It
 waits for them in frames, like the tools that act, so it runs one at a time
 with those:
 
@@ -98,4 +102,4 @@ kind answers `wrong_kind` naming its kind, and a file that cannot be read
 answers `refused` with the reason. Creating and editing a model needs no tool of
 its own: `create_asset` with the kind `LearnedMotionModel`, `open_asset`,
 `set_property` with the target `LearnedMotionModel` on `database` or
-`training.seed`, and `save`.
+`settings.seed`, and `save`.

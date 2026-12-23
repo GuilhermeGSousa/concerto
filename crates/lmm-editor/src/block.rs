@@ -4,9 +4,9 @@ use std::{
 };
 
 use concerto_ecs::{
-    Added, Changed, Component, Entity, Or, Query, Res, With,
+    Added, Changed, Component, Entity, Or, Query, Res, ResMut, With,
     command::CommandQueue,
-    events::event_reader::EventReader,
+    events::{event_reader::EventReader, event_writer::EventWriter},
     signal::{
         On,
         listener::{IntoListener, Listener},
@@ -22,29 +22,39 @@ use concerto_foundation::assets::{
     handle::AssetHandle,
     registry::{AssetEntry, AssetRegistry},
 };
-use concerto_lmm::ModelTraining;
+use concerto_lmm::{ModelTraining, PlayedFiles};
 use concerto_motion_matching::MotionDatabase;
 use concerto_ui::{
     elements::prelude::*, interaction::UIClick, node::UINode, text::UIText, theme::UITheme,
     transform::UIValue,
 };
 
-use crate::status::training_lines;
+use crate::status::{ReadModels, training_lines};
 
 const LINES: usize = 6;
 
 struct StatusRead {
     lines: Vec<String>,
     watched: Vec<AssetId>,
+    played: Option<PlayedFiles>,
 }
 
 impl StatusRead {
     fn of(project_root: &Path, registry: &AssetRegistry, model: &AssetEntry) -> Self {
         let lines = training_lines(project_root, registry, model)
             .unwrap_or_else(|error| vec![format!("{error:#}")]);
+        let played = PlayedFiles::read(project_root, registry, model).ok();
+        let mut watched = watched_inputs(project_root, registry, model);
+        watched.extend(
+            played
+                .iter()
+                .flat_map(|played| &played.networks)
+                .map(|network| network.id),
+        );
         Self {
             lines,
-            watched: watched_inputs(project_root, registry, model),
+            watched,
+            played,
         }
     }
 }
@@ -120,20 +130,22 @@ pub(crate) fn follow_training_inputs(
 }
 
 impl TrainingStatus {
-    fn finish(&mut self, editor: &EditorDocument) {
-        let Some(job) = self.job.take() else {
-            return;
-        };
+    fn finish(&mut self, editor: &EditorDocument) -> Option<PlayedFiles> {
+        let job = self.job.take()?;
         let read = job.handle.join();
         if editor.current.as_ref() != Some(&job.asset) || editor.pending.is_some() {
-            return;
+            return None;
         }
         match read {
             Ok(read) => {
                 self.lines = read.lines;
                 self.watched = read.watched;
+                read.played
             }
-            Err(_) => self.lines = vec!["The status worker panicked.".to_owned()],
+            Err(_) => {
+                self.lines = vec!["The status worker panicked.".to_owned()];
+                None
+            }
         }
     }
 
@@ -155,7 +167,9 @@ impl TrainingStatus {
 pub(crate) fn refresh_training_status(
     mut documents: Query<(&EditorDocument, &mut TrainingStatus)>,
     project: Res<ProjectState>,
-    assets: Res<AssetRegistry>,
+    mut assets: ResMut<AssetRegistry>,
+    mut models: ResMut<ReadModels>,
+    mut written: EventWriter<AssetsWritten>,
 ) {
     let Some(project) = project.project.as_ref() else {
         return;
@@ -166,7 +180,10 @@ pub(crate) fn refresh_training_status(
             .as_ref()
             .is_some_and(|job| job.handle.is_finished())
         {
-            status.finish(editor);
+            let model = editor.current.as_ref().map(|entry| entry.id);
+            if let Some((model, played)) = model.zip(status.finish(editor)) {
+                models.report(model, played, &mut assets, &mut written);
+            }
         }
         if status.wanted && status.job.is_none() && editor.pending.is_none() {
             status.start(editor, &project.root, &assets);

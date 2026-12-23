@@ -1,13 +1,20 @@
-use std::{path::Path, thread::JoinHandle};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    thread::JoinHandle,
+};
 
 use anyhow::Context;
-use concerto_ecs::{Component, Entity, Query, Res, command::CommandQueue};
-use concerto_editor::project::ProjectState;
+use concerto_ecs::{
+    Component, Entity, Query, Res, ResMut, Resource, command::CommandQueue,
+    events::event_writer::EventWriter,
+};
+use concerto_editor::project::{AssetsWritten, ProjectState};
 use concerto_foundation::assets::{
     Asset, AssetId,
     registry::{AssetEntry, AssetRegistry},
 };
-use concerto_lmm::{Freshness, LearnedMotionModel, ModelTraining};
+use concerto_lmm::{Freshness, LearnedMotionModel, ModelTraining, PlayedFiles};
 use concerto_mcp::{PendingCall, ToolCalls, ToolError};
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -66,6 +73,34 @@ pub fn training_lines(
     Ok(lines)
 }
 
+#[derive(Resource, Default)]
+pub(crate) struct ReadModels(HashMap<AssetId, PlayedFiles>);
+
+impl ReadModels {
+    pub(crate) fn report(
+        &mut self,
+        model: AssetId,
+        played: PlayedFiles,
+        registry: &mut ResMut<AssetRegistry>,
+        written: &mut EventWriter<AssetsWritten>,
+    ) {
+        let mut news = self.0.get(&model) != Some(&played);
+        for network in &played.networks {
+            if registry.get(network.id) != Some(network) {
+                registry.insert(network.clone());
+                news = true;
+            }
+        }
+        if news && !played.networks.is_empty() {
+            let networks = played.networks.iter().map(|network| network.id);
+            written.write(AssetsWritten {
+                ids: networks.chain([model]).collect(),
+            });
+        }
+        self.0.insert(model, played);
+    }
+}
+
 fn model_entry<'a>(registry: &'a AssetRegistry, asked: &str) -> Result<&'a AssetEntry, ToolError> {
     let entry = registry
         .id_for_location(asked)
@@ -92,24 +127,33 @@ fn model_entry<'a>(registry: &'a AssetRegistry, asked: &str) -> Result<&'a Asset
     Ok(entry)
 }
 
-fn status_text(
-    project_root: &Path,
-    registry: &AssetRegistry,
-    entry: &AssetEntry,
-) -> Result<String, ToolError> {
-    let lines = training_lines(project_root, registry, entry)
-        .map_err(|error| ToolError::new("refused", format!("{error:#}")))?;
-    let mut text = format!("{} · {}", entry.location(), entry.kind);
-    for line in lines {
-        text.push('\n');
-        text.push_str(&line);
+struct StatusAnswer {
+    text: String,
+    played: PlayedFiles,
+}
+
+impl StatusAnswer {
+    fn read(
+        project_root: &Path,
+        registry: &AssetRegistry,
+        entry: &AssetEntry,
+    ) -> anyhow::Result<Self> {
+        let played = PlayedFiles::read(project_root, registry, entry)
+            .with_context(|| format!("Cannot read {}", entry.location()))?;
+        let mut text = format!("{} · {}", entry.location(), entry.kind);
+        for line in training_lines(project_root, registry, entry)? {
+            text.push('\n');
+            text.push_str(&line);
+        }
+        Ok(Self { text, played })
     }
-    Ok(text)
 }
 
 #[derive(Component)]
 pub(crate) struct ReadingStatus {
-    worker: Option<JoinHandle<Result<String, ToolError>>>,
+    root: PathBuf,
+    model: AssetId,
+    worker: Option<JoinHandle<anyhow::Result<StatusAnswer>>>,
 }
 
 pub(crate) fn learned_model_status(
@@ -130,10 +174,14 @@ pub(crate) fn learned_model_status(
             }
         };
         let registry = registry.clone();
-        let worker = std::thread::spawn(move || status_text(&root, &registry, &entry));
+        let model = entry.id;
+        let read_root = root.clone();
+        let worker = std::thread::spawn(move || StatusAnswer::read(&read_root, &registry, &entry));
         cmd.spawn((
             PendingCall::new(reply, "the training status to be read"),
             ReadingStatus {
+                root,
+                model,
                 worker: Some(worker),
             },
         ));
@@ -142,6 +190,10 @@ pub(crate) fn learned_model_status(
 
 pub(crate) fn answer_learned_model_status(
     mut waiting: Query<(Entity, &PendingCall, &mut ReadingStatus)>,
+    project: Res<ProjectState>,
+    mut models: ResMut<ReadModels>,
+    mut registry: ResMut<AssetRegistry>,
+    mut written: EventWriter<AssetsWritten>,
     mut cmd: CommandQueue,
 ) {
     for (entity, pending, mut reading) in waiting.iter_mut() {
@@ -152,8 +204,16 @@ pub(crate) fn answer_learned_model_status(
             continue;
         };
         match worker.join() {
-            Ok(Ok(text)) => pending.reply.ok(text),
-            Ok(Err(error)) => pending.reply.err(error),
+            Ok(Ok(answer)) => {
+                let open = project.project.as_ref().map(|open| &open.root);
+                if open == Some(&reading.root) {
+                    models.report(reading.model, answer.played, &mut registry, &mut written);
+                }
+                pending.reply.ok(answer.text);
+            }
+            Ok(Err(error)) => pending
+                .reply
+                .err(ToolError::new("refused", format!("{error:#}"))),
             Err(_) => pending.reply.err(ToolError::new(
                 "internal",
                 "The training status worker panicked.",
