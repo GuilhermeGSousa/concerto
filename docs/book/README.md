@@ -27,6 +27,8 @@ wins: please open an issue.
 9. [User interface](09-ui.md): nodes, the theme, widgets and listeners.
 10. [The editor](10-editor.md): how your game and the editor share one recipe.
 11. [Crate map](11-crate-map.md): where everything lives.
+12. [Networking](12-networking.md): hosting and joining a co-op session, what is
+    replicated, and giving each player a character.
 
 ## Conventions
 

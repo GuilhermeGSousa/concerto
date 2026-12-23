@@ -7,6 +7,13 @@ own character moves when the host's answer arrives.
 
 ## Setting up
 
+A game built on the root crate turns on the `net-renet` feature (or `net`
+alone, without the UDP transport) and registers `concerto::NetworkPlugins`
+after `DefaultPlugins`. That adds `NetPlugin` and `RenetPlugin`, registers
+`DesiredMotion` as owner-written, orders `NetSet::Send` after the physics step
+and `NetSet::Interpolate` before `interpolate_body_transforms`. The crates are
+re-exported as `concerto::net` and `concerto::net_renet`. Built by hand:
+
 ```rust
 use concerto_net::plugin::{NetPlugin, ReplicateApp};
 
@@ -99,6 +106,24 @@ own.
 When a joiner drops, its `Peer` is despawned first, so `On<Remove<Peer>>`
 still finds its entities by `Owner`; the engine removes `Owner` from them on
 the next fixed step, and what happens to them is the game's choice.
+
+## Physics and characters on a joiner
+
+A mirror with a `RigidBody` has a kinematic body that follows its `Transform`,
+which the session writes; the joiner's physics world still answers ground
+probes and ray tests. Motion matching runs on each machine: its springs
+advance from the replicated `DesiredMotion`, so each machine animates the
+character itself and poses can differ slightly between players. Mark the
+capsule `Replicated`, not the skeleton, whose `Transform` each machine's
+animation writes. A ragdolled character is simulated on each machine and can
+land differently.
+
+## Not built
+
+Client prediction, web clients, relays and invites, encryption, playing as
+host plus joiners in the editor, replicated resources, network signals,
+replicated bone or ragdoll poses, leaving one component of a replicated entity
+out, re-parenting a replicated entity after it spawned, and host migration.
 
 ## Delivery
 

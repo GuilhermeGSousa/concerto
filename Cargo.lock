@@ -972,6 +972,7 @@ name = "concerto"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "concerto",
  "concerto-animation",
  "concerto-app",
  "concerto-audio",
@@ -984,6 +985,8 @@ dependencies = [
  "concerto-motion-matching",
  "concerto-name",
  "concerto-navigation",
+ "concerto-net",
+ "concerto-net-renet",
  "concerto-noise",
  "concerto-particles",
  "concerto-physics",
