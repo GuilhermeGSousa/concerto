@@ -53,6 +53,7 @@ struct Entry {
     path: &'static str,
     type_id: TypeId,
     owner_written: bool,
+    interpolated: bool,
     layout: String,
 }
 
@@ -62,7 +63,11 @@ pub(crate) struct Types {
 }
 
 impl Types {
-    pub(crate) fn add<T: Reflect + Default + 'static>(&mut self, owner_written: bool) -> bool {
+    pub(crate) fn add<T: Reflect + Default + 'static>(
+        &mut self,
+        owner_written: bool,
+        interpolated: bool,
+    ) -> bool {
         let type_id = TypeId::of::<T>();
         if self.entries.iter().any(|entry| entry.type_id == type_id) {
             return false;
@@ -76,6 +81,7 @@ impl Types {
                 path,
                 type_id,
                 owner_written,
+                interpolated,
                 layout: compact::layout(&mut scratch),
             },
         );
@@ -101,6 +107,7 @@ impl Types {
         for entry in &self.entries {
             hash.bytes(entry.path.as_bytes());
             hash.count(usize::from(entry.owner_written));
+            hash.count(usize::from(entry.interpolated));
             hash.bytes(entry.layout.as_bytes());
         }
         hash.finish()

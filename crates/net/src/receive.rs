@@ -148,7 +148,14 @@ impl Net<'_> {
                 continue;
             };
             if types.is_owner_written(value.kind) && self.host.owners.get(&entity) == Some(&owner) {
-                self.incoming.push(value.kind, entity, Op::Set(value.bytes));
+                self.incoming.push(
+                    value.kind,
+                    entity,
+                    Op::Set {
+                        bytes: value.bytes,
+                        step: None,
+                    },
+                );
             }
         }
     }
@@ -219,13 +226,20 @@ impl Net<'_> {
         }
     }
 
-    fn joiner_value(&mut self, value: WireValue) {
+    fn joiner_value(&mut self, value: WireValue, step: Option<u32>) {
         match self.joiner.waiting.get_mut(&value.id) {
             Some(waiting) => {
                 waiting.values.retain(|held| held.kind != value.kind);
                 waiting.values.push(value);
             }
-            None => self.joiner_op(value.id, value.kind, Op::Set(value.bytes)),
+            None => self.joiner_op(
+                value.id,
+                value.kind,
+                Op::Set {
+                    bytes: value.bytes,
+                    step,
+                },
+            ),
         }
     }
 
@@ -244,7 +258,7 @@ impl Net<'_> {
                 self.joiner.link.acked = Some(Tick::new(ack));
             }
             for value in update.values {
-                self.joiner_value(value);
+                self.joiner_value(value, Some(update.step));
             }
         }
     }
@@ -288,7 +302,14 @@ impl Net<'_> {
                     cmd.despawn(entity);
                 }
             }
-            Message::Insert { id, kind, value } => self.joiner_op(id, kind, Op::Set(value)),
+            Message::Insert { id, kind, value } => self.joiner_op(
+                id,
+                kind,
+                Op::Set {
+                    bytes: value,
+                    step: None,
+                },
+            ),
             Message::Remove { id, kind } => self.joiner_op(id, kind, Op::Remove),
             Message::Own { id } => {
                 if let Some(entity) = self.ids.by_id.get(&id) {
@@ -323,7 +344,7 @@ impl Net<'_> {
                         self.joiner_structure(message, scenes, cmd);
                     }
                     for value in waiting.values {
-                        self.joiner_value(value);
+                        self.joiner_value(value, None);
                     }
                 }
             }
@@ -587,7 +608,7 @@ pub(crate) fn apply<T: Component + Reflect + Default>(
         last.insert(item.entity, item.op);
     }
     for (entity, op) in last {
-        let Op::Set(bytes) = op else {
+        let Op::Set { bytes, .. } = op else {
             cmd.remove::<T>(entity);
             continue;
         };

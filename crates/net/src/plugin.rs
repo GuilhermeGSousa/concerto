@@ -1,13 +1,15 @@
 use concerto_app::{
     App,
     plugins::Plugin,
-    schedule_groups::{First, LateFixedUpdate},
+    schedule_groups::{First, LateFixedUpdate, Update},
 };
 use concerto_ecs::{Component, IntoSystemConfig, SystemSet};
+use concerto_foundation::{blend::Blendable, transform::Transform};
 use concerto_reflect::Reflect;
 
 use crate::{
     codec::{Codec, prepare_codec},
+    interpolation::{Playback, advance_playback, apply_interpolated, interpolate},
     receive::{apply, apply_structure, leave, mirror_replicated, receive},
     replicated::Replicated,
     send::{begin_send, collect, finish_send, record_removed, record_unreplicated},
@@ -24,6 +26,9 @@ pub enum NetSet {
     /// In `LateFixedUpdate`: what changed this fixed step is gathered and sent. Order it after
     /// the systems whose results a step should carry, such as the physics step.
     Send,
+    /// In `Update`: on a joiner, each interpolated component of a mirror is written from the
+    /// values received. Order it before the systems that read those components this frame.
+    Interpolate,
 }
 
 /// Adds sessions: the [`Session`] resource, its events, and the systems that replicate
@@ -43,6 +48,7 @@ impl Plugin for NetPlugin {
             .insert_resource(Incoming::default())
             .insert_resource(Outgoing::default())
             .insert_resource(Codec::default())
+            .insert_resource(Playback::default())
             .register_event::<SessionEnded>()
             .register_type::<Replicated>()
             .add_system(First, prepare_codec.in_set(NetSet::Receive))
@@ -56,6 +62,8 @@ impl Plugin for NetPlugin {
                 LateFixedUpdate,
                 finish_send.in_set(NetSet::Send).after(begin_send),
             )
+            .add_system(Update, advance_playback.in_set(NetSet::Interpolate))
+            .replicate_interpolated::<Transform>()
             .add_listener(leave)
             .add_listener(mirror_replicated)
             .add_listener(record_unreplicated)
@@ -84,32 +92,77 @@ pub trait ReplicateApp {
     /// [`Owner`](crate::replicated::Owner) the value is written by that joiner: the host takes
     /// it from the owner, and sends it to everyone else.
     fn replicate_from_owner<T: Component + Reflect + Default>(&mut self) -> &mut Self;
+
+    /// Like [`replicate`](Self::replicate), but a joiner does not write a changed value as it
+    /// arrives: it blends from one received value to the next, two fixed steps behind the
+    /// newest, so the component moves smoothly at any frame rate. [`NetPlugin`] registers
+    /// `Transform` this way.
+    fn replicate_interpolated<T>(&mut self) -> &mut Self
+    where
+        T: Component + Reflect + Default + Blendable + Clone;
 }
 
 impl ReplicateApp for App {
     fn replicate<T: Component + Reflect + Default>(&mut self) -> &mut Self {
-        register::<T>(self, false)
+        if register::<T>(self, false, false) {
+            self.add_system(
+                First,
+                apply::<T>
+                    .in_set(NetSet::Receive)
+                    .after(apply_structure)
+                    .after(prepare_codec),
+            );
+        }
+        self
     }
 
     fn replicate_from_owner<T: Component + Reflect + Default>(&mut self) -> &mut Self {
-        register::<T>(self, true)
+        if register::<T>(self, true, false) {
+            self.add_system(
+                First,
+                apply::<T>
+                    .in_set(NetSet::Receive)
+                    .after(apply_structure)
+                    .after(prepare_codec),
+            );
+        }
+        self
+    }
+
+    fn replicate_interpolated<T>(&mut self) -> &mut Self
+    where
+        T: Component + Reflect + Default + Blendable + Clone,
+    {
+        if register::<T>(self, false, true) {
+            self.add_system(
+                First,
+                apply_interpolated::<T>
+                    .in_set(NetSet::Receive)
+                    .after(apply_structure)
+                    .after(prepare_codec),
+            )
+            .add_system(
+                Update,
+                interpolate::<T>
+                    .in_set(NetSet::Interpolate)
+                    .after(advance_playback),
+            );
+        }
+        self
     }
 }
 
-fn register<T: Component + Reflect + Default>(app: &mut App, owner_written: bool) -> &mut App {
+fn register<T: Component + Reflect + Default>(
+    app: &mut App,
+    owner_written: bool,
+    interpolated: bool,
+) -> bool {
     Types::ensure(app);
     let added = app
         .get_resource_mut::<Types>()
-        .is_some_and(|types| types.add::<T>(owner_written));
+        .is_some_and(|types| types.add::<T>(owner_written, interpolated));
     if added {
         app.add_system(
-            First,
-            apply::<T>
-                .in_set(NetSet::Receive)
-                .after(apply_structure)
-                .after(prepare_codec),
-        )
-        .add_system(
             LateFixedUpdate,
             collect::<T>
                 .in_set(NetSet::Send)
@@ -118,5 +171,5 @@ fn register<T: Component + Reflect + Default>(app: &mut App, owner_written: bool
         )
         .add_listener(record_removed::<T>);
     }
-    app
+    added
 }

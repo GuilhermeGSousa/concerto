@@ -8,6 +8,7 @@
 //! brings an in-memory one, and `concerto-net-renet` one over UDP.
 
 mod codec;
+mod interpolation;
 /// A [`Transport`](transport::Transport) between `App`s in one process, with no socket: for
 /// tests, and for a host and its joiners that share a program.
 pub mod memory;

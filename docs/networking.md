@@ -5,8 +5,6 @@ hosts and simulates; the others join and copy it. It is built for small co-op
 sessions on a good connection: there is no client prediction, so a joiner's
 own character moves when the host's answer arrives.
 
-Not built yet: smoothing of received transforms.
-
 ## Setting up
 
 ```rust
@@ -130,6 +128,21 @@ LAN, a VPN or a forwarded port. There is no lobby, invite or relay.
 
 Connections are neither encrypted nor authenticated. Anyone who can reach the
 port and runs the same build can join.
+
+## Smoothing
+
+Values arrive at most once per fixed step and unevenly, so a type registered
+with `replicate_interpolated` is not written as it arrives on a joiner. The
+joiner keeps the last few received values with the host step each belongs to,
+and in `NetSet::Interpolate` (`Update`) writes the blend between the two
+around its playback time, which runs two fixed steps, 66 ms, behind the newest
+step received. Playback never runs ahead of what was received, and jumps
+forward when it falls more than four steps behind. A teleport blends across
+one step.
+
+`NetPlugin` registers `Transform` this way; any `Blendable` component can be.
+A system that reads a mirror's `Transform` in `Update` is ordered after
+`NetSet::Interpolate`.
 
 ## The in-memory transport
 

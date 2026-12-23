@@ -27,6 +27,10 @@ pub(crate) struct Heard {
 impl Heard {
     pub(crate) const MAX_PARTS: usize = 64;
 
+    pub(crate) fn step(&self) -> Option<u32> {
+        self.step
+    }
+
     pub(crate) fn accept(&mut self, update: &Update) -> bool {
         if usize::from(update.parts) > Self::MAX_PARTS || update.part >= update.parts {
             return false;
@@ -198,7 +202,7 @@ impl Default for Outgoing {
 }
 
 pub(crate) enum Op {
-    Set(Vec<u8>),
+    Set { bytes: Vec<u8>, step: Option<u32> },
     Remove,
 }
 

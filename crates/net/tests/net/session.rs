@@ -1,5 +1,5 @@
 use concerto_ecs::{Entity, component::scene::SceneEntityRef, entity::hierarchy::ChildOf};
-use concerto_foundation::mirror::Mirror;
+use concerto_foundation::{mirror::Mirror, transform::Transform};
 use concerto_net::{
     replicated::{Owned, Owner, Replicated},
     session::{LeaveSession, SessionEnd, SessionState},
@@ -19,6 +19,13 @@ fn parent_of(app: &mut concerto_app::App, text: &str) -> Option<Entity> {
     world(app)
         .get_component_for_entity::<ChildOf>(entity)
         .map(ChildOf::parent)
+}
+
+fn x_of(app: &mut concerto_app::App, text: &str) -> f32 {
+    get::<Transform>(app, text)
+        .expect("the entity has a Transform")
+        .translation
+        .x
 }
 
 fn guard_of(app: &mut concerto_app::App, text: &str) -> Option<Entity> {
@@ -135,6 +142,22 @@ fn a_session_keeps_every_joiners_replicated_entities_equal_to_the_hosts() {
     );
     assert!(!has::<Owned>(&mut cleo, "hero"));
     assert!(labelled(&mut cleo, "handle").is_none());
+
+    let ball = world(host).spawn((Replicated, label("ball"), Transform::IDENTITY));
+    run(&mut [host, owner, other, &mut cleo], 6);
+    for push in 1..=10 {
+        world(host)
+            .get_component_for_entity_mut::<Transform>(ball)
+            .unwrap()
+            .translation
+            .x = push as f32;
+        run(&mut [host, owner, other, &mut cleo], 1);
+    }
+    let trailing = x_of(other, "ball");
+    assert!((5.0..10.0).contains(&trailing), "the ball is at {trailing}");
+    run(&mut [host, owner, other, &mut cleo], 6);
+    assert_eq!(x_of(other, "ball"), 10.0);
+    assert_eq!(x_of(&mut cleo, "ball"), 10.0);
 
     world(owner).trigger(LeaveSession);
     run(&mut [host, owner, other, &mut cleo], 6);

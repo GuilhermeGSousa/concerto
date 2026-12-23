@@ -131,7 +131,12 @@ clears are in `Clear`, and a pass that draws behind the scene puts its system in
 both `RenderSet::Background` and `BackgroundSet::Draw`, as the sky does. The window
 crate exports `FoldInput`, the set in `First` that folds
 window events into `Input`; a system that decides `InputGate` for the frame runs
-before it.
+before it. `concerto-net` exports `NetSet { Receive, Send, Interpolate }`: `Receive`
+in `First` applies what a session received, `Send` in `LateFixedUpdate` gathers and
+sends what changed this fixed step, so order it after the systems whose results a
+step should carry, such as `step_simulation`, and `Interpolate` in `Update` writes a
+joiner's smoothed components, so order it before the systems that read them that
+frame.
 
 ## The "constraint is ignored" warning
 
