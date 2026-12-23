@@ -146,6 +146,7 @@ The parameters a system may take:
 | `EventReader<E>`, `EventWriter<E>` | events, see the next chapter |
 | `RemovedComponents<T>` | entities that lost `T`, by removal or despawn, each read once; it needs `app.track_removals::<T>()`, and without it the system is skipped with a warning |
 | `SystemLocal<T>` | state private to this system, kept between runs; `T` implements `FromWorld` |
+| `SystemChangeTick` | the change tick of this run, to keep and compare later with a `Ref<T>`'s `last_changed()`: was the component written since the tick I kept, not only since my last run |
 
 A system takes at most twelve parameters; group some in a tuple if you need
 more. Systems never take the `World` itself: work that needs the whole world

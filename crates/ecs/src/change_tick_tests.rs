@@ -6,6 +6,7 @@ use crate::{
     signal::{On, Signal},
     system::{
         executor::{SystemExecutor, single_thread::SingleThreadedExecutor},
+        input::SystemChangeTick,
         schedule::{ScheduleLabel, Schedules},
     },
     testing::{Gate, GateOpen},
@@ -619,4 +620,89 @@ fn set_if_neq_writes_only_a_different_value() {
     );
     assert_eq!(world.resource_changed_tick::<Level>().unwrap(), first);
     assert_eq!(world.get_resource::<Level>().unwrap().0, 3);
+}
+
+#[derive(Resource, Default)]
+struct Mark(Option<Tick>);
+
+#[derive(Resource)]
+struct MarkNow(bool);
+
+#[derive(Debug, PartialEq, Clone, Copy)]
+struct SinceMark {
+    since_mark: bool,
+    since_last_run: bool,
+}
+
+#[derive(Resource, Default)]
+struct Marked(Vec<SinceMark>);
+
+fn write_value_once(mut write: ResMut<WriteNow>, mut values: Query<&mut Value>) {
+    if write.0 {
+        write.0 = false;
+        for mut value in values.iter_mut() {
+            value.0 += 1;
+        }
+    }
+}
+
+fn compare_with_mark(
+    values: Query<Ref<Value>>,
+    tick: SystemChangeTick,
+    mut mark: ResMut<Mark>,
+    mut mark_now: ResMut<MarkNow>,
+    mut marked: ResMut<Marked>,
+) {
+    for value in values.iter() {
+        if let Some(stored) = mark.0 {
+            marked.0.push(SinceMark {
+                since_mark: value.last_changed().is_newer_than(stored, tick.this_run()),
+                since_last_run: value.is_changed(),
+            });
+        }
+    }
+    if mark_now.0 {
+        mark_now.0 = false;
+        mark.0 = Some(tick.this_run());
+    }
+}
+
+#[test]
+fn a_stamp_compared_with_a_stored_tick_stays_newer_until_the_tick_moves() {
+    let mut world = World::new();
+    world.spawn(Value(0));
+    world.insert_resource(WriteNow(false));
+    world.insert_resource(Mark::default());
+    world.insert_resource(MarkNow(true));
+    world.insert_resource(Marked::default());
+
+    let mut schedule = Schedule::new();
+    schedule.add_system(write_value_once);
+    schedule.add_system(compare_with_mark.after(write_value_once));
+    let mut schedule = schedule.compile::<SingleThreadedExecutor>(&mut world);
+
+    schedule.run(&mut world);
+    world.get_resource_mut::<WriteNow>().unwrap().0 = true;
+    schedule.run(&mut world);
+    schedule.run(&mut world);
+    world.get_resource_mut::<MarkNow>().unwrap().0 = true;
+    schedule.run(&mut world);
+    schedule.run(&mut world);
+
+    let written = SinceMark {
+        since_mark: true,
+        since_last_run: true,
+    };
+    let unacknowledged = SinceMark {
+        since_mark: true,
+        since_last_run: false,
+    };
+    let acknowledged = SinceMark {
+        since_mark: false,
+        since_last_run: false,
+    };
+    assert_eq!(
+        world.get_resource::<Marked>().unwrap().0,
+        [written, unacknowledged, unacknowledged, acknowledged]
+    );
 }

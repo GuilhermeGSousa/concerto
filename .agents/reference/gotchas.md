@@ -19,9 +19,11 @@ fix the entry in the same commit as the change that made it false.
 - **Ticks are clamped from schedule runs, not from `world.tick()`.** Each
   schedule run starts with `world.check_change_ticks()`, Bevy's tick check. A
   world that only ever runs systems by hand, outside a schedule, is never
-  clamped. A tick kept anywhere other than a component, a resource or a
-  schedule's system clamps itself in a `CheckChangeTicks` listener. Listener
-  ticks are never clamped, as in Bevy.
+  clamped. The check clamps the stamps of components and resources and the
+  ticks of a schedule's systems. A tick kept anywhere else, a `Tick` held in a
+  component's or a resource's own data included, such as one kept from
+  `SystemChangeTick`, clamps itself in a `CheckChangeTicks` listener with
+  `Tick::check_tick`. Listener ticks are never clamped, as in Bevy.
 - **Transform propagation walks only the hierarchies in which something
   changed, and stamps only what moved.** `propagate_global_transforms`
   recomputes every root, then walks a hierarchy only when its root's
