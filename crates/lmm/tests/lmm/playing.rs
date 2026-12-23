@@ -213,4 +213,28 @@ fn a_node_plays_its_model_from_the_start_steps_it_and_jumps_to_what_the_projecto
     assert_eq!(last.simulation.translation, published.translation);
     assert_eq!(last.simulation.rotation, published.rotation);
     assert_eq!(last.trajectory, rescaled);
+
+    let unpaused = jumped_after(&[FRAME; 4]);
+    let paused = jumped_after(&[FRAME, FRAME, FRAME, FRAME, Duration::ZERO]);
+    assert!(
+        paused.distance(unpaused) < NEAR,
+        "a jump after a paused frame blends from the motion before the pause: {paused:?} for {unpaused:?}"
+    );
+}
+
+fn jumped_after(frames: &[Duration]) -> Vec3 {
+    let mut stage = Stage::new();
+    let model = stage.add(
+        LearnedMotionModel::default().with_trained(trained(stage.skeleton.clone(), networks())),
+    );
+    let node = LearnedMotionMatchingNode::new(model).with_search_period(0.02);
+    let character = stage.play(node, stage.skeleton.clone());
+    for frame in frames {
+        stage.advance(*frame);
+    }
+    stage.publish(&character, towards([1.0, 1.0]));
+    stage.advance(FRAME);
+    let last = stage.state(&character, |state| state.last_projection().cloned());
+    assert!(last.expect("the node searched").jumped);
+    stage.bone(&character, CHILD).translation
 }

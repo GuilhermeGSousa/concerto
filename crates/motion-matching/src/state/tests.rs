@@ -246,7 +246,7 @@ fn the_output_pose_on_a_transition_frame_equals_the_pose_before_it() {
     state.step(&node, state.delta_time, 1.0, &quiet(), fixture.sources());
     state.delta_time = 0.1;
     state.step(&node, state.delta_time, 1.0, &quiet(), fixture.sources());
-    let before = state.blended.joints().to_vec();
+    let before = state.shown.as_ref().unwrap().pose().joints().to_vec();
     let frame_before = state.frame;
 
     state.delta_time = 0.0;
@@ -261,7 +261,15 @@ fn the_output_pose_on_a_transition_frame_equals_the_pose_before_it() {
 
     assert_ne!(fixture.database.span_of(state.frame), Some(0));
     assert_ne!(state.frame, frame_before);
-    for (joint, before) in state.blended.joints().iter().zip(before) {
+    for (joint, before) in state
+        .shown
+        .as_ref()
+        .unwrap()
+        .pose()
+        .joints()
+        .iter()
+        .zip(before)
+    {
         assert!(joint.translation.distance(before.translation) < 1e-4);
         assert!(joint.rotation.dot(before.rotation).abs() > 0.9999);
     }
@@ -291,9 +299,10 @@ fn the_player_skeleton_is_matched_to_the_database_by_bone_uuid() {
 
     state.step(&node, state.delta_time, 1.0, &quiet(), sources);
 
-    assert_eq!(state.bone_indices[&Uuid::from_u128(1)], 1);
-    assert_eq!(state.bone_indices[&Uuid::from_u128(2)], 2);
-    assert_eq!(state.bone_indices[&Uuid::from_u128(3)], 0);
+    let bones = state.bones.as_ref().unwrap();
+    assert_eq!(bones.player_bone(0), Some(1));
+    assert_eq!(bones.player_bone(1), Some(2));
+    assert_eq!(bones.player_bone(2), Some(0));
     let expected = fixture
         .database
         .pose(0, &fixture.skeleton, &[&fixture.walk, &fixture.turn])
@@ -532,7 +541,7 @@ fn turned_after_walking(fixture: &Fixture, ticks_per_frame: usize) -> Vec<JointP
     for _ in 0..ticks {
         state.step(&node, dt, 1.0, &quiet(), fixture.sources());
     }
-    state.blended.joints().to_vec()
+    state.shown.as_ref().unwrap().pose().joints().to_vec()
 }
 
 fn swinging(mut walk: AnimationClip) -> AnimationClip {

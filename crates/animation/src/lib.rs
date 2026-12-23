@@ -40,6 +40,9 @@ pub mod mirror;
 pub mod node;
 /// Typed names of blackboard parameters.
 pub mod param;
+/// What a node that plays poses of its own shares with others: hiding its jumps and writing its pose
+/// to the player's bones.
+pub mod playback;
 /// The [`AnimationPlayer`](player::AnimationPlayer) component, which plays a graph on a
 /// skeleton.
 pub mod player;

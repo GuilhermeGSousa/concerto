@@ -1,8 +1,7 @@
-use std::collections::HashMap;
-
 use concerto_animation::{
     blackboard::AnimationBlackboard,
-    inertialization::{Inertializer, PoseVelocity},
+    inertialization::PoseVelocity,
+    playback::{BoneMap, InertializedPose},
     pose::{AnimationFrame, Pose, RootMotion},
 };
 use concerto_foundation::{math::spring_damper::from_scaled_angle_axis, transform::Transform};
@@ -13,7 +12,6 @@ use concerto_motion_matching::{
 };
 use glam::Vec3;
 use log::{error, warn};
-use uuid::Uuid;
 
 use crate::{
     decompressed::DecompressedPose, model::LearnedMotionModel, node::LearnedMotionMatchingNode,
@@ -156,15 +154,12 @@ pub struct LearnedMotionMatchingState {
     velocity: PoseVelocity,
     root_velocity: Vec3,
     root_angular_velocity: Vec3,
-    blended: Pose,
-    previous_blended: Pose,
-    last_delta: f32,
-    inertializer: Option<Inertializer>,
+    shown: Option<InertializedPose>,
     output: AnimationFrame,
     query: Option<FeatureQuery>,
     last_projection: Option<LastProjection>,
     since_projection: f32,
-    bone_indices: HashMap<Uuid, usize>,
+    bones: Option<BoneMap>,
     delta: RootMotion,
 }
 
@@ -181,15 +176,12 @@ impl LearnedMotionMatchingState {
             velocity: PoseVelocity::zero(0),
             root_velocity: Vec3::ZERO,
             root_angular_velocity: Vec3::ZERO,
-            blended: Pose::identity(0),
-            previous_blended: Pose::identity(0),
-            last_delta: 0.0,
-            inertializer: None,
+            shown: None,
             output: AnimationFrame::identity(0),
             query: None,
             last_projection: None,
             since_projection: 0.0,
-            bone_indices: HashMap::new(),
+            bones: None,
             delta: RootMotion::IDENTITY,
         }
     }
@@ -289,7 +281,7 @@ impl LearnedMotionMatchingState {
             self.start(step, sources)
         };
         match played {
-            Ok(()) => self.show(node, step.delta_time, sources),
+            Ok(()) => self.show(node, step.delta_time),
             Err(reason) => {
                 error!("learned motion matching stopped: {reason}");
                 self.failed = true;
@@ -319,20 +311,8 @@ impl LearnedMotionMatchingState {
                 sources.skeleton.bone_count()
             ));
         }
-        let mut bone_indices = HashMap::new();
-        for id in sources.skeleton.bone_ids.iter() {
-            if let Some(index) = sources
-                .player_skeleton
-                .bone_ids
-                .iter()
-                .position(|player_id| player_id == id)
-            {
-                bone_indices.insert(*id, index);
-            }
-        }
-        if bone_indices.is_empty() {
-            return Err("no bone of the model's skeleton is in the player's skeleton".into());
-        }
+        let bones = BoneMap::new(sources.skeleton, sources.player_skeleton)
+            .ok_or("no bone of the model's skeleton is in the player's skeleton")?;
         if !model.can_build_queries() {
             return Err("a feature channel of the model is not live, so it builds no query".into());
         }
@@ -346,7 +326,7 @@ impl LearnedMotionMatchingState {
         self.output = AnimationFrame::new(Pose::from_joints(
             sources.player_skeleton.rest_pose.to_vec(),
         ));
-        self.bone_indices = bone_indices;
+        self.bones = Some(bones);
         Ok(())
     }
 
@@ -362,18 +342,11 @@ impl LearnedMotionMatchingState {
             .decompressed(sources)
             .map_err(|error| format!("the model's start cannot be decompressed: {error:#}"))?;
         let bone_count = decompressed.pose.len();
-        let showing = self.blended.len() == bone_count
-            && self
-                .inertializer
-                .as_ref()
-                .is_some_and(|inertializer| inertializer.bone_count() == bone_count);
-        if showing {
+        self.shown.take_if(|shown| shown.pose().len() != bone_count);
+        if self.shown.is_some() {
             self.transition_to(&decompressed, step.play_rate);
         } else {
-            self.inertializer = Some(Inertializer::new(bone_count));
-            self.blended = decompressed.pose.clone();
-            self.previous_blended = decompressed.pose.clone();
-            self.last_delta = 0.0;
+            self.shown = Some(InertializedPose::start(decompressed.pose.clone()));
         }
         self.adopt(candidate, decompressed);
         self.schedule.restart();
@@ -585,17 +558,11 @@ impl LearnedMotionMatchingState {
     }
 
     fn transition_to(&mut self, destination: &DecompressedPose, play_rate: f32) {
-        let source_velocity = if self.last_delta > 0.0 {
-            PoseVelocity::between(&self.previous_blended, &self.blended, self.last_delta)
-        } else {
-            self.velocity.scaled(play_rate)
-        };
-        if let Some(inertializer) = self.inertializer.as_mut() {
-            inertializer.transition(
-                &self.blended,
-                &source_velocity,
+        if let Some(shown) = self.shown.as_mut() {
+            shown.transition(
                 &destination.pose,
                 &destination.velocity.scaled(play_rate),
+                &self.velocity.scaled(play_rate),
             );
         }
     }
@@ -624,28 +591,11 @@ impl LearnedMotionMatchingState {
         }
     }
 
-    fn show(&mut self, node: &LearnedMotionMatchingNode, dt: f32, sources: &Sources) {
-        self.previous_blended.copy_from(&self.blended);
-        if let Some(inertializer) = self.inertializer.as_mut() {
-            inertializer.update(
-                &self.pose,
-                &self.velocity,
-                node.blend_halflife,
-                dt,
-                &mut self.blended,
-            );
-        }
-        self.last_delta = dt;
-        for (bone, id) in sources.skeleton.bone_ids.iter().enumerate() {
-            let Some(index) = self.bone_indices.get(id).copied() else {
-                continue;
-            };
-            if let (Some(joint), Some(source)) = (
-                self.output.joint_mut(index),
-                self.blended.joints().get(bone),
-            ) {
-                *joint = source.clone();
-            }
-        }
+    fn show(&mut self, node: &LearnedMotionMatchingNode, dt: f32) {
+        let (Some(shown), Some(bones)) = (&mut self.shown, &self.bones) else {
+            return;
+        };
+        shown.update(&self.pose, &self.velocity, node.blend_halflife, dt);
+        bones.write(shown.pose(), &mut self.output);
     }
 }

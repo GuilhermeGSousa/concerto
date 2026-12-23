@@ -1,17 +1,15 @@
-use std::collections::HashMap;
-
 use concerto_animation::{
     blackboard::AnimationBlackboard,
     clip::AnimationClip,
     evaluation::AnimationGraphContext,
-    inertialization::{Inertializer, PoseVelocity},
+    inertialization::PoseVelocity,
     message::ClipEnded,
+    playback::{BoneMap, InertializedPose},
     pose::{AnimationFrame, FiredEvent, Pose, RootMotion},
 };
 use concerto_foundation::{math::spring_damper::from_scaled_angle_axis, transform::Transform};
 use concerto_mesh::{skeleton::Skeleton, JointPose};
 use log::{error, warn};
-use uuid::Uuid;
 
 use crate::{
     channel::BodyMotion,
@@ -65,14 +63,11 @@ pub struct MotionMatchingState {
     schedule: SearchSchedule,
     pose: Pose,
     velocity: PoseVelocity,
-    blended: Pose,
-    previous_blended: Pose,
-    last_delta: f32,
-    inertializer: Option<Inertializer>,
+    shown: Option<InertializedPose>,
     output: AnimationFrame,
     query: Option<FeatureQuery>,
     last_query: Option<LastQuery>,
-    bone_indices: HashMap<Uuid, usize>,
+    bones: Option<BoneMap>,
     root_motion: BodyMotion,
     delta: RootMotion,
     fired: Vec<FiredEvent>,
@@ -92,14 +87,11 @@ impl MotionMatchingState {
             schedule: SearchSchedule::new(search_period),
             pose: Pose::identity(0),
             velocity: PoseVelocity::zero(0),
-            blended: Pose::identity(0),
-            previous_blended: Pose::identity(0),
-            last_delta: 0.0,
-            inertializer: None,
+            shown: None,
             output: AnimationFrame::identity(0),
             query: None,
             last_query: None,
-            bone_indices: HashMap::new(),
+            bones: None,
             root_motion: BodyMotion::default(),
             delta: RootMotion::IDENTITY,
             fired: Vec::new(),
@@ -222,17 +214,9 @@ impl MotionMatchingState {
         }
     }
 
-    fn scatter(&mut self, sources: &Sources) {
-        for (bone, id) in sources.skeleton.bone_ids.iter().enumerate() {
-            let Some(index) = self.bone_indices.get(id).copied() else {
-                continue;
-            };
-            if let (Some(joint), Some(source)) = (
-                self.output.joint_mut(index),
-                self.blended.joints().get(bone),
-            ) {
-                *joint = source.clone();
-            }
+    fn write_shown(&mut self) {
+        if let (Some(bones), Some(shown)) = (&self.bones, &self.shown) {
+            bones.write(shown.pose(), &mut self.output);
         }
     }
 
@@ -254,27 +238,14 @@ impl MotionMatchingState {
             }
             .to_string());
         }
-        let mut bone_indices = HashMap::new();
-        for id in sources.skeleton.bone_ids.iter() {
-            if let Some(index) = sources
-                .player_skeleton
-                .bone_ids
-                .iter()
-                .position(|player_id| player_id == id)
-            {
-                bone_indices.insert(*id, index);
-            }
-        }
-        if bone_indices.is_empty() {
-            return Err("no bone of the database skeleton is in the player's skeleton".into());
-        }
+        let bones = BoneMap::new(sources.skeleton, sources.player_skeleton)
+            .ok_or("no bone of the database skeleton is in the player's skeleton")?;
         let query = FeatureQuery::new(database).map_err(|error| error.to_string())?;
         self.output = AnimationFrame::new(Pose::from_joints(
             sources.player_skeleton.rest_pose.to_vec(),
         ));
-        self.inertializer = Some(Inertializer::new(bone_count));
         self.query = Some(query);
-        self.bone_indices = bone_indices;
+        self.bones = Some(bones);
         Ok(())
     }
 
@@ -282,16 +253,14 @@ impl MotionMatchingState {
         let (pose, velocity) = sources
             .sample(frame, 0.0)
             .map_err(|error| error.to_string())?;
-        self.blended = pose.clone();
-        self.previous_blended = pose.clone();
+        self.shown = Some(InertializedPose::start(pose.clone()));
         self.pose = pose;
         self.velocity = velocity;
         self.frame = frame;
         self.sub_frame_time = 0.0;
         self.schedule.restart();
-        self.last_delta = 0.0;
         self.root_motion = sources.database.body_motion(frame).unwrap_or_default();
-        self.scatter(sources);
+        self.write_shown();
         self.initialised = true;
         Ok(())
     }
@@ -403,17 +372,11 @@ impl MotionMatchingState {
             let (pose, velocity) = sources
                 .sample(best, between)
                 .map_err(|error| error.to_string())?;
-            let source_velocity = if self.last_delta > 0.0 {
-                PoseVelocity::between(&self.previous_blended, &self.blended, self.last_delta)
-            } else {
-                self.velocity.scaled(play_rate)
-            };
-            if let Some(inertializer) = self.inertializer.as_mut() {
-                inertializer.transition(
-                    &self.blended,
-                    &source_velocity,
+            if let Some(shown) = self.shown.as_mut() {
+                shown.transition(
                     &pose,
                     &velocity.scaled(play_rate),
+                    &self.velocity.scaled(play_rate),
                 );
             }
             self.frame = best;
@@ -427,17 +390,9 @@ impl MotionMatchingState {
             self.velocity = velocity;
         }
 
-        self.previous_blended.copy_from(&self.blended);
-        if let Some(inertializer) = self.inertializer.as_mut() {
-            inertializer.update(
-                &self.pose,
-                &self.velocity,
-                node.blend_halflife,
-                dt,
-                &mut self.blended,
-            );
+        if let Some(shown) = self.shown.as_mut() {
+            shown.update(&self.pose, &self.velocity, node.blend_halflife, dt);
         }
-        self.last_delta = dt;
         self.root_motion = database.body_motion(self.frame).unwrap_or_default();
         let held = self.frame == previous_frame && self.frame + 1 == range.end;
         let delta = if held {
@@ -446,7 +401,7 @@ impl MotionMatchingState {
             self.root_delta(sources)
         };
         self.delta = delta;
-        self.scatter(sources);
+        self.write_shown();
         if started && better.is_none() {
             self.fire(sources, previous_frame, advanced);
         }
@@ -471,14 +426,14 @@ impl MotionMatchingState {
             ));
         }
         let skeleton = sources.skeleton;
+        let player_bone = |bone| self.bones.as_ref()?.player_bone(bone);
         let local: Vec<JointPose> = skeleton
-            .bone_ids
+            .rest_pose
             .iter()
-            .zip(skeleton.rest_pose.iter())
-            .map(|(id, rest)| {
-                self.bone_indices
-                    .get(id)
-                    .and_then(|index| drawn.get(*index))
+            .enumerate()
+            .map(|(bone, rest)| {
+                player_bone(bone)
+                    .and_then(|index| drawn.get(index))
                     .unwrap_or(rest)
                     .clone()
             })
