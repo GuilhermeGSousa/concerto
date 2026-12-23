@@ -1536,6 +1536,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "concerto-net"
+version = "0.1.0"
+dependencies = [
+ "concerto-app",
+ "concerto-ecs",
+ "concerto-foundation",
+ "concerto-reflect",
+ "log",
+ "proptest",
+]
+
+[[package]]
 name = "concerto-noise"
 version = "0.1.0"
 dependencies = [

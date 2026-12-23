@@ -148,6 +148,21 @@ fix the entry in the same commit as the change that made it false.
   is not `Changed<Transform>` after a step or a frame; do not use the stamp as
   "a step ran".
 
+## Networking
+
+- **A joiner's `Replicated` entities are exactly the host's.** On a joiner a
+  `Replicated` entity gets `Mirror` as it appears, and one the host did not
+  send is despawned when the session goes live. Spawn local-only things
+  without `Replicated`.
+- **A joiner writes values, never structure.** Only owner-written types on an
+  `Owned` mirror go back to the host; a component a joiner inserts or removes
+  on a mirror stays local and is overwritten or ignored.
+- **Sending needs fixed steps.** `NetSet::Send` runs in `LateFixedUpdate`, so
+  an `App` whose frames hold no fixed step sends nothing. Receiving, and the
+  connect handshake, run every frame in `First`.
+- **`SessionEnded` lives two frames, like every event.** Read it with an
+  `EventReader` in a system, not once after the fact.
+
 ## Rendering
 
 - **`add_system(Extract | Render | LateRender, …)` is always a bug.** It adds

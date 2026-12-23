@@ -1,0 +1,20 @@
+[package]
+name = "concerto-net"
+version.workspace = true
+edition = "2024"
+description.workspace = true
+repository.workspace = true
+license.workspace = true
+
+[dependencies]
+concerto-app.workspace = true
+concerto-ecs.workspace = true
+concerto-foundation.workspace = true
+concerto-reflect.workspace = true
+log = "0.4"
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true
