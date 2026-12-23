@@ -3,4 +3,5 @@
 mod common;
 mod law;
 mod refusals;
+mod scenes;
 mod session;

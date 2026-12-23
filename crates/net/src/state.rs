@@ -81,7 +81,9 @@ pub(crate) enum Gone {
 
 pub(crate) struct Announced {
     pub(crate) entity: Entity,
-    pub(crate) spawn: Message,
+    pub(crate) message: Message,
+    pub(crate) link: Option<Entity>,
+    pub(crate) scene: bool,
 }
 
 pub(crate) struct Handover {
@@ -99,15 +101,35 @@ pub(crate) struct HostState {
     pub(crate) gone: Vec<Gone>,
     pub(crate) owners: HashMap<Entity, Entity>,
     pub(crate) handovers: Vec<Handover>,
+    pub(crate) unshared: HashSet<Entity>,
+    pub(crate) bound: HashSet<Entity>,
+}
+
+pub(crate) struct PendingBind {
+    pub(crate) id: u64,
+    pub(crate) link: u64,
+    pub(crate) path: Vec<u64>,
+}
+
+#[derive(Default)]
+pub(crate) struct Waiting {
+    pub(crate) messages: Vec<Message>,
+    pub(crate) values: Vec<WireValue>,
 }
 
 #[derive(Resource, Default)]
 pub(crate) struct JoinerState {
     pub(crate) link: Link,
     pub(crate) host: Option<Entity>,
+    pub(crate) inbox: Vec<Message>,
     pub(crate) applied_reliable: u32,
     pub(crate) floor: u32,
     pub(crate) held: Vec<Update>,
+    pub(crate) binds: Vec<PendingBind>,
+    pub(crate) waiting: HashMap<u64, Waiting>,
+    pub(crate) links: Vec<u64>,
+    pub(crate) bound_links: HashSet<u64>,
+    pub(crate) pruned: HashSet<u64>,
 }
 
 pub(crate) fn clamp_ticks(
@@ -158,6 +180,7 @@ pub(crate) struct Outgoing {
     pub(crate) structure: Vec<Message>,
     pub(crate) inserts: Vec<Insert>,
     pub(crate) values: Vec<Value>,
+    pub(crate) bound: Vec<Message>,
 }
 
 impl Default for Outgoing {
@@ -169,6 +192,7 @@ impl Default for Outgoing {
             structure: Vec::new(),
             inserts: Vec::new(),
             values: Vec::new(),
+            bound: Vec::new(),
         }
     }
 }

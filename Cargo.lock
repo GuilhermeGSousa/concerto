@@ -1588,6 +1588,7 @@ dependencies = [
  "concerto-ecs",
  "concerto-foundation",
  "concerto-reflect",
+ "concerto-scene",
  "log",
  "proptest",
 ]

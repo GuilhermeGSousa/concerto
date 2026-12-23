@@ -11,6 +11,7 @@ concerto-app.workspace = true
 concerto-ecs.workspace = true
 concerto-foundation.workspace = true
 concerto-reflect.workspace = true
+concerto-scene.workspace = true
 log = "0.4"
 
 [dev-dependencies]

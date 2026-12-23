@@ -8,7 +8,7 @@ use concerto_reflect::Reflect;
 
 use crate::{
     codec::{Codec, prepare_codec},
-    receive::{apply, leave, mirror_replicated, receive},
+    receive::{apply, apply_structure, leave, mirror_replicated, receive},
     replicated::Replicated,
     send::{begin_send, collect, finish_send, record_removed, record_unreplicated},
     session::{Session, SessionEnded},
@@ -47,6 +47,10 @@ impl Plugin for NetPlugin {
             .register_type::<Replicated>()
             .add_system(First, prepare_codec.in_set(NetSet::Receive))
             .add_system(First, receive.in_set(NetSet::Receive))
+            .add_system(
+                First,
+                apply_structure.in_set(NetSet::Receive).after(receive),
+            )
             .add_system(LateFixedUpdate, begin_send.in_set(NetSet::Send))
             .add_system(
                 LateFixedUpdate,
@@ -102,7 +106,7 @@ fn register<T: Component + Reflect + Default>(app: &mut App, owner_written: bool
             First,
             apply::<T>
                 .in_set(NetSet::Receive)
-                .after(receive)
+                .after(apply_structure)
                 .after(prepare_codec),
         )
         .add_system(

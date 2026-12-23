@@ -103,6 +103,14 @@ pub(crate) enum Message {
         parent: Option<u64>,
         link: Option<AssetId>,
     },
+    Bind {
+        id: u64,
+        link: u64,
+        path: Vec<u64>,
+    },
+    LinkBound {
+        link: u64,
+    },
     Despawn {
         id: u64,
     },
@@ -144,7 +152,23 @@ impl Message {
                 out.u8(3);
                 out.u64(*id);
                 out.option(*parent);
-                out.bytes(&link.map(AssetId::to_bytes).unwrap_or_default());
+                match link {
+                    Some(link) => out.bytes(&link.to_bytes()),
+                    None => out.bytes(&[]),
+                }
+            }
+            Message::Bind { id, link, path } => {
+                out.u8(4);
+                out.u64(*id);
+                out.u64(*link);
+                out.u32(path.len() as u32);
+                for node in path {
+                    out.u64(*node);
+                }
+            }
+            Message::LinkBound { link } => {
+                out.u8(5);
+                out.u64(*link);
             }
             Message::Despawn { id } => {
                 out.u8(6);
@@ -193,6 +217,12 @@ impl Message {
                 parent: input.option()?,
                 link: Self::link(input.bytes()?)?,
             },
+            4 => Message::Bind {
+                id: input.u64()?,
+                link: input.u64()?,
+                path: Self::path(&mut input)?,
+            },
+            5 => Message::LinkBound { link: input.u64()? },
             6 => Message::Despawn { id: input.u64()? },
             7 => Message::Insert {
                 id: input.u64()?,
@@ -210,6 +240,22 @@ impl Message {
             _ => return None,
         };
         input.is_empty().then_some(message)
+    }
+
+    fn path(input: &mut Reader<'_>) -> Option<Vec<u64>> {
+        let length = input.u32()? as usize;
+        (0..length).map(|_| input.u64()).collect()
+    }
+
+    pub(crate) fn target(&self) -> Option<u64> {
+        match self {
+            Message::Despawn { id }
+            | Message::Insert { id, .. }
+            | Message::Remove { id, .. }
+            | Message::Own { id }
+            | Message::Disown { id } => Some(*id),
+            _ => None,
+        }
     }
 
     fn link(bytes: &[u8]) -> Option<Option<AssetId>> {

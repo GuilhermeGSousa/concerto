@@ -5,8 +5,10 @@ use concerto_app::{
     schedule_groups::LateUpdate,
 };
 use concerto_ecs::{
-    Component, Entity, ResMut, Resource, World, component::scene::SceneEntityRef,
-    events::event_reader::EventReader, reflect::ReflectComponent,
+    Component, Entity, ResMut, Resource, World,
+    component::scene::SceneEntityRef,
+    events::event_reader::EventReader,
+    reflect::{ReflectComponent, ReflectSceneComponent},
 };
 use concerto_foundation::time::Time;
 use concerto_net::{
@@ -18,13 +20,13 @@ use concerto_net::{
 use concerto_reflect::{Reflect, ReflectDefault};
 
 #[derive(Component, Reflect, Default, Clone, Debug, PartialEq)]
-#[reflect(Component, Default)]
+#[reflect(Component, Default, SceneComponent)]
 pub struct Label {
     pub text: String,
 }
 
 #[derive(Component, Reflect, Default, Clone, Debug, PartialEq)]
-#[reflect(Component, Default)]
+#[reflect(Component, Default, SceneComponent)]
 pub struct Health {
     pub points: u32,
     pub guard: SceneEntityRef,
@@ -37,7 +39,7 @@ pub struct Armor {
 }
 
 #[derive(Component, Reflect, Default, Clone, Debug, PartialEq)]
-#[reflect(Component, Default)]
+#[reflect(Component, Default, SceneComponent)]
 pub struct Intent {
     pub speed: f32,
 }

@@ -8,7 +8,9 @@ use concerto_ecs::{
     signal::{On, lifecycle::Remove},
     system::input::SystemChangeTick,
 };
+use concerto_foundation::assets::AssetId;
 use concerto_reflect::{Reflect, compact};
+use concerto_scene::link::{LinkedNode, OwnedPath, SceneLink, SceneLinkState};
 use log::warn;
 
 use crate::{
@@ -24,9 +26,16 @@ use crate::{
     wire::{Message, Update, WireValue},
 };
 
+struct InnerLink {
+    outer: Entity,
+    settled: bool,
+}
+
 struct Fresh {
     entity: Entity,
     parent: Option<Entity>,
+    scene: Option<AssetId>,
+    path: Option<OwnedPath>,
 }
 
 impl HostState {
@@ -60,6 +69,7 @@ impl HostState {
                         self.announced
                             .retain(|announced| announced.entity != entity);
                         self.owners.remove(&entity);
+                        self.bound.remove(&entity);
                         messages.push(Message::Despawn { id });
                     }
                 }
@@ -68,42 +78,127 @@ impl HostState {
         messages
     }
 
-    fn announce(&mut self, mut fresh: Vec<Fresh>, ids: &mut Ids) -> Vec<Message> {
+    fn announce(&mut self, fresh: Vec<Fresh>, ids: &mut Ids) -> Vec<Message> {
         let mut messages = Vec::new();
-        let mut waiting: HashSet<Entity> = fresh.iter().map(|fresh| fresh.entity).collect();
-        while !fresh.is_empty() {
-            let ready: Vec<Fresh> = fresh
+        let mut spawned = Vec::new();
+        let mut linked = Vec::new();
+        for fresh in fresh {
+            match fresh.path {
+                Some(_) => linked.push(fresh),
+                None => spawned.push(fresh),
+            }
+        }
+        let mut waiting: HashSet<Entity> = spawned.iter().map(|fresh| fresh.entity).collect();
+        while !spawned.is_empty() {
+            let ready: Vec<Fresh> = spawned
                 .extract_if(.., |fresh| {
                     !fresh.parent.is_some_and(|parent| waiting.contains(&parent))
                 })
                 .collect();
             let ready = if ready.is_empty() {
-                std::mem::take(&mut fresh)
+                std::mem::take(&mut spawned)
             } else {
                 ready
             };
-            for Fresh { entity, parent } in ready {
-                waiting.remove(&entity);
-                let known = parent
-                    .map(|parent| parent.to_bits())
-                    .filter(|parent| ids.by_id.contains_key(parent));
-                if parent.is_some() && known.is_none() {
-                    warn!(
-                        "Replicated entity {entity:?} has a parent that is not replicated: a joiner gets it without a parent"
-                    );
-                }
-                let spawn = Message::Spawn {
-                    id: entity.to_bits(),
-                    parent: known,
-                    link: None,
-                };
-                ids.by_id.insert(entity.to_bits(), entity);
-                self.fresh.insert(entity);
-                self.announced.push(Announced {
-                    entity,
-                    spawn: spawn.clone(),
+            for fresh in ready {
+                waiting.remove(&fresh.entity);
+                messages.push(self.spawn(fresh, ids));
+            }
+        }
+        for fresh in linked {
+            messages.extend(self.bind(fresh, ids));
+        }
+        messages
+    }
+
+    fn spawn(&mut self, fresh: Fresh, ids: &mut Ids) -> Message {
+        let Fresh {
+            entity,
+            parent,
+            scene,
+            ..
+        } = fresh;
+        let known = parent
+            .map(|parent| parent.to_bits())
+            .filter(|parent| ids.by_id.contains_key(parent));
+        if parent.is_some() && known.is_none() {
+            warn!(
+                "Replicated entity {entity:?} has a parent that is not replicated: a joiner gets it without a parent"
+            );
+        }
+        let message = Message::Spawn {
+            id: entity.to_bits(),
+            parent: known,
+            link: scene,
+        };
+        self.know(
+            Announced {
+                entity,
+                message: message.clone(),
+                link: None,
+                scene: scene.is_some(),
+            },
+            ids,
+        );
+        message
+    }
+
+    fn bind(&mut self, fresh: Fresh, ids: &mut Ids) -> Option<Message> {
+        let path = fresh.path?;
+        if !ids.by_id.contains_key(&path.link.to_bits()) {
+            if self.unshared.insert(fresh.entity) {
+                warn!(
+                    "Replicated entity {:?} was spawned by a scene link that is not Replicated: it is not sent",
+                    fresh.entity
+                );
+            }
+            return None;
+        }
+        self.unshared.remove(&fresh.entity);
+        let message = Message::Bind {
+            id: fresh.entity.to_bits(),
+            link: path.link.to_bits(),
+            path: path.path.ids().iter().map(|node| node.0).collect(),
+        };
+        self.know(
+            Announced {
+                entity: fresh.entity,
+                message: message.clone(),
+                link: Some(path.link),
+                scene: false,
+            },
+            ids,
+        );
+        Some(message)
+    }
+
+    fn know(&mut self, announced: Announced, ids: &mut Ids) {
+        ids.by_id
+            .insert(announced.entity.to_bits(), announced.entity);
+        self.fresh.insert(announced.entity);
+        self.announced.push(announced);
+    }
+
+    fn bind_links(
+        &mut self,
+        spawned: impl Fn(Entity) -> bool,
+        inner: &[InnerLink],
+    ) -> Vec<Message> {
+        let mut messages = Vec::new();
+        for announced in &self.announced {
+            let link = announced.entity;
+            if !announced.scene || self.bound.contains(&link) || !spawned(link) {
+                continue;
+            }
+            let settled = inner
+                .iter()
+                .filter(|inner| inner.outer == link)
+                .all(|inner| inner.settled);
+            if settled {
+                self.bound.insert(link);
+                messages.push(Message::LinkBound {
+                    link: link.to_bits(),
                 });
-                messages.push(spawn);
             }
         }
         messages
@@ -137,7 +232,7 @@ impl HostState {
         messages.extend(
             self.announced
                 .iter()
-                .map(|announced| announced.spawn.clone()),
+                .map(|announced| announced.message.clone()),
         );
         messages.extend(out.inserts.iter().map(Insert::message));
         messages.extend(
@@ -148,6 +243,9 @@ impl HostState {
                     id: owned.0.to_bits(),
                 }),
         );
+        messages.extend(self.bound.iter().map(|link| Message::LinkBound {
+            link: link.to_bits(),
+        }));
         messages.push(Message::Synced);
         messages
     }
@@ -169,6 +267,7 @@ impl HostState {
                 messages.push(Message::Own { id });
             }
         }
+        messages.extend(out.bound.iter().cloned());
         if !messages.is_empty() {
             messages.insert(0, Message::Step(step));
         }
@@ -240,9 +339,11 @@ pub(crate) fn begin_send(
     joiner: Res<JoinerState>,
     mut ids: ResMut<Ids>,
     mut out: ResMut<Outgoing>,
-    replicated: Query<(Entity, Option<&ChildOf>), With<Replicated>>,
+    replicated: Query<(Entity, Option<&ChildOf>, Option<&SceneLink>), With<Replicated>>,
     owners: Query<(Entity, &Owner)>,
     peers: Query<(), With<Peer>>,
+    linked: Query<&LinkedNode>,
+    links: Query<(Entity, &SceneLinkState)>,
     mut cmd: CommandQueue,
 ) {
     *out = Outgoing::default();
@@ -265,22 +366,49 @@ pub(crate) fn begin_send(
     host.handovers.clear();
     let gone = std::mem::take(&mut host.gone);
     out.structure = host.forget(gone, &mut ids, |entity| replicated.contains_entity(entity));
+    let outermost = |entity| OwnedPath::of_by(entity, |entity| linked.get_entity(entity));
     let fresh = replicated
         .iter()
         .filter(|found| !ids.by_id.contains_key(&found.0.to_bits()))
         .map(|found| Fresh {
             entity: found.0,
             parent: found.1.map(ChildOf::parent),
+            scene: found.2.map(|link| link.scene().id()),
+            path: outermost(found.0),
         })
         .collect();
-    let spawned = host.announce(fresh, &mut ids);
-    out.structure.extend(spawned);
-    let mut wanted = HashMap::new();
+    let announced = host.announce(fresh, &mut ids);
+    out.structure.extend(announced);
+    let inner: Vec<InnerLink> = links
+        .iter()
+        .filter_map(|found| {
+            Some(InnerLink {
+                outer: outermost(found.0)?.link,
+                settled: !matches!(found.1, SceneLinkState::Waiting),
+            })
+        })
+        .collect();
+    out.bound = host.bind_links(
+        |link| {
+            links
+                .get_entity(link)
+                .is_some_and(|found| matches!(found.1, SceneLinkState::Spawned))
+        },
+        &inner,
+    );
+    let mut direct = HashMap::new();
     for (entity, owner) in owners.iter() {
-        if !peers.contains_entity(owner.0) {
+        if peers.contains_entity(owner.0) {
+            direct.insert(entity, owner.0);
+        } else {
             cmd.remove::<Owner>(entity);
-        } else if ids.by_id.contains_key(&entity.to_bits()) {
-            wanted.insert(entity, owner.0);
+        }
+    }
+    let mut wanted = HashMap::new();
+    for announced in &host.announced {
+        let through_link = announced.link.and_then(|link| direct.get(&link));
+        if let Some(owner) = direct.get(&announced.entity).or(through_link) {
+            wanted.insert(announced.entity, *owner);
         }
     }
     host.hand_over(wanted);

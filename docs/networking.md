@@ -5,8 +5,7 @@ hosts and simulates; the others join and copy it. It is built for small co-op
 sessions on a good connection: there is no client prediction, so a joiner's
 own character moves when the host's answer arrives.
 
-Not built yet: matching the entities of a scene file between machines, and
-smoothing of received transforms.
+Not built yet: smoothing of received transforms.
 
 ## Setting up
 
@@ -35,6 +34,29 @@ A joiner's `Replicated` entities are exactly the host's. Each is a `Mirror`
 (`concerto_foundation::mirror`): simulation systems skip it with
 `Without<Mirror>`, and a `Replicated` entity a joiner made itself is despawned
 when it goes live. A joiner changes values, never structure.
+
+## Shared scenes
+
+A scene is shared by replicating its link. The host spawns
+`(SceneLink::new(scene), Replicated)`; each joiner receives the link, loads the
+scene from its own content and spawns the nodes itself. A node marked
+`Replicated` in the scene file is then matched to the host's by its node id,
+through nested links too, and from there follows the host like any other
+replicated entity. Nodes without `Replicated` are local on every machine.
+
+- Nothing is shared by default: the startup scene's link is not `Replicated`.
+  A `Replicated` node under a link that is not is logged once and not sent.
+- A run-time entity arrives with its registered components only, so no mesh
+  or collider. Spawn run-time things that need more as links to scenes.
+- `Owner` on a replicated link covers every replicated node the link spawns.
+- A joiner stays `Syncing` until every shared scene has loaded and matched,
+  and a late joiner drops the nodes the host has already despawned.
+- The host changes scene by despawning one link and spawning another; joiners
+  follow, with no separate path.
+- A shared scene that is refused on a joiner ends its session with
+  `SessionEnd::Content`. A scene edited on one machine without changing its
+  ids passes the connect check; a node the joiner's copy lacks is logged and
+  skipped.
 
 ## Sessions
 
