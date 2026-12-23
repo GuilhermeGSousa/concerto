@@ -7,8 +7,6 @@ mod decompressed;
 pub mod key;
 /// The model asset: its definition, its trained part and the networks built from it at load.
 pub mod model;
-/// The wrapper around one `tract` plan that runs a network on one input vector.
-pub mod network;
 /// The animation node that plays a trained model.
 pub mod node;
 /// The plugin that registers learned motion matching.
@@ -26,7 +24,6 @@ pub use model::{
     ErrorStats, LearnedMotionModel, OnnxNetworks, StartState, TrainedModel, TrainedSource,
     TrainingReport, TrainingSettings,
 };
-pub use network::Network;
 pub use node::LearnedMotionMatchingNode;
 pub use plugin::LearnedMotionMatchingPlugin;
 pub use state::{LastProjection, LearnedMotionMatchingState};

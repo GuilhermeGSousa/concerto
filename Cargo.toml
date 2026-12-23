@@ -26,7 +26,7 @@ multithreaded = ["concerto-app/multithreaded"]
 # Enables the Tracy backend for all `profiling` spans (engine + wgpu
 # internals). Native only — never enable for wasm builds.
 tracy = ["profiling/profile-with-tracy"]
-learned-motion-matching = ["dep:concerto-lmm"]
+learned-motion-matching = ["dep:concerto-lmm", "dep:concerto-neural"]
 
 [workspace]
 members = ["crates/*", "examples/*"]
@@ -70,6 +70,7 @@ concerto-motion-matching = { path = "crates/motion-matching", version = "0.1.0" 
 concerto-motion-matching-gizmos = { path = "crates/motion-matching-gizmos", version = "0.1.0" }
 concerto-name = { path = "crates/name", version = "0.1.0" }
 concerto-navigation = { path = "crates/navigation", version = "0.1.0" }
+concerto-neural = { path = "crates/neural", version = "0.1.0" }
 concerto-navigation-gizmos = { path = "crates/navigation-gizmos", version = "0.1.0" }
 concerto-noise = { path = "crates/noise", version = "0.1.0" }
 concerto-obj = { path = "crates/obj", version = "0.1.0" }
@@ -119,6 +120,7 @@ concerto-procedural-animation.workspace = true
 concerto-ragdoll.workspace = true
 concerto-name.workspace = true
 concerto-navigation.workspace = true
+concerto-neural = { workspace = true, optional = true }
 concerto-noise.workspace = true
 concerto-gameplay.workspace = true
 concerto-window.workspace = true

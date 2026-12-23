@@ -946,6 +946,7 @@ dependencies = [
  "concerto-motion-matching",
  "concerto-name",
  "concerto-navigation",
+ "concerto-neural",
  "concerto-noise",
  "concerto-particles",
  "concerto-physics",
@@ -1395,15 +1396,14 @@ dependencies = [
  "concerto-mesh",
  "concerto-motion-matching",
  "concerto-name",
+ "concerto-neural",
  "concerto-reflect",
- "getrandom 0.4.3",
  "glam 0.33.12",
  "log",
  "pollster",
  "serde",
  "serde_json",
  "tempfile",
- "tract-onnx",
  "uuid",
 ]
 
@@ -1600,6 +1600,19 @@ dependencies = [
  "concerto-navigation",
  "concerto-render",
  "glam 0.33.12",
+]
+
+[[package]]
+name = "concerto-neural"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bincode",
+ "concerto-app",
+ "concerto-foundation",
+ "getrandom 0.4.3",
+ "serde",
+ "tract-onnx",
 ]
 
 [[package]]

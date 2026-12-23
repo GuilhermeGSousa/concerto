@@ -19,6 +19,8 @@ pub use concerto_motion_matching as motion_matching;
 pub use concerto_name as name;
 pub use concerto_navigation as navigation;
 use concerto_navigation::NavigationPlugin;
+#[cfg(feature = "learned-motion-matching")]
+pub use concerto_neural as neural;
 pub use concerto_noise as noise;
 pub use concerto_particles as particles;
 pub use concerto_physics as physics;
@@ -435,7 +437,8 @@ impl Plugin for DefaultPlugins {
         app.register_plugin(PhysicsPlugin)
             .register_plugin(MotionMatchingPlugin);
         #[cfg(feature = "learned-motion-matching")]
-        app.register_plugin(LearnedMotionMatchingPlugin);
+        app.register_plugin(concerto_neural::NeuralPlugin)
+            .register_plugin(LearnedMotionMatchingPlugin);
         app.register_plugin(ProceduralAnimationPlugin)
             .register_plugin(AnimationPlugin)
             .register_plugin(RagdollPlugin)

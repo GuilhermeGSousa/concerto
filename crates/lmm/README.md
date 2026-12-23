@@ -2,7 +2,8 @@
 
 Learned motion matching (Holden et al., SIGGRAPH 2020): three small networks,
 trained from a `MotionDatabase`, that play its motion without the database or
-its clips in memory. The networks are ONNX files run on the CPU by `tract`,
+its clips in memory. The networks are ONNX files run on the CPU by
+[`concerto-neural`](../neural/README.md),
 natively and on the web.
 
 The design is in
@@ -142,7 +143,7 @@ The load fails, with an error naming what is wrong and both numbers, when:
 
 - `divisors` or `start.features` is not `F` long;
 - every channel is live and the sum of their `dims()` is not `F`;
-- a network does not take its input width, or the Stepper or the Projector
+- a network does not take the values the others imply, or the Stepper or the Projector
   does not give `F + Z` values;
 - the Decompressor's output is not `15 B + 6` for a whole `B`.
 
@@ -172,7 +173,8 @@ All of these are `None` while the model is untrained; `bone_count()` and
 
 Three methods run the networks. Each takes and fills `f32` slices, and
 returns an error when the model is untrained or was not loaded, when a slice
-has the wrong length, or when `tract` fails:
+has the wrong length, or when the network fails to
+run:
 
 ```rust
 model.decompress(&features, &latent, &mut pose)?;

@@ -8,9 +8,8 @@ use concerto_mesh::{JointName, Skeleton};
 use concerto_motion_matching::{
     BakeError, FeatureChannel, FeatureChannelData, MotionDatabase, TrajectorySettings,
 };
+use concerto_neural::Network;
 use concerto_reflect::{Reflect, ReflectDefault};
-
-use crate::network::Network;
 
 pub(crate) const POSE_VALUES_PER_BONE: usize = 15;
 pub(crate) const ROOT_VALUES: usize = 6;
@@ -275,8 +274,14 @@ impl LiveNetworks {
     }
 
     fn network(name: &str, bytes: &[u8], input: usize) -> anyhow::Result<Network> {
-        Network::from_onnx(bytes, input)
-            .with_context(|| format!("the {name} cannot be built to take {input} values"))
+        let network = Network::from_onnx(bytes.to_vec())
+            .with_context(|| format!("the {name} cannot be built"))?;
+        ensure!(
+            network.input_width() == input,
+            "the {name} takes {} values, where {input} are expected",
+            network.input_width()
+        );
+        Ok(network)
     }
 
     fn sized(name: &str, bytes: &[u8], input: usize, output: usize) -> anyhow::Result<Network> {

@@ -1,12 +1,12 @@
 use anyhow::{ensure, Context};
 use concerto_mesh::{JointName, JointPose, Skeleton};
+use concerto_neural::Network;
 use glam::Vec3;
 
 use super::files::{Dataset, Latent, Manifest};
 use crate::{
     decompressed::DecompressedPose,
     model::{ErrorStats, LiveNetworks, TrainingReport},
-    network::Network,
 };
 
 const SAMPLE_EVERY: usize = 10;
@@ -42,15 +42,16 @@ impl ErrorStats {
     }
 }
 
-impl Network {
-    fn run_finite(
-        &self,
-        name: &str,
-        frame: usize,
-        input: &[f32],
-        output: &mut [f32],
-    ) -> anyhow::Result<()> {
-        self.run(input, output)
+struct Measured<'a> {
+    name: &'static str,
+    network: &'a Network,
+}
+
+impl Measured<'_> {
+    fn run_finite(&self, frame: usize, input: &[f32], output: &mut [f32]) -> anyhow::Result<()> {
+        let name = self.name;
+        self.network
+            .run(input, output)
             .with_context(|| format!("the {name} failed on frame {frame}"))?;
         ensure!(
             output.iter().all(|value| value.is_finite()),
@@ -114,8 +115,11 @@ impl Measurement<'_> {
 
     fn pose_errors(&self) -> anyhow::Result<PoseErrors> {
         let rest = &self.skeleton.rest_pose;
-        let decompressor = &self.networks.decompressor;
-        let mut values = vec![0.0; decompressor.output_width()];
+        let decompressor = Measured {
+            name: "decompressor",
+            network: &self.networks.decompressor,
+        };
+        let mut values = vec![0.0; decompressor.network.output_width()];
         let mut errors = PoseErrors {
             samples: Vec::with_capacity(self.manifest.frames * rest.len()),
             worst: WorstBone {
@@ -124,7 +128,7 @@ impl Measurement<'_> {
             },
         };
         for frame in 0..self.manifest.frames {
-            decompressor.run_finite("decompressor", frame, &self.state(frame), &mut values)?;
+            decompressor.run_finite(frame, &self.state(frame), &mut values)?;
             let decompressed = DecompressedPose::read(&values, rest)
                 .context("the decompressed pose is not the skeleton's length")?;
             let predicted = self.positions(decompressed.pose.joints())?;
@@ -140,10 +144,12 @@ impl Measurement<'_> {
         let dt = 1.0 / self.manifest.rate;
         let mut state = self.state(frame);
         let mut rate = vec![0.0; state.len()];
+        let stepper = Measured {
+            name: "stepper",
+            network: &self.networks.stepper,
+        };
         for _ in 0..steps {
-            self.networks
-                .stepper
-                .run_finite("stepper", frame, &state, &mut rate)?;
+            stepper.run_finite(frame, &state, &mut rate)?;
             for (value, rate) in state.iter_mut().zip(&rate) {
                 *value += rate * dt;
             }
@@ -175,12 +181,15 @@ impl Measurement<'_> {
 
     fn projection_error(&self) -> anyhow::Result<ErrorStats> {
         let features = self.manifest.features;
-        let projector = &self.networks.projector;
-        let mut projected = vec![0.0; projector.output_width()];
+        let projector = Measured {
+            name: "projector",
+            network: &self.networks.projector,
+        };
+        let mut projected = vec![0.0; projector.network.output_width()];
         let mut samples = Vec::new();
         for frame in 0..self.manifest.frames {
             let query = self.dataset.features(frame);
-            projector.run_finite("projector", frame, query, &mut projected)?;
+            projector.run_finite(frame, query, &mut projected)?;
             if frame % SAMPLE_EVERY == 0 {
                 samples.push(distance(query, &projected[..features]));
             }
