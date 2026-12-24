@@ -1,8 +1,7 @@
 # Building a material's pipelines when it loads
 
-Status: draft, not approved. The GPU measurements are missing (see
-[Numbers](#numbers)), and two decisions are open (see
-[Open decisions](#open-decisions)).
+Status: draft, not approved. No decision is open, but the GPU measurements are
+missing (see [Numbers](#numbers)) and can still change the design.
 
 Issue #434 says render pipelines are created on first use. They are not: all
 but one are built in each plugin's `finish`. What a game pays for instead is
@@ -53,6 +52,8 @@ Counted on `6893e02` with `DefaultPlugins`, through wgpu's own counters.
 | When a material's pipelines are built | As each material loads. The recommendation was to keep building everything at startup. |
 | wgpu's pipeline cache | Not used. It is Vulkan only and unsafe to create, and Vulkan drivers keep a cache of their own. |
 | A pipeline that isn't ready | Wait: build it on the spot and draw correctly. |
+| Building on the editor's main thread | Accepted. See [Accepted costs](#accepted-costs). |
+| A broken pipeline panicking later than startup | Accepted. See [Accepted costs](#accepted-costs). |
 
 **What this trades.** Startup gets cheaper, and the cost moves to the frame
 that first prepares a material of a new variant. A game avoids that during play
@@ -61,33 +62,25 @@ enough: no mesh has to use it. After that, no later material of the same type,
 alpha mode and sidedness builds anything, until a camera brings a new sample
 count.
 
-## Open decisions
+## Accepted costs
 
-**1. The editor's main thread.** The editor finishes each hosted `App`'s build
-on a background thread, so today's pipelines don't hold up its frame. The new
+**The editor's main thread.** The editor finishes each hosted `App`'s build on
+a background thread, so today's pipelines don't hold up its frame. The new
 system runs in `Render`, and the editor steps its hosted `App`s on the main
-thread. Opening a scene or pressing Play would build that scene's variants
-there, in the hidden warm-up steps. A preview has no warm-up
-(`start_warm_up`), so its variants are built in frames the user sees.
+thread. Opening a scene or pressing Play builds that scene's variants there, in
+the hidden warm-up steps. A preview has no warm-up (`start_warm_up`), so its
+variants are built in frames the user sees. A scene needs a few variants, not
+all 14. The alternative was a setting that builds every variant in `finish` for
+hosted `App`s.
 
-- *Accept it (recommended, if the numbers are small).* A scene needs a few
-  variants, not all 14. A trace in #478 put all pipeline and shader creation at
-  about 3 ms of a Play press, before the double-sided variants and with an
-  unrecorded cache state.
-- *Build every variant in `finish` for hosted `App`s.* This keeps the work off
-  the main thread and costs a setting that the editor turns on.
-
-**2. A pipeline that fails to build.** Nothing in the engine handles a wgpu
+**A pipeline that fails to build.** Nothing in the engine handles a wgpu
 validation error, so it panics. Today a custom material whose shader doesn't
 match its layout panics at startup. Built on load, it panics when the first
 asset of that variant is prepared, which can be during play, or in an `App` the
 editor is showing, where a panic takes the editor down. A broken variant that
-no asset uses goes unnoticed.
-
-- *Accept the later panic (recommended).* It is a programming error, and
-  showing the material once finds it.
-- *Catch it.* Log the error and draw the mesh with the fallback material. This
-  needs an error scope around each build, which is asynchronous on the web.
+no asset uses goes unnoticed. It is a programming error, and showing the
+material once finds it. The alternative was to catch it and draw the fallback
+material.
 
 ## How Bevy does it
 
