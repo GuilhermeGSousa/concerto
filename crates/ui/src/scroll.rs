@@ -305,108 +305,6 @@ impl UISplitPane {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::list::tests::Harness;
-
-    struct PlainArea {
-        area: Entity,
-        content: Entity,
-    }
-
-    fn plain_area(harness: &mut Harness, offset: f32) -> PlainArea {
-        let root = harness.root();
-        let area = harness.node(
-            UINode::default()
-                .with_height(UIValue::Px(100.0))
-                .with_flex_shrink(0.0),
-            root,
-        );
-        let content = harness.node(UINode::default().with_height(UIValue::Px(900.0)), area);
-        harness.world.insert(
-            UIScrollArea {
-                offset,
-                content_extent: 900.0,
-                content: Some(content),
-            },
-            area,
-        );
-        harness.settle();
-        PlainArea { area, content }
-    }
-
-    #[test]
-    fn scrolling_a_plain_area_moves_its_content_but_not_its_scrollbar() {
-        let mut harness = Harness::new();
-        let PlainArea { area, content } = plain_area(&mut harness, 0.0);
-        let track = harness.track(area);
-        let content_top = harness.layout(content).rect.min.y;
-        let track_rect = harness.layout(track).rect;
-        let track_clip = harness.layout(track).clip_rect;
-
-        harness.set_offset(area, 140.0);
-        harness.frame();
-
-        assert_eq!(harness.layout(content).rect.min.y, content_top - 140.0);
-        assert_eq!(harness.layout(track).rect, track_rect);
-        assert_eq!(harness.layout(track).clip_rect, track_clip);
-    }
-
-    fn pane(ratio: f32) -> UISplitPane {
-        UISplitPane {
-            axis: UISplitAxis::Horizontal,
-            ratio,
-            minimum_first: 100.0,
-            minimum_second: 100.0,
-            collapsed: None,
-            first: None,
-            second: None,
-        }
-    }
-
-    #[test]
-    fn the_first_pane_takes_its_ratio_of_the_space_or_all_or_none_when_collapsed() {
-        let mut pane = pane(0.5);
-        assert_eq!(pane.first_extent(990.0), 495.0);
-        pane.collapsed = Some(0);
-        assert_eq!(pane.first_extent(640.0), 0.0);
-        pane.collapsed = Some(1);
-        assert_eq!(pane.first_extent(640.0), 640.0);
-    }
-
-    #[test]
-    fn dragging_moves_the_boundary_by_exactly_the_pointer_delta() {
-        let mut pane = pane(0.5);
-        let available = 800.0;
-        let before = pane.first_extent(available);
-        pane.ratio = ((before + 37.0) / available).clamp(0.0, 1.0);
-        assert_eq!(pane.first_extent(available) - before, 37.0);
-    }
-
-    #[test]
-    fn panes_clip_their_contents_so_they_cannot_paint_over_each_other() {
-        let mut first = UINode::default();
-        let mut second = UINode::default();
-        pane(0.5).apply_split(600.0, &mut first, &mut second);
-        assert_eq!(first.overflow_x, Overflow::Hidden);
-        assert_eq!(second.overflow_y, Overflow::Hidden);
-    }
-
-    #[test]
-    fn scroll_to_rect_clamps_both_edges() {
-        let mut area = UIScrollArea {
-            offset: 50.0,
-            content_extent: 300.0,
-            content: None,
-        };
-        area.scroll_to_rect(100.0, 220.0, 240.0);
-        assert_eq!(area.offset, 140.0);
-        area.scroll_to_rect(100.0, 10.0, 20.0);
-        assert_eq!(area.offset, 10.0);
-    }
-}
-
 /// The width of a scroll area's scrollbar, drawn over the right edge of its content.
 pub const SCROLLBAR_WIDTH: f32 = 8.0;
 const MIN_THUMB: f32 = 24.0;
@@ -570,5 +468,107 @@ fn drag_scrollbar_thumb(
     let offset = (area.offset + drag.delta.y / travel * scrollable).clamp(0.0, max);
     if offset != area.offset {
         area.offset = offset;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::list::tests::Harness;
+
+    struct PlainArea {
+        area: Entity,
+        content: Entity,
+    }
+
+    fn plain_area(harness: &mut Harness, offset: f32) -> PlainArea {
+        let root = harness.root();
+        let area = harness.node(
+            UINode::default()
+                .with_height(UIValue::Px(100.0))
+                .with_flex_shrink(0.0),
+            root,
+        );
+        let content = harness.node(UINode::default().with_height(UIValue::Px(900.0)), area);
+        harness.world.insert(
+            UIScrollArea {
+                offset,
+                content_extent: 900.0,
+                content: Some(content),
+            },
+            area,
+        );
+        harness.settle();
+        PlainArea { area, content }
+    }
+
+    #[test]
+    fn scrolling_a_plain_area_moves_its_content_but_not_its_scrollbar() {
+        let mut harness = Harness::new();
+        let PlainArea { area, content } = plain_area(&mut harness, 0.0);
+        let track = harness.track(area);
+        let content_top = harness.layout(content).rect.min.y;
+        let track_rect = harness.layout(track).rect;
+        let track_clip = harness.layout(track).clip_rect;
+
+        harness.set_offset(area, 140.0);
+        harness.frame();
+
+        assert_eq!(harness.layout(content).rect.min.y, content_top - 140.0);
+        assert_eq!(harness.layout(track).rect, track_rect);
+        assert_eq!(harness.layout(track).clip_rect, track_clip);
+    }
+
+    fn pane(ratio: f32) -> UISplitPane {
+        UISplitPane {
+            axis: UISplitAxis::Horizontal,
+            ratio,
+            minimum_first: 100.0,
+            minimum_second: 100.0,
+            collapsed: None,
+            first: None,
+            second: None,
+        }
+    }
+
+    #[test]
+    fn the_first_pane_takes_its_ratio_of_the_space_or_all_or_none_when_collapsed() {
+        let mut pane = pane(0.5);
+        assert_eq!(pane.first_extent(990.0), 495.0);
+        pane.collapsed = Some(0);
+        assert_eq!(pane.first_extent(640.0), 0.0);
+        pane.collapsed = Some(1);
+        assert_eq!(pane.first_extent(640.0), 640.0);
+    }
+
+    #[test]
+    fn dragging_moves_the_boundary_by_exactly_the_pointer_delta() {
+        let mut pane = pane(0.5);
+        let available = 800.0;
+        let before = pane.first_extent(available);
+        pane.ratio = ((before + 37.0) / available).clamp(0.0, 1.0);
+        assert_eq!(pane.first_extent(available) - before, 37.0);
+    }
+
+    #[test]
+    fn panes_clip_their_contents_so_they_cannot_paint_over_each_other() {
+        let mut first = UINode::default();
+        let mut second = UINode::default();
+        pane(0.5).apply_split(600.0, &mut first, &mut second);
+        assert_eq!(first.overflow_x, Overflow::Hidden);
+        assert_eq!(second.overflow_y, Overflow::Hidden);
+    }
+
+    #[test]
+    fn scroll_to_rect_clamps_both_edges() {
+        let mut area = UIScrollArea {
+            offset: 50.0,
+            content_extent: 300.0,
+            content: None,
+        };
+        area.scroll_to_rect(100.0, 220.0, 240.0);
+        assert_eq!(area.offset, 140.0);
+        area.scroll_to_rect(100.0, 10.0, 20.0);
+        assert_eq!(area.offset, 10.0);
     }
 }
