@@ -478,6 +478,12 @@ failed to build, the graph is shown read-only, with every node held as its
 stored value, and every edit is refused with
 `The preview is not running, so the graph is read-only`.
 
+A game's node may point to an asset kind that only the game registers, such as a
+`MotionDatabase` or a `LearnedMotionModel`. When the tab reads the file it lets
+the editor's `AssetServer` name every kind the game's types hold a handle to, so
+the inspector and `set_property` can set such a reference without the editor
+loading the asset.
+
 The copy tells a node when its inputs change: it calls the parent's
 `EditorAnimationNode::input_added(index)` when it gives it an input and `input_removed(index)` when it
 takes one away, so a `BlendSpace2DNode` keeps a point per input.

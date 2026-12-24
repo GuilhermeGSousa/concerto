@@ -51,7 +51,11 @@ archetype and across 100, a `With` filter that half the archetypes pass, a
 random entities. The `schedule_run` benchmark measures one run of a
 schedule of 64 systems under the multi-threaded executor, half of them taking a
 `CommandQueue` and a quarter of those inserting a component, mostly unordered
-with three short chains, each summing a query over 1,000 entities.
+with three short chains, each summing a query over 1,000 entities. The
+`learned_motion_matching` benchmark measures one frame of one character
+playing a `LearnedMotionMatchingNode` on random networks of the reference
+sizes (65 bones, 27 features, a latent of 32, hidden layers of 512), with no
+search due and with a search every frame.
 
 Benchmarks do not run in CI, and without the `run` feature the crate builds
 without `criterion` and skips them. Run them by hand before and after a change

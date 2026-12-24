@@ -14,7 +14,7 @@ use crate::{
     displacement::{
         yaw_of, CharacterDisplacement, CharacterLink, DataFactor, Placement, Synchronization,
     },
-    node::{trajectory_key, MotionMatchingTrajectory},
+    node::MotionMatchingTrajectory,
     simulation::{CharacterSimulation, DesiredMotion},
 };
 
@@ -59,7 +59,7 @@ pub fn publish_trajectory(
         };
         let translation = physics.body_transform(*body_id).translation;
         player.set_param(
-            trajectory_key(),
+            MotionMatchingTrajectory::key(),
             MotionMatchingTrajectory {
                 translation,
                 rotation: simulation.facing.value,
@@ -297,7 +297,7 @@ mod tests {
         world
             .get_component_for_entity::<AnimationPlayer>(entity)
             .unwrap()
-            .get_param::<MotionMatchingTrajectory>(trajectory_key())
+            .get_param::<MotionMatchingTrajectory>(MotionMatchingTrajectory::key())
             .cloned()
     }
 

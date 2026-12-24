@@ -7,7 +7,7 @@ use concerto_animation::clip::AnimationClip;
 use concerto_animation::mirror::{MirrorError, PoseMirror};
 use concerto_foundation::assets::{
     asset_server::AssetLoadContext,
-    derived::{DerivedData, DerivedInputs},
+    derived::{DerivedData, DerivedDataCache, DerivedInputs},
     handle::AssetHandle,
     Asset, AssetId, CreatableAsset, LoadableAsset,
 };
@@ -496,7 +496,13 @@ impl MotionDatabase {
         Some(scales)
     }
 
-    pub(crate) fn divisors(&self) -> Option<Vec<f32>> {
+    /// What [`normalise`](Self::normalise) divides every feature dimension by.
+    ///
+    /// Each is the dimension's value in [`scales`](Self::scales), except in a
+    /// group whose deviation is below `1e-6`, where it is infinite, so that
+    /// the group normalises to 0. `None` when the database is not baked, a
+    /// channel is not loaded or has an invalid weight.
+    pub fn divisors(&self) -> Option<Vec<f32>> {
         let mut divisors = self.scales()?;
         for (range, deviation, _) in self.weighted_spans()? {
             if deviation < DEVIATION_FLOOR {
@@ -532,6 +538,47 @@ impl MotionDatabase {
         let mut features = self.features(frame)?.to_vec();
         self.normalise(&mut features)?;
         Some(features)
+    }
+
+    /// This database with its baked part derived from `inputs`, as a load derives it, without a load.
+    ///
+    /// `inputs` holds the database's [`derived_inputs`](DerivedData::derived_inputs),
+    /// read with [`DerivedInputs::read`], and the channels are live. A blob
+    /// that `cache` holds under the database's
+    /// [`derived_key`](DerivedData::derived_key) is applied when it fits.
+    /// Otherwise the blob is derived, stored in `cache` and applied, after a
+    /// warning when it replaces a cached one that did not fit. With no
+    /// `cache` the blob is derived every time and stored nowhere.
+    ///
+    /// `progress(finished, total)` is called only when the blob is derived:
+    /// once with 0 and [`planned_spans`](Self::planned_spans) before the
+    /// derive starts, then as [`derive`](DerivedData::derive) calls it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when `inputs` lacks the skeleton or a clip, the
+    /// derive fails, or the blob just derived does not fit the database.
+    pub fn derived_with(
+        mut self,
+        inputs: &DerivedInputs,
+        cache: Option<&DerivedDataCache>,
+        progress: &mut dyn FnMut(usize, usize),
+    ) -> anyhow::Result<Self> {
+        let name = Self::name();
+        let key = self.derived_key(inputs)?;
+        if let Some(blob) = cache.and_then(|cache| cache.get(name, Self::DERIVED_VERSION, key)) {
+            match self.apply_derived(&blob) {
+                Ok(()) => return Ok(self),
+                Err(error) => log::warn!("discarding the cached {name} blob {key:016x}: {error:#}"),
+            }
+        }
+        progress(0, self.planned_spans());
+        let blob = self.derive(inputs, progress)?;
+        if let Some(cache) = cache {
+            cache.put(name, Self::DERIVED_VERSION, key, &blob);
+        }
+        self.apply_derived(&blob)?;
+        Ok(self)
     }
 
     fn input_bytes<'a>(&self, inputs: &'a DerivedInputs, id: AssetId) -> anyhow::Result<&'a [u8]> {

@@ -4,6 +4,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use concerto::motion_matching::{MotionDatabase, MotionMatchingNode};
 use concerto_animation::{
     graph::{AnimationGraph, AnimationNodeData},
     message::{AnimationMessage, ClipEnded},
@@ -224,13 +225,23 @@ struct Walk {
     edited: String,
     open_failed: Value,
     discarded: String,
+    referring: Vec<u8>,
 }
+
+const DATABASE: &str = "content/Walks.gasset";
 
 #[test]
 fn a_graph_is_created_wired_edited_saved_and_restored_by_a_discard_over_mcp() {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path().to_path_buf();
     write_broken_graph(&root);
+    let database = save_content_asset_into(
+        &MotionDatabase::default(),
+        &root,
+        DATABASE,
+        &mut AssetRegistry::new(),
+    )
+    .unwrap();
     let project = root.clone();
     let Some(walk) = serve(&root, move |client| async move {
         until_idle(&client).await;
@@ -320,6 +331,21 @@ fn a_graph_is_created_wired_edited_saved_and_restored_by_a_discard_over_mcp() {
         )
         .await;
         let discarded = ok(&client, "graph_inspect", json!({})).await;
+        ok(
+            &client,
+            "graph_add_node",
+            json!({ "type": "MotionMatchingNode" }),
+        )
+        .await;
+        ok(&client, "graph_select", json!({ "node": 5 })).await;
+        ok(
+            &client,
+            "set_property",
+            json!({ "target": "Node", "path": "database", "value": database.simple_hex() }),
+        )
+        .await;
+        ok(&client, "save", json!({})).await;
+        let referring = std::fs::read(project.join(GRAPH)).unwrap();
         client.cancel().await.unwrap();
         Walk {
             before_open,
@@ -338,6 +364,7 @@ fn a_graph_is_created_wired_edited_saved_and_restored_by_a_discard_over_mcp() {
             edited,
             open_failed,
             discarded,
+            referring,
         }
     }) else {
         return;
@@ -413,6 +440,15 @@ fn a_graph_is_created_wired_edited_saved_and_restored_by_a_discard_over_mcp() {
     );
     assert_eq!(walk.open_failed["code"], "open_failed");
     assert_eq!(walk.discarded, walk.inspected);
+    let referring = decode_content_asset::<AnimationGraph>(&walk.referring)
+        .unwrap()
+        .1;
+    let mut expected = expected_graph();
+    expected.insert_node(AnimationNodeData::of(&MotionMatchingNode {
+        database: AssetHandle::weak(database),
+        ..Default::default()
+    }));
+    assert_eq!(described(&referring), described(&expected));
 }
 
 const IDLE: &str = "content/Idle.gasset";

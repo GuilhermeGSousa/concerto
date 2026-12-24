@@ -16,14 +16,16 @@
 "crates/gameplay" = 11
 "crates/gltf" = 7
 "crates/import" = 24
+"crates/lmm" = 4
 "crates/mcp" = 10
 "crates/mesh" = 10
-"crates/motion-matching" = 71
+"crates/motion-matching" = 69
 "crates/motion-matching-editor" = 12
 "crates/motion-matching-gizmos" = 1
 "crates/name" = 3
 "crates/navigation" = 23
 "crates/navigation-gizmos" = 1
+"crates/neural" = 2
 "crates/noise" = 3
 "crates/obj" = 2
 "crates/particles" = 3

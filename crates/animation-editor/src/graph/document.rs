@@ -26,8 +26,9 @@ use concerto_editor::{
 };
 use concerto_foundation::assets::{
     Asset, AssetId,
+    asset_server::AssetServer,
     content::{ContentAssetHeader, decode_content_asset},
-    handle::{AssetHandle, LiveLeaves},
+    handle::{AssetHandle, LiveLeaves, ReflectAssetHandle},
     registry::{AssetEntry, AssetRegistry},
 };
 use concerto_name::Name;
@@ -1471,6 +1472,14 @@ fn hold(
     publish_selection(document, state, cmd);
 }
 
+fn name_game_assets(types: &TypeRegistry, server: &AssetServer) {
+    for registration in types.iter() {
+        if let Some(handle) = registration.data::<ReflectAssetHandle>() {
+            handle.name_unregistered(server);
+        }
+    }
+}
+
 pub(crate) fn load_graph(
     mut documents: Query<(
         Entity,
@@ -1480,6 +1489,7 @@ pub(crate) fn load_graph(
         Option<&PreviewFailed>,
     )>,
     project: Res<ProjectState>,
+    server: Option<Res<AssetServer>>,
     mut cmd: CommandQueue,
 ) {
     let Some(root) = project.project.as_ref().map(|project| project.root.clone()) else {
@@ -1493,6 +1503,9 @@ pub(crate) fn load_graph(
             continue;
         };
         let types = hosted.and_then(HostedApp::type_registry);
+        if let (Some(types), Some(server)) = (&types, server.as_deref()) {
+            name_game_assets(&types.read(), server);
+        }
         match read_copy(&root, &asset, types.as_ref()) {
             Ok(copy) => {
                 hold(entity, &mut state, &asset, copy, &mut cmd);
