@@ -214,6 +214,33 @@ Crates: `concerto-neural`, and the fixtures under `crates/lmm/tests/fixtures`.
 - `test-budget.toml`: `crates/neural` goes from 2 to 3.
 - Docs: `crates/neural/README.md`.
 
+Done in `379ca72`, with no dependency added. What the later tasks use from
+it:
+
+- **The fixtures.** `trained_decompressor.onnx` is 7 to 70 to 36 with output
+  scaling only, `trained_stepper.onnx` 7 to 8 to 12 to 7 and
+  `trained_projector.onnx` 5 to 8 to 8 to 8 to 8 to 7, both with both
+  scalings: dense forms of 2, 3 and 5 layers.
+- **The still lane.** State lane 6, the second latent, has an input deviation
+  of `1e-5` in the stepper and the projector, so its `input_scale` is 100,000.
+  A model built on these fixtures must start `latent[1]` at 0: a value near 1
+  puts 1e5 into the stepper and the state diverges. From zeros, 60 frames at
+  1/60 s keep every scaled lane within 0.6.
+- **The dense form.** `weights[row * inputs + column]`. The last layer already
+  holds the output scaling. `input_scale` is `1.0 / deviation`. Without input
+  scaling the offsets are zeros and the scales ones.
+- **`Relu` keeps a value that is not a number.** `Activation::Relu` gives 0
+  only for a sum below 0, as `tract` does, and `f32::max` would not. The
+  compute shader must do the same with a comparison, not `max`, or a restart
+  never fires.
+- **`NotDense`** is an opaque struct with `Display`. `dense()` returns
+  `&NotDense`, so `?` into `anyhow` needs `.map_err(Clone::clone)`. Its text
+  for the `Tanh` fixture is "the operator Tanh where Relu, Mul or the end of
+  the chain is expected".
+- `DenseLayer` and `DenseNetwork` also derive `Clone, Debug, PartialEq`.
+- The dense form of the three reference networks is a third copy of their
+  weights, about 6.8 MB.
+
 ### Task 2: `KinematicSimulation` in `concerto-motion-matching`
 
 Crate: `concerto-motion-matching`. Independent of Task 1.
@@ -238,6 +265,37 @@ Crate: `concerto-motion-matching`. Independent of Task 1.
   property uses.
 - `test-budget.toml`: `crates/motion-matching` goes from 69 to 70.
 - Docs: `crates/motion-matching/README.md`.
+
+Done in `019eadf`. What the later tasks use from it, and what it decided
+where the spec was silent:
+
+- **The surface.** `PredictedTrajectory { pub trajectory }` and
+  `KinematicSimulation` are at the crate root; the system is
+  `concerto_motion_matching::systems::move_kinematic_characters`. The
+  builders are `with_velocity_halflife`, `with_rotation_halflife`,
+  `with_sample_dt` and `with_sample_count`. `restart(&mut self, velocity,
+  facing)` is not consuming and drops the vertical part of `velocity`.
+- **What `PredictedTrajectory` holds.** Until the system first runs for the
+  entity, and for ever in an edit or preview `App`, it is the default, with no
+  samples: a search then finds the trajectory too short and is skipped. After
+  any run its `translation` and `rotation` are the `Transform`'s, and it has
+  `sample_count` samples.
+- **A new simulation faces `Quat::IDENTITY`**, whatever rotation the
+  `Transform` holds, and the first frame turns the entity to it. Spawn code
+  calls `restart(Vec3::ZERO, facing)` and writes `DesiredMotion::rotation`.
+  Whether it should adopt a placed yaw is now the spec's open question 6.
+- **Order.** A system that writes `DesiredMotion` runs
+  `.before(move_kinematic_characters)`, or the character follows it a frame
+  late.
+- **The entity has no parent**: its `Transform` is read as a world placement.
+- **Cost.** About 0.75 microseconds a character a frame on one thread in a
+  test build, 7.9 ms for 10,000. Each frame advances the springs
+  `1 + sample_count` times, and each advance recomputes the same spring
+  coefficients and repeats the velocity update inside `Spring::integral`. A
+  `Spring` step that advances and integrates in one go would cut most of it;
+  that is in `concerto-foundation`, outside the task.
+- The scenario is in `src/systems.rs`, where the every-plugin `App` fixture
+  is, and also covers the edit and preview `App`s.
 
 ### Task 3: the renderer's seams
 

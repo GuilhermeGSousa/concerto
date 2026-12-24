@@ -68,6 +68,12 @@ sections are redone if the answer differs.
    before its first search, 0 by default, so a game can spread a crowd over a
    search period? Default: no new field; the demo starts its crowd over the
    frames of one search period, and the benchmark times both kinds of frame.
+6. **Where a kinematic character first faces.** A new `KinematicSimulation`
+   faces `Quat::IDENTITY` whatever rotation its `Transform` holds, so a
+   character placed in a scene turns to identity when the game starts, and
+   code that spawns one calls `restart` with its facing. Should the simulation
+   take the placed yaw as its first facing instead? Default: as built. Built
+   on it: [The simulation](#the-simulation).
 
 ## Decisions taken with the owner
 
@@ -744,6 +750,11 @@ is approved.
   with no culling each character is drawn in the main pass, the ambient
   occlusion prepass and every shadow cascade. The benchmark and the demo
   decide.
+- **The CPU's share grows with the crowd.** `KinematicSimulation` measured
+  about 0.75 microseconds a character a frame on one thread in an unoptimised
+  build, 7.9 ms for 10,000, before the input and the extraction are counted.
+  The follow-up that moves the simulation off the main thread is the answer
+  if that limits the crowd before the GPU does.
 - **Only a software GPU so far.** The work is built and tested on Mesa's
   software Vulkan driver, which proves the passes compute what the CPU node
   does and says nothing about speed or looks on real hardware.
