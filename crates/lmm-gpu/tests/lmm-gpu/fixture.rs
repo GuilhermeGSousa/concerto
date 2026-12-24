@@ -1,0 +1,188 @@
+use concerto_app::{
+    main_schedule::MainSchedulePlugin,
+    plugins::{AssetManagerPlugin, TimePlugin, TransformPlugin},
+    App,
+};
+use concerto_ecs::{reflect::AppTypeRegistry, Entity};
+use concerto_foundation::assets::{asset_server::AssetServer, handle::AssetHandle};
+use concerto_lmm::{LearnedMotionModel, ModelNetworks, Normalisation, StartState};
+use concerto_lmm_gpu::{GpuSkeleton, GpuSkeletonPlugin, GpuSkeletonStatus};
+use concerto_mesh::{JointPose, Mesh, Skeleton, Vertex};
+use concerto_motion_matching::{
+    BonePositions, FeatureChannelData, TrajectoryPositions, TrajectorySettings,
+};
+use concerto_neural::Network;
+use concerto_render::assets::material::{AlphaMode, StandardMaterial};
+use glam::{Mat4, Vec3};
+use uuid::Uuid;
+
+const FEATURES: usize = 5;
+const LATENT: usize = 2;
+
+pub struct OnnxFiles {
+    decompressor: &'static [u8],
+    stepper: &'static [u8],
+    projector: &'static [u8],
+}
+
+impl OnnxFiles {
+    pub fn trained() -> Self {
+        Self {
+            decompressor: include_bytes!("../../../lmm/tests/fixtures/trained_decompressor.onnx"),
+            stepper: include_bytes!("../../../lmm/tests/fixtures/trained_stepper.onnx"),
+            projector: include_bytes!("../../../lmm/tests/fixtures/trained_projector.onnx"),
+        }
+    }
+
+    pub fn with_a_tanh_stepper() -> Self {
+        Self {
+            stepper: include_bytes!("../../../lmm/tests/fixtures/tanh_stepper.onnx"),
+            ..Self::trained()
+        }
+    }
+
+    pub fn with_a_decompressor_of_the_wrong_width() -> Self {
+        Self {
+            decompressor: include_bytes!(
+                "../../../lmm/tests/fixtures/decompressor_wrong_width.onnx"
+            ),
+            ..Self::trained()
+        }
+    }
+}
+
+pub struct Assets {
+    server: AssetServer,
+}
+
+impl Assets {
+    pub fn of(app: &App) -> Self {
+        Self {
+            server: app.get_resource::<AssetServer>().unwrap().clone(),
+        }
+    }
+
+    pub fn skeleton(&self, bones: u16) -> AssetHandle<Skeleton> {
+        let above = Vec3::new(0.0, 1.0, 0.0);
+        let skeleton = Skeleton::new(
+            (0..bones)
+                .map(|bone| Mat4::from_translation(-above * f32::from(bone)))
+                .collect(),
+            (0..bones).map(|bone| bone.checked_sub(1)).collect(),
+            (0..bones)
+                .map(|bone| match bone {
+                    0 => "Root".into(),
+                    1 => "Child".into(),
+                    _ => format!("Bone{bone}").into(),
+                })
+                .collect(),
+            (0..bones)
+                .map(|bone| JointPose {
+                    translation: if bone == 0 { Vec3::ZERO } else { above },
+                    ..JointPose::IDENTITY
+                })
+                .collect(),
+            (0..bones)
+                .map(|bone| Uuid::from_u128(u128::from(bone) + 1))
+                .collect(),
+        );
+        self.server.add(skeleton.unwrap())
+    }
+
+    pub fn model(
+        &self,
+        files: OnnxFiles,
+        skeleton: &AssetHandle<Skeleton>,
+    ) -> AssetHandle<LearnedMotionModel> {
+        let network = |onnx: &[u8]| self.server.add(Network::from_onnx(onnx.to_vec()).unwrap());
+        self.server.add(LearnedMotionModel {
+            networks: ModelNetworks {
+                decompressor: network(files.decompressor),
+                stepper: network(files.stepper),
+                projector: network(files.projector),
+            },
+            skeleton: skeleton.clone(),
+            channels: vec![
+                FeatureChannelData::live(TrajectoryPositions {
+                    samples: vec![0],
+                    weight: 1.0,
+                }),
+                FeatureChannelData::live(BonePositions {
+                    bones: vec!["Child".into()],
+                    weight: 1.0,
+                }),
+            ],
+            trajectory: TrajectorySettings::default(),
+            rate: 60.0,
+            normalisation: Normalisation {
+                offset: vec![1.0, -1.0, 0.0, 0.0, 0.0],
+                divisors: vec![2.0, 4.0, 1.0, 1.0, 1.0],
+            },
+            start: StartState {
+                features: vec![0.0; FEATURES],
+                latent: vec![0.0; LATENT],
+            },
+        })
+    }
+
+    pub fn mesh(&self, bone_indices: [u32; 4], bone_weights: [f32; 4]) -> AssetHandle<Mesh> {
+        let corner = |x: f32, y: f32| Vertex {
+            pos_coords: [x, y, 0.0],
+            normal: [0.0, 0.0, 1.0],
+            bone_indices,
+            bone_weights,
+            ..Vertex::default()
+        };
+        self.server.add(Mesh {
+            vertices: vec![corner(0.0, 0.0), corner(1.0, 0.0), corner(0.0, 1.0)],
+            indices: vec![0, 1, 2],
+        })
+    }
+
+    pub fn material(&self, alpha_mode: AlphaMode) -> AssetHandle<StandardMaterial> {
+        self.server
+            .add(StandardMaterial::default().with_alpha_mode(alpha_mode))
+    }
+}
+
+pub struct Stage {
+    app: App,
+}
+
+impl Stage {
+    pub fn new() -> Self {
+        let mut app = App::new();
+        app.register_plugin(MainSchedulePlugin)
+            .register_plugin(AssetManagerPlugin)
+            .register_plugin(TimePlugin)
+            .register_plugin(TransformPlugin)
+            .register_plugin(GpuSkeletonPlugin);
+        app.finish_plugin_build();
+        Self { app }
+    }
+
+    pub fn assets(&self) -> Assets {
+        Assets::of(&self.app)
+    }
+
+    pub fn types(&self) -> AppTypeRegistry {
+        self.app.get_resource::<AppTypeRegistry>().unwrap().clone()
+    }
+
+    pub fn spawn(&mut self, character: GpuSkeleton) -> Entity {
+        self.app.main_mut().world_mut().spawn(character)
+    }
+
+    pub fn update(&mut self) {
+        self.app.update();
+    }
+
+    pub fn status(&self, character: Entity) -> GpuSkeletonStatus {
+        self.app
+            .main()
+            .world()
+            .get_component_for_entity::<GpuSkeletonStatus>(character)
+            .unwrap()
+            .clone()
+    }
+}

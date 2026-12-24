@@ -32,9 +32,10 @@ compile `tract`:
 concerto = { path = "../concerto", features = ["learned-motion-matching"] }
 ```
 
-With the feature, `concerto::lmm` is this crate,
-`DefaultPlugins` registers `NeuralPlugin` and `LearnedMotionMatchingPlugin`
-right after `MotionMatchingPlugin`, natively and on the web, and a native
+With the feature, `concerto::lmm` is this crate and `concerto::lmm_gpu` is
+`concerto-lmm-gpu`, `DefaultPlugins` registers `NeuralPlugin`,
+`LearnedMotionMatchingPlugin` and `GpuSkeletonPlugin` right after
+`MotionMatchingPlugin`, natively and on the web, and a native
 `concerto::run` binary takes two more flags beside `--cook`. Each builds the
 recipe's `App` with no window, as the cook does, with the project's
 `content/` and `derived-cache/`, does its work and exits:

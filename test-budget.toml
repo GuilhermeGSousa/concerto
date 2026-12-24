@@ -17,6 +17,7 @@
 "crates/gltf" = 7
 "crates/import" = 24
 "crates/lmm" = 4
+"crates/lmm-gpu" = 1
 "crates/mcp" = 10
 "crates/mesh" = 10
 "crates/motion-matching" = 70

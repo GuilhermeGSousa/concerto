@@ -942,6 +942,7 @@ dependencies = [
  "concerto-foundation",
  "concerto-gameplay",
  "concerto-lmm",
+ "concerto-lmm-gpu",
  "concerto-mesh",
  "concerto-motion-matching",
  "concerto-name",
@@ -1408,6 +1409,25 @@ dependencies = [
  "serde_json",
  "tempfile",
  "toml",
+ "uuid",
+]
+
+[[package]]
+name = "concerto-lmm-gpu"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "concerto-app",
+ "concerto-ecs",
+ "concerto-foundation",
+ "concerto-lmm",
+ "concerto-mesh",
+ "concerto-motion-matching",
+ "concerto-neural",
+ "concerto-reflect",
+ "concerto-render",
+ "glam 0.33.12",
+ "log",
  "uuid",
 ]
 
