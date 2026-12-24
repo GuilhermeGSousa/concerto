@@ -1,13 +1,19 @@
 //! The queue runs imports one at a time and survives a failing row.
 use concerto_app::{App, schedule_groups::Update};
+use concerto_asset_import::{ImportContext, ImportError, Importer, NoSettings};
 use concerto_ecs::events::{event_channel::EventChannel, event_cursor::EventCursor};
 use concerto_editor::{
     asset_editor::{AssetEditorCommand, AssetEditorCommands},
     guard::UnsavedGuard,
-    import::{ImportPlugin, ImportQueue, stage_sources},
+    import::{
+        DefaultImportersPlugin, ImportFinished, ImportPlugin, ImportQueue, ImporterAppExt,
+        stage_sources, validate_rows,
+    },
     project::{AssetsWritten, EditorCommands, ProjectPlugin, ProjectState, discover_project},
 };
 use concerto_foundation::assets::{AssetId, asset_server::AssetServer, registry::AssetRegistry};
+use concerto_import::Importers;
+use concerto_scene::scene::Scene;
 use std::path::{Path, PathBuf};
 
 struct Sources {
@@ -52,6 +58,7 @@ fn editor(root: &Path) -> App {
     app.insert_resource(registry);
     app.register_plugin(ProjectPlugin);
     app.register_plugin(ImportPlugin);
+    app.register_plugin(DefaultImportersPlugin);
     app.finish_plugin_build();
     app
 }
@@ -172,5 +179,90 @@ fn a_project_swapped_mid_batch_gets_none_of_its_rows_or_entries() {
             .iter()
             .count(),
         0
+    );
+}
+
+struct Extension {
+    name: &'static str,
+    reads: &'static [&'static str],
+}
+
+impl Importer for Extension {
+    type Settings = NoSettings;
+    type AssetSettings = NoSettings;
+
+    fn name(&self) -> &'static str {
+        self.name
+    }
+
+    fn supported_extensions(&self) -> &'static [&'static str] {
+        self.reads
+    }
+
+    fn import(
+        &self,
+        _source_path: &Path,
+        _settings: &NoSettings,
+        _asset_settings: Option<&NoSettings>,
+        ctx: &mut ImportContext,
+    ) -> Result<(), ImportError> {
+        ctx.emit(
+            "scene",
+            &Scene {
+                nodes: Vec::new(),
+                referenced_assets: Vec::new(),
+            },
+        )
+    }
+}
+
+#[test]
+fn an_extension_adds_an_importer_beside_the_engines_and_cannot_take_their_files() {
+    static SAGA: Extension = Extension {
+        name: "saga",
+        reads: &["saga"],
+    };
+    static RIVAL: Extension = Extension {
+        name: "rival",
+        reads: &["glb"],
+    };
+    let sources = tempfile::tempdir().expect("tempdir");
+    let source = sources.path().join("winter.saga");
+    std::fs::write(&source, "").expect("write");
+    let project = tempfile::tempdir().expect("tempdir");
+    let mut app = editor(project.path());
+    app.register_importer(&SAGA).expect("nothing reads .saga");
+    let refused = app.register_importer(&RIVAL).err().expect("glTF reads it");
+    assert_eq!(
+        refused.to_string(),
+        "importers 'gltf' and 'rival' both read '.glb' files"
+    );
+
+    let mut rows = stage_sources(vec![source]);
+    let importers = app.get_resource::<Importers>().expect("importers");
+    for engine in [
+        "png", "jpg", "jpeg", "gltf", "glb", "obj", "bvh", "ogg", "wav",
+    ] {
+        assert!(importers.for_extension(engine).is_some(), "{engine}");
+    }
+    validate_rows(&mut rows, project.path(), importers);
+    app.get_resource_mut::<ImportQueue>()
+        .expect("queue")
+        .enqueue(rows);
+    drain(&mut app);
+
+    let finished = app
+        .get_resource::<EventChannel<ImportFinished>>()
+        .expect("the event is registered")
+        .read_from(&mut EventCursor::default())
+        .map(|finished| finished.result.clone().expect("the import succeeds"))
+        .next()
+        .expect("one import finished");
+    assert_eq!(finished.assets.len(), 1);
+    assert!(
+        project
+            .path()
+            .join("assets/winter.saga.import.toml")
+            .is_file()
     );
 }

@@ -10,11 +10,12 @@ use concerto_ecs::{
 use concerto_editor::{
     actions::{ConfirmImport, ImportDialogContext},
     guard::UnsavedGuard,
-    import::{ImportPlugin, ImportQueue, ImportStaging, accept_picked},
+    import::{DefaultImportersPlugin, ImportPlugin, ImportQueue, ImportStaging, accept_picked},
     inspector::{PropertyRow, ReflectRowsPlugin},
     project::{AssetsWritten, Project, ProjectState},
 };
 use concerto_foundation::assets::registry::AssetRegistry;
+use concerto_import::Importers;
 use concerto_ui::{
     focus::FocusedWidget,
     items::UIItemSelected,
@@ -59,6 +60,7 @@ fn editor(project: &Path, sources: Vec<PathBuf>) -> App {
                 .register_event::<UITextInputChanged>()
                 .register_event::<AssetsWritten>()
                 .register_plugin(ImportPlugin)
+                .register_plugin(DefaultImportersPlugin)
                 .register_plugin(ReflectRowsPlugin);
             concerto_ui::list::install_listeners(editor.main_mut().world_mut());
             concerto_ui::items::install_listeners(editor.main_mut().world_mut());
@@ -67,7 +69,11 @@ fn editor(project: &Path, sources: Vec<PathBuf>) -> App {
     let world = app.main_mut().world_mut();
     let mut state = world.remove_resource::<ProjectState>().expect("state");
     let mut staging = ImportStaging::default();
-    accept_picked(Some(sources), &mut staging, &mut state);
+    let importers = world
+        .get_resource::<Importers>()
+        .expect("importers")
+        .clone();
+    accept_picked(Some(sources), &mut staging, &mut state, &importers);
     world.insert_resource(state);
     world.insert_resource(staging);
     app.update();

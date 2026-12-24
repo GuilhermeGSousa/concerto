@@ -57,11 +57,14 @@ cd ../tech-demo
 cargo run -p tech-demo-editor -- --project <scratch copy of the tech demo>
 ```
 
-The editor's import engine is the `concerto-import` library
-(`import_source_into`). It returns an `AssetEntry`, provenance included, for
+The editor's import engine is the `concerto-import` library. It has no
+importer of its own: they are registered in an `Importers`, whose
+`import_source_into` runs one. It returns an `AssetEntry`, provenance included, for
 each content asset it wrote, and the editor adds those entries to its registry.
 
-The import picks the importer by file extension:
+The import picks the importer by file extension. Every editor has these, from
+`concerto_editor::import::DefaultImportersPlugin`, and an extension crate
+[adds more](#registering-it):
 
 | Extensions           | Importer (name)           | Settings / asset settings       | Emits                                              |
 |----------------------|---------------------------|---------------------------------|---------------------------------------------------|
@@ -266,7 +269,7 @@ are `events` and `additive`, described under [Clip events](#clip-events) and
 [Additive clips](#additive-clips), and an unknown key fails its import. The
 `bvh` importer's are described under [BVH motion capture](#bvh-motion-capture).
 
-`import_source_into`'s last argument, `ImportSettings`, may carry settings for
+`Importers::import_source_into`'s last argument, `ImportSettings`, may carry settings for
 that import. Its `settings`, of the importer's type, are written whole to the
 sidecar's `[settings]`; left `None`, the sidecar's own are used and kept.
 `ContentScan::new` scans a project's content once, and its `staged_settings`
@@ -1224,9 +1227,36 @@ makes, such as an image's texture, and are kept in that asset, with
 without either uses `NoSettings`. A field reflection cannot express is
 `#[reflect(skip)]`: it stays in the sidecar and is kept by every edit.
 
-Then add it to `IMPORTERS` in `crates/import/src/lib.rs`. `importers()` and
-`importer_for(extension)` read that list, as `ErasedImporter`s, for the
-import itself, the sidecar's importer check and the editor's file picker.
+### Registering it
+
+An importer is registered on the editor's `App`, never on the game's: a running
+game imports nothing. An [editor extension crate](../crates/editor/README.md#extension-crates)
+does it in its `install` function:
+
+```rust
+use concerto_editor::import::ImporterAppExt;
+
+pub fn install(app: &mut App) {
+    app.register_importer(&MyImporter)
+        .expect("no other importer reads .myext");
+}
+```
+
+A game uses it by listing that crate under `[package.metadata.concerto.editor]`
+in its `Cargo.toml`, as the project tool's
+[README](../crates/project/README.md#editor-plugins) describes. The Import…
+dialog, its file picker and the agents' `import_source` then take `.myext`
+files. A second importer with a registered one's name or extension is refused
+with an error naming both, which the `expect` turns into an editor that does not
+start.
+
+An engine crate cannot depend on the editor. When the importer lives in one,
+its `install` goes in a `concerto-*-editor` crate beside it.
+
+A project can hold sources whose importer an editor does not have, such as after
+the crate is dropped from the list. Their imported assets keep loading and
+other sources keep importing; importing those sources again fails with `no
+importer handles '.myext'`.
 
 `ImportContext::emit<T: Asset>` requires the emitted type to implement
 `Asset` (`Serialize + DeserializeOwned` + a `name()` tag). There is no

@@ -34,7 +34,8 @@ impl Project {
     }
 
     pub(crate) fn import(&self, source: &Path) -> Vec<AssetEntry> {
-        concerto_import::import_source(source, &self.0, &Default::default())
+        crate::importers()
+            .import_source(source, &self.0, &Default::default())
             .expect("import succeeds")
     }
 
@@ -247,8 +248,14 @@ fn moving_a_source_with_its_sidecar_preserves_existing_outputs() {
 }
 
 #[test]
-fn same_stem_sources_in_different_directories_have_independent_outputs() {
+fn same_stem_sources_have_independent_outputs_beside_a_source_whose_importer_is_not_registered() {
     let project = Project::new();
+    std::fs::create_dir_all(project.path("assets")).unwrap();
+    std::fs::write(
+        project.path("assets/hero.saga.import.toml"),
+        "version = 1\nsource_id = \"00000000-0000-0000-0000-000000000001\"\nimporter = \"saga\"\n",
+    )
+    .unwrap();
     let hero = project.source("assets/characters/hero.gltf");
     let enemy = project.source("assets/enemies/hero.gltf");
     let first = project.import(&hero);
@@ -346,7 +353,8 @@ fn an_import_that_would_lose_an_identity_or_break_a_setting_writes_nothing() {
         let source = (case.setup)(&project);
         let before = project.snapshot();
 
-        concerto_import::import_source(&source, &project.0, &Default::default())
+        crate::importers()
+            .import_source(&source, &project.0, &Default::default())
             .expect_err(case.case);
 
         assert_eq!(project.snapshot(), before, "{}", case.case);
