@@ -12,13 +12,12 @@ assets/saltreach.lore  ──(import)──▶  content/saltreach/lore.gasset
 
 ## Exporting
 
-The format comes from a Lorewright plugin, `lorewright-concerto`, which has a
-repository of its own. Install it once from a checkout, then export from the
-vault's folder:
+The format comes from `concerto`, one of Lorewright's optional plugins. It
+needs Lorewright 2.0.48 or newer. Get it once, then export from the vault's
+folder:
 
 ```sh
-rustup target add wasm32-wasip2
-lorewright package install <path to lorewright-concerto>
+lorewright package get concerto
 lorewright export concerto --out ../my-game/assets --opt name=saltreach
 ```
 
