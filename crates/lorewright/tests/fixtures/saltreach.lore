@@ -1,0 +1,1660 @@
+{
+  "format": "concerto-lore",
+  "version": 1,
+  "audience": "gm",
+  "schema": {
+    "common": {
+      "aliases": {
+        "type": "list<text>"
+      },
+      "created": {
+        "type": "date"
+      },
+      "status": {
+        "type": "enum",
+        "values": [
+          "stub",
+          "draft",
+          "canon"
+        ]
+      },
+      "tags": {
+        "type": "list<text>"
+      },
+      "updated": {
+        "type": "date"
+      }
+    },
+    "traits": {
+      "character": {
+        "affiliation": {
+          "type": "list<link>"
+        },
+        "born": {
+          "type": "text"
+        },
+        "children": {
+          "type": "list<link>"
+        },
+        "died": {
+          "type": "text"
+        },
+        "friends": {
+          "type": "list<link>"
+        },
+        "living_status": {
+          "type": "enum",
+          "values": [
+            "living",
+            "deceased",
+            "unknown"
+          ]
+        },
+        "location": {
+          "type": "link"
+        },
+        "parents": {
+          "type": "list<link>"
+        },
+        "rivals": {
+          "type": "list<link>"
+        },
+        "spouse": {
+          "type": "link"
+        }
+      },
+      "era": {
+        "end": {
+          "type": "text"
+        },
+        "start": {
+          "type": "text"
+        }
+      },
+      "event": {
+        "date": {
+          "type": "text"
+        },
+        "end": {
+          "type": "text"
+        },
+        "location": {
+          "type": "link"
+        },
+        "participants": {
+          "type": "list<link>"
+        }
+      },
+      "faction": {
+        "allied_factions": {
+          "type": "list<link>"
+        },
+        "leadership": {
+          "type": "list<link>"
+        },
+        "rival_factions": {
+          "type": "list<link>"
+        },
+        "seats_of_power": {
+          "type": "list<link>"
+        }
+      },
+      "handout": {
+        "format": {
+          "type": "enum",
+          "values": [
+            "letter",
+            "notice",
+            "map",
+            "journal",
+            "contract"
+          ]
+        },
+        "from": {
+          "type": "link"
+        },
+        "reveals": {
+          "type": "list<link>"
+        },
+        "to": {
+          "type": "text"
+        }
+      },
+      "region": {
+        "controlled_by": {
+          "type": "link"
+        },
+        "part_of": {
+          "type": "link"
+        },
+        "parts": {
+          "type": "list<link>"
+        },
+        "settlements": {
+          "type": "list<link>"
+        }
+      },
+      "settlement": {
+        "controlled_by": {
+          "type": "link"
+        },
+        "province": {
+          "type": "link"
+        },
+        "size": {
+          "type": "enum",
+          "values": [
+            "hamlet",
+            "village",
+            "town",
+            "city"
+          ]
+        }
+      },
+      "waterway": {
+        "flows_into": {
+          "type": "link"
+        },
+        "flows_through": {
+          "type": "list<link>"
+        },
+        "kind": {
+          "type": "enum",
+          "values": [
+            "river",
+            "lake",
+            "sea"
+          ]
+        }
+      }
+    }
+  },
+  "notes": [
+    {
+      "name": "Oda Fenn",
+      "path": "Extras/Oda Fenn.md",
+      "traits": [
+        "character"
+      ],
+      "tags": [],
+      "fields": {
+        "affiliation": [
+          {
+            "link": "Factions/Tidewardens.md"
+          },
+          {
+            "link": "Factions/Salt Company.md"
+          }
+        ],
+        "friends": [
+          {
+            "link": "Extras/Vel.md"
+          },
+          {
+            "link": "Old/Vel.md"
+          },
+          {
+            "link": "Story/The Heir.md"
+          },
+          {
+            "text": "Nobody Yet"
+          },
+          {
+            "text": "Wren Marrin"
+          }
+        ],
+        "living_status": [
+          {
+            "text": "living"
+          }
+        ],
+        "location": [
+          {
+            "link": "Old/Vel.md"
+          }
+        ],
+        "settlement": [
+          {
+            "text": "Vel"
+          }
+        ],
+        "status": [
+          {
+            "text": "draft"
+          }
+        ]
+      },
+      "text_links": [
+        "Factions/The Ebb.md"
+      ],
+      "text": "# Oda Fenn\n\nShe has lived in two villages of one name."
+    },
+    {
+      "name": "Vel",
+      "path": "Extras/Vel.md",
+      "traits": [
+        "settlement"
+      ],
+      "tags": [
+        "trade/salt",
+        "salt/coarse"
+      ],
+      "fields": {
+        "population": [
+          {
+            "text": "40"
+          }
+        ],
+        "province": [
+          {
+            "link": "Places/Greyfen.md"
+          }
+        ],
+        "size": [
+          {
+            "text": "hamlet"
+          }
+        ],
+        "status": [
+          {
+            "text": "draft"
+          }
+        ],
+        "tags": [
+          {
+            "text": "trade/salt"
+          }
+        ]
+      },
+      "text_links": [
+        "Places/Sedgeby.md",
+        "Places/Harrowmouth.md"
+      ],
+      "text": "# Vel\n\nA row of huts on the marsh. \n\nCarters go by [the city](../Places/Harrowmouth.md) twice a week. #salt/coarse"
+    },
+    {
+      "name": "Salt Company",
+      "path": "Factions/Salt Company.md",
+      "traits": [
+        "faction"
+      ],
+      "tags": [],
+      "fields": {
+        "leadership": [
+          {
+            "link": "People/Tobias Quill.md"
+          }
+        ],
+        "rival_factions": [
+          {
+            "link": "Factions/Tidewardens.md"
+          },
+          {
+            "link": "Factions/The Ebb.md"
+          }
+        ],
+        "seats_of_power": [
+          {
+            "link": "Places/Carrow Top.md"
+          }
+        ],
+        "status": [
+          {
+            "text": "canon"
+          }
+        ]
+      },
+      "text_links": [],
+      "text": "# Salt Company\n\n## Origins\n\nMerchants who made their first money in salt and the rest in land.\n\n## Beliefs and Aims\n\nEverything the sea takes has a price, and somebody dry can pay it."
+    },
+    {
+      "name": "The Ebb",
+      "path": "Factions/The Ebb.md",
+      "traits": [
+        "faction"
+      ],
+      "tags": [],
+      "fields": {
+        "leadership": [
+          {
+            "link": "People/Bryn Marrin.md"
+          }
+        ],
+        "rival_factions": [
+          {
+            "link": "Factions/Salt Company.md"
+          }
+        ],
+        "seats_of_power": [
+          {
+            "link": "Places/Last Orchard.md"
+          }
+        ],
+        "status": [
+          {
+            "text": "draft"
+          }
+        ]
+      },
+      "text_links": [
+        "Factions/Salt Company.md"
+      ],
+      "text": "# The Ebb\n\n## Origins\n\nFamilies who sold their drowned farms to the [[Salt Company]] for the price of a winter's bread, and have had twenty years to think about it.\n\n## Beliefs and Aims\n\nThey want the land back, wet or dry. Some of them have started to say that what one open gate took, another could return."
+    },
+    {
+      "name": "Tidewardens",
+      "path": "Factions/Tidewardens.md",
+      "traits": [
+        "faction"
+      ],
+      "tags": [],
+      "fields": {
+        "leadership": [
+          {
+            "link": "People/Isolde Marrin.md"
+          }
+        ],
+        "rival_factions": [
+          {
+            "link": "Factions/Salt Company.md"
+          }
+        ],
+        "seats_of_power": [
+          {
+            "link": "Places/Harrowmouth.md"
+          }
+        ],
+        "status": [
+          {
+            "text": "canon"
+          }
+        ]
+      },
+      "text_links": [
+        "History/The First Wall.md"
+      ],
+      "text": "# Tidewardens\n\n## Origins\n\nAn order sworn to the walls since [[The First Wall|the first of them]]. Anyone may join. Nobody may leave while the tide is in.\n\n## Beliefs and Aims\n\nThe sea is patient. The walls are only as good as the last person to check them."
+    },
+    {
+      "name": "A Letter from Wren",
+      "path": "Handouts/A Letter from Wren.md",
+      "traits": [
+        "handout"
+      ],
+      "tags": [],
+      "fields": {
+        "format": [
+          {
+            "text": "letter"
+          }
+        ],
+        "from": [
+          {
+            "link": "People/Wren Marrin.md"
+          }
+        ],
+        "reveals": [
+          {
+            "link": "People/Wren Marrin.md"
+          },
+          {
+            "link": "Factions/Salt Company.md"
+          },
+          {
+            "link": "Places/Carrow Top.md"
+          }
+        ],
+        "status": [
+          {
+            "text": "draft"
+          }
+        ],
+        "to": [
+          {
+            "text": "the party"
+          }
+        ]
+      },
+      "text_links": [
+        "People/Tobias Quill.md"
+      ],
+      "text": "# A Letter from Wren\n\nFolded small, and sealed with candle wax instead of the Company's stamp.\n\n> [!quote] For the players\n> To whoever is asking questions in Harrowmouth,\n>\n> I keep the ledgers for the Salt Company at Carrow Top. There is a page missing from the year of the flood, and I know who has it.\n>\n> Come on a market day. Buy salt. Complain about the price.\n>\n> *Wren*\n\n## Behind the Screen\n\n[[Tobias Quill]] has the page. He knows Wren is looking for it."
+    },
+    {
+      "name": "The Age of Walls",
+      "path": "History/The Age of Walls.md",
+      "traits": [
+        "era"
+      ],
+      "tags": [],
+      "fields": {
+        "start": [
+          {
+            "text": "1"
+          }
+        ],
+        "status": [
+          {
+            "text": "canon"
+          }
+        ]
+      },
+      "text_links": [
+        "History/The First Wall.md",
+        "History/The Hanging of the Long Gate.md",
+        "History/The Salt Charter.md",
+        "History/The Drowning.md",
+        "History/The Orchard Winter.md",
+        "History/The Hanging of the Iron Gate.md"
+      ],
+      "text": "# The Age of Walls\n\n## Overview\n\nThe years are counted from the first wall. It is now the year 232.\n\n## Key Events\n\n- [[The First Wall]]\n- [[The Hanging of the Long Gate]]\n- [[The Salt Charter]]\n- [[The Drowning]]\n- [[The Orchard Winter]]\n- [[The Hanging of the Iron Gate]]"
+    },
+    {
+      "name": "The Drowning",
+      "path": "History/The Drowning.md",
+      "traits": [
+        "event"
+      ],
+      "tags": [],
+      "fields": {
+        "date": [
+          {
+            "text": "212 Stormgate 15"
+          }
+        ],
+        "location": [
+          {
+            "link": "Places/Harrowmouth.md"
+          }
+        ],
+        "participants": [
+          {
+            "link": "Factions/Tidewardens.md"
+          },
+          {
+            "link": "Factions/Salt Company.md"
+          },
+          {
+            "link": "People/Corin Marrin.md"
+          }
+        ],
+        "status": [
+          {
+            "text": "canon"
+          }
+        ]
+      },
+      "text_links": [
+        "Places/Harrowmouth.md",
+        "Places/Greyfen.md",
+        "Places/Sedgeby.md",
+        "People/Tobias Quill.md",
+        "Factions/Salt Company.md"
+      ],
+      "text": "# The Drowning\n\n## What Happened\n\nOn the highest tide of 212 the Long Gate at [[Harrowmouth]] stood open. By morning the sea had the [[Greyfen]] as far as [[Sedgeby]].\n\n## Causes\n\n> [!claim] The gate was rotten ^gate-rotten\n> truth:: false\n> told_by:: [[Tobias Quill]] (lie)\n> believed_by:: [[Salt Company]]\n> The Company's report says the wardens let the oak rot, and the gate gave way.\n\n> [!truth] The gate was opened from inside ^gate-opened\n> The Company paid for one night's delay in closing it, to cheapen the land. Nobody expected that tide.\n\n## Consequences\n\nThe [[Salt Company]] bought half the Greyfen from people who could no longer stand on it."
+    },
+    {
+      "name": "The First Wall",
+      "path": "History/The First Wall.md",
+      "traits": [
+        "event"
+      ],
+      "tags": [],
+      "fields": {
+        "date": [
+          {
+            "text": "1"
+          }
+        ],
+        "location": [
+          {
+            "link": "Places/Greyfen.md"
+          }
+        ],
+        "participants": [
+          {
+            "link": "Factions/Tidewardens.md"
+          }
+        ],
+        "status": [
+          {
+            "text": "canon"
+          }
+        ]
+      },
+      "text_links": [
+        "Factions/Tidewardens.md"
+      ],
+      "text": "# The First Wall\n\n## What Happened\n\nNine families banked up earth and turf around a single field, and slept on it in turns. The [[Tidewardens]] still swear the oath those nine made. The count of years starts here."
+    },
+    {
+      "name": "The Hanging of the Iron Gate",
+      "path": "History/The Hanging of the Iron Gate.md",
+      "traits": [
+        "event"
+      ],
+      "tags": [],
+      "fields": {
+        "date": [
+          {
+            "text": "215 Lambing 1"
+          }
+        ],
+        "location": [
+          {
+            "link": "Places/Harrowmouth.md"
+          }
+        ],
+        "participants": [
+          {
+            "link": "Factions/Tidewardens.md"
+          },
+          {
+            "link": "People/Isolde Marrin.md"
+          }
+        ],
+        "status": [
+          {
+            "text": "canon"
+          }
+        ]
+      },
+      "text_links": [
+        "Places/Harrowmouth.md",
+        "Factions/Salt Company.md",
+        "People/Isolde Marrin.md"
+      ],
+      "text": "# The Hanging of the Iron Gate\n\n## What Happened\n\nThe new gate at [[Harrowmouth]] was cast in iron, on money borrowed from the [[Salt Company]]. [[Isolde Marrin]] closed it herself. The debt is still being paid."
+    },
+    {
+      "name": "The Hanging of the Long Gate",
+      "path": "History/The Hanging of the Long Gate.md",
+      "traits": [
+        "event"
+      ],
+      "tags": [],
+      "fields": {
+        "date": [
+          {
+            "text": "94"
+          }
+        ],
+        "location": [
+          {
+            "link": "Places/Harrowmouth.md"
+          }
+        ],
+        "participants": [
+          {
+            "link": "Factions/Tidewardens.md"
+          }
+        ],
+        "status": [
+          {
+            "text": "draft"
+          }
+        ]
+      },
+      "text_links": [
+        "Places/Harrowmouth.md",
+        "Places/Greyfen.md"
+      ],
+      "text": "# The Hanging of the Long Gate\n\n## What Happened\n\nThe oak gate at [[Harrowmouth]] was hung in a single tide, and the [[Greyfen]] was dry by spring."
+    },
+    {
+      "name": "The Orchard Winter",
+      "path": "History/The Orchard Winter.md",
+      "traits": [
+        "event"
+      ],
+      "tags": [],
+      "fields": {
+        "date": [
+          {
+            "text": "212 Stormgate 16"
+          }
+        ],
+        "end": [
+          {
+            "text": "213 Lambing 10"
+          }
+        ],
+        "location": [
+          {
+            "link": "Places/The Stray.md"
+          }
+        ],
+        "participants": [
+          {
+            "link": "People/Bryn Marrin.md"
+          },
+          {
+            "link": "Factions/The Ebb.md"
+          }
+        ],
+        "status": [
+          {
+            "text": "canon"
+          }
+        ]
+      },
+      "text_links": [
+        "People/Perrin Marrin.md",
+        "Factions/The Ebb.md"
+      ],
+      "text": "# The Orchard Winter\n\n## What Happened\n\nThree hundred people spent the winter on a hill that had become an island. Two hundred and six were there in spring, and one of those was new: [[Perrin Marrin]].\n\n## Consequences\n\nThe [[The Ebb|Ebb]] counts its beginning from the first night."
+    },
+    {
+      "name": "The Salt Charter",
+      "path": "History/The Salt Charter.md",
+      "traits": [
+        "event"
+      ],
+      "tags": [],
+      "fields": {
+        "date": [
+          {
+            "text": "131"
+          }
+        ],
+        "location": [
+          {
+            "link": "Places/Whitepans.md"
+          }
+        ],
+        "participants": [
+          {
+            "link": "Factions/Salt Company.md"
+          },
+          {
+            "link": "Factions/Tidewardens.md"
+          }
+        ],
+        "status": [
+          {
+            "text": "draft"
+          }
+        ]
+      },
+      "text_links": [
+        "Factions/Tidewardens.md",
+        "Places/Whitepans.md",
+        "Factions/Salt Company.md"
+      ],
+      "text": "# The Salt Charter\n\n## What Happened\n\nThe [[Tidewardens]] needed money for stone. They sold the right to make salt on the whole coast to a cart-driver in [[Whitepans]], for ever, for less than the stone cost.\n\n## Consequences\n\nThe driver's family became the [[Salt Company]]."
+    },
+    {
+      "name": "Index",
+      "path": "Index.md",
+      "traits": [],
+      "tags": [],
+      "fields": {},
+      "text_links": [
+        "Factions/Tidewardens.md",
+        "Factions/Salt Company.md",
+        "Factions/The Ebb.md",
+        "People/Isolde Marrin.md",
+        "People/Edda Marrin.md",
+        "History/The Drowning.md",
+        "Handouts/A Letter from Wren.md",
+        "Places/Greyfen.md"
+      ],
+      "text": "# Welcome to the Saltreach\n\nThis is a small made-up world to try things on. It is a folder of ordinary Markdown notes on your\ncomputer, so change what you like.\n\nThe Saltreach is a drowned coast held back by sea walls. The [[Tidewardens]] mend the walls. The\n[[Salt Company]] sells what the sea leaves behind. Twenty years\nago a gate failed, and each blames the other. [[The Ebb]] would like a word with both.\n\n## Things to try\n\n1. **Follow a link.** Open [[Isolde Marrin]]. Her family, her home and her order are on the right.\n2. **See it on the map.** Views, then Map. Click a pin to open its note.\n3. **See it in time.** Views, then Timeline. Calendar, beside it, knows the feast days and the moon.\n4. **See the family.** On [[Edda Marrin]], open Views, then Family.\n5. **Catch a lie.** On [[The Drowning]], open Views, then Claims, to see who is lying and who believes it.\n6. **Print a letter.** Open [[A Letter from Wren]], then Views, then Handout. The GM's part stays off the page.\n7. **Draft a village.** On [[Greyfen]], open Views, then Generate, and press **village**. Nothing is written until you\n   press Create notes.\n8. **Break something.** Change a link to a name that doesn't exist, and watch the count at the bottom left.\n9. **Take it back.** Ctrl Alt Z undoes the last change, even after a restart.\n\nOne note is still to be written: The Lantern House. Click it to make it.\n\nWhen you want a world of your own, open the menu at the top left and pick New vault."
+    },
+    {
+      "name": "Vel",
+      "path": "Old/Vel.md",
+      "traits": [
+        "settlement"
+      ],
+      "tags": [
+        "salted"
+      ],
+      "fields": {
+        "address": [
+          {
+            "text": "street: Mill Lane"
+          },
+          {
+            "text": "city: Harrowmouth"
+          }
+        ],
+        "population": [
+          {
+            "text": "120"
+          }
+        ],
+        "province": [
+          {
+            "link": "Places/The High Downs.md"
+          }
+        ],
+        "size": [
+          {
+            "text": "village"
+          }
+        ],
+        "status": [
+          {
+            "text": "canon"
+          }
+        ],
+        "tags": [
+          {
+            "text": "salted"
+          }
+        ]
+      },
+      "text_links": [],
+      "text": "# Vel\n\nThe old village, above the flood line."
+    },
+    {
+      "name": "Bryn Marrin",
+      "path": "People/Bryn Marrin.md",
+      "traits": [
+        "character"
+      ],
+      "tags": [],
+      "fields": {
+        "affiliation": [
+          {
+            "link": "Factions/The Ebb.md"
+          }
+        ],
+        "born": [
+          {
+            "text": "174"
+          }
+        ],
+        "children": [
+          {
+            "link": "People/Perrin Marrin.md"
+          }
+        ],
+        "living_status": [
+          {
+            "text": "living"
+          }
+        ],
+        "location": [
+          {
+            "link": "Places/Last Orchard.md"
+          }
+        ],
+        "parents": [
+          {
+            "link": "People/Hob Marrin.md"
+          },
+          {
+            "link": "People/Edda Marrin.md"
+          }
+        ],
+        "rivals": [
+          {
+            "link": "People/Tobias Quill.md"
+          }
+        ],
+        "status": [
+          {
+            "text": "canon"
+          }
+        ]
+      },
+      "text_links": [
+        "History/The Drowning.md"
+      ],
+      "text": "# Bryn Marrin\n\n## Appearance\n\nSalt-white hair, cut short with a net knife. Two fingers gone from the left hand.\n\n## History\n\nOn the night of [[The Drowning]] she took a fishing boat over the fields and brought back sixty-one people. She remembers the ones who called out after the boat was full."
+    },
+    {
+      "name": "Corin Marrin",
+      "path": "People/Corin Marrin.md",
+      "traits": [
+        "character"
+      ],
+      "tags": [],
+      "fields": {
+        "born": [
+          {
+            "text": "168"
+          }
+        ],
+        "children": [
+          {
+            "link": "People/Wren Marrin.md"
+          }
+        ],
+        "died": [
+          {
+            "text": "212"
+          }
+        ],
+        "living_status": [
+          {
+            "text": "deceased"
+          }
+        ],
+        "location": [
+          {
+            "link": "Places/Harrowmouth.md"
+          }
+        ],
+        "parents": [
+          {
+            "link": "People/Hob Marrin.md"
+          },
+          {
+            "link": "People/Edda Marrin.md"
+          }
+        ],
+        "spouse": [
+          {
+            "link": "People/Isolde Marrin.md"
+          }
+        ],
+        "status": [
+          {
+            "text": "draft"
+          }
+        ]
+      },
+      "text_links": [
+        "People/Hob Marrin.md",
+        "History/The Drowning.md",
+        "Factions/Salt Company.md",
+        "Factions/Tidewardens.md",
+        "People/Isolde Marrin.md",
+        "People/Bryn Marrin.md"
+      ],
+      "text": "# Corin Marrin\n\n## History\n\nKeeper of the Long Gate after his father, [[Hob Marrin|Hob]]. He went down to the gate room in [[The Drowning]] and did not come up.\n\n> [!claim] Corin took the money ^corin-took\n> truth:: open\n> told_by:: [[Salt Company]]\n> believed_by:: [[Tidewardens]]\n> doubted_by:: [[Isolde Marrin]], [[Bryn Marrin]]\n> Somebody inside was paid to leave the gate open. The keeper is dead, so the keeper is blamed."
+    },
+    {
+      "name": "Edda Marrin",
+      "path": "People/Edda Marrin.md",
+      "traits": [
+        "character"
+      ],
+      "tags": [],
+      "fields": {
+        "born": [
+          {
+            "text": "146"
+          }
+        ],
+        "children": [
+          {
+            "link": "People/Corin Marrin.md"
+          },
+          {
+            "link": "People/Bryn Marrin.md"
+          }
+        ],
+        "living_status": [
+          {
+            "text": "living"
+          }
+        ],
+        "location": [
+          {
+            "link": "Places/Sedgeby.md"
+          }
+        ],
+        "spouse": [
+          {
+            "link": "People/Hob Marrin.md"
+          }
+        ],
+        "status": [
+          {
+            "text": "canon"
+          }
+        ]
+      },
+      "text_links": [
+        "Places/Sedgeby.md",
+        "People/Corin Marrin.md"
+      ],
+      "text": "# Edda Marrin\n\n## Personality\n\nThe oldest person in [[Sedgeby]], and the only one who still plants a garden at ground level. She loses it most winters.\n\n## History\n\nShe buried her husband on dry land and had no body to bury for her son. She keeps [[Corin Marrin|Corin]]'s gate key on a nail by the door."
+    },
+    {
+      "name": "Hob Marrin",
+      "path": "People/Hob Marrin.md",
+      "traits": [
+        "character"
+      ],
+      "tags": [],
+      "fields": {
+        "affiliation": [
+          {
+            "link": "Factions/Tidewardens.md"
+          }
+        ],
+        "born": [
+          {
+            "text": "138"
+          }
+        ],
+        "children": [
+          {
+            "link": "People/Corin Marrin.md"
+          },
+          {
+            "link": "People/Bryn Marrin.md"
+          }
+        ],
+        "died": [
+          {
+            "text": "203"
+          }
+        ],
+        "living_status": [
+          {
+            "text": "deceased"
+          }
+        ],
+        "location": [
+          {
+            "link": "Places/Harrowmouth.md"
+          }
+        ],
+        "spouse": [
+          {
+            "link": "People/Edda Marrin.md"
+          }
+        ],
+        "status": [
+          {
+            "text": "draft"
+          }
+        ]
+      },
+      "text_links": [
+        "Places/Harrowmouth.md"
+      ],
+      "text": "# Hob Marrin\n\n## History\n\nKeeper of the Long Gate for thirty-one years. He oiled the hinges on the first of every month and wrote it down. The books are still in [[Harrowmouth]], and they say the oak was sound."
+    },
+    {
+      "name": "Isolde Marrin",
+      "path": "People/Isolde Marrin.md",
+      "traits": [
+        "character"
+      ],
+      "tags": [],
+      "fields": {
+        "affiliation": [
+          {
+            "link": "Factions/Tidewardens.md"
+          }
+        ],
+        "born": [
+          {
+            "text": "171"
+          }
+        ],
+        "children": [
+          {
+            "link": "People/Wren Marrin.md"
+          }
+        ],
+        "living_status": [
+          {
+            "text": "living"
+          }
+        ],
+        "location": [
+          {
+            "link": "Places/Harrowmouth.md"
+          }
+        ],
+        "rivals": [
+          {
+            "link": "People/Tobias Quill.md"
+          }
+        ],
+        "spouse": [
+          {
+            "link": "People/Corin Marrin.md"
+          }
+        ],
+        "status": [
+          {
+            "text": "canon"
+          }
+        ]
+      },
+      "text_links": [
+        "Places/Harrowmouth.md",
+        "History/The Drowning.md"
+      ],
+      "text": "# Isolde Marrin\n\n## Personality\n\nFirst warden of [[Harrowmouth]]. She walks the wall every night and says she is counting stones.\n\n## History\n\nShe was on duty the night of [[The Drowning]]. She has never said what she saw."
+    },
+    {
+      "name": "Linnet Quill",
+      "path": "People/Linnet Quill.md",
+      "traits": [
+        "character"
+      ],
+      "tags": [],
+      "fields": {
+        "affiliation": [
+          {
+            "link": "Factions/Salt Company.md"
+          }
+        ],
+        "born": [
+          {
+            "text": "199"
+          }
+        ],
+        "friends": [
+          {
+            "link": "People/Wren Marrin.md"
+          }
+        ],
+        "living_status": [
+          {
+            "text": "living"
+          }
+        ],
+        "location": [
+          {
+            "link": "Places/Whitepans.md"
+          }
+        ],
+        "parents": [
+          {
+            "link": "People/Tobias Quill.md"
+          }
+        ],
+        "status": [
+          {
+            "text": "canon"
+          }
+        ]
+      },
+      "text_links": [
+        "Places/Whitepans.md",
+        "People/Wren Marrin.md"
+      ],
+      "text": "# Linnet Quill\n\n## Personality\n\nShe runs the pans at [[Whitepans]], pays on time, and knows every worker's children by name. She would rather not inherit the rest.\n\n## History\n\n> [!truth] Linnet has read the missing page ^linnet-read\n> She found it in her father's desk and put it back. She has not told [[Wren Marrin|Wren]], who is her closest friend."
+    },
+    {
+      "name": "Perrin Marrin",
+      "path": "People/Perrin Marrin.md",
+      "traits": [
+        "character"
+      ],
+      "tags": [],
+      "fields": {
+        "affiliation": [
+          {
+            "link": "Factions/Tidewardens.md"
+          }
+        ],
+        "born": [
+          {
+            "text": "213"
+          }
+        ],
+        "living_status": [
+          {
+            "text": "living"
+          }
+        ],
+        "location": [
+          {
+            "link": "Places/Harrowmouth.md"
+          }
+        ],
+        "parents": [
+          {
+            "link": "People/Bryn Marrin.md"
+          }
+        ],
+        "status": [
+          {
+            "text": "draft"
+          }
+        ]
+      },
+      "text_links": [
+        "Places/The Stray.md",
+        "History/The Orchard Winter.md"
+      ],
+      "text": "# Perrin Marrin\n\n## Personality\n\nThe youngest warden on the wall. He was born on [[The Stray]] in [[The Orchard Winter]], and he can't swim. He tells people this as if it were funny."
+    },
+    {
+      "name": "Tobias Quill",
+      "path": "People/Tobias Quill.md",
+      "traits": [
+        "character"
+      ],
+      "tags": [],
+      "fields": {
+        "affiliation": [
+          {
+            "link": "Factions/Salt Company.md"
+          }
+        ],
+        "born": [
+          {
+            "text": "160"
+          }
+        ],
+        "children": [
+          {
+            "link": "People/Linnet Quill.md"
+          }
+        ],
+        "living_status": [
+          {
+            "text": "living"
+          }
+        ],
+        "location": [
+          {
+            "link": "Places/Carrow Top.md"
+          }
+        ],
+        "rivals": [
+          {
+            "link": "People/Isolde Marrin.md"
+          },
+          {
+            "link": "People/Bryn Marrin.md"
+          }
+        ],
+        "status": [
+          {
+            "text": "canon"
+          }
+        ]
+      },
+      "text_links": [
+        "Factions/Salt Company.md",
+        "History/The Drowning.md"
+      ],
+      "text": "# Tobias Quill\n\n## Personality\n\nMaster of the [[Salt Company]]. He pays for the memorial to [[The Drowning]] every year, and weeps at it."
+    },
+    {
+      "name": "Wren Marrin",
+      "path": "People/Wren Marrin.md",
+      "traits": [
+        "character"
+      ],
+      "tags": [],
+      "fields": {
+        "affiliation": [
+          {
+            "link": "Factions/Salt Company.md"
+          }
+        ],
+        "born": [
+          {
+            "text": "196"
+          }
+        ],
+        "friends": [
+          {
+            "link": "People/Linnet Quill.md"
+          }
+        ],
+        "living_status": [
+          {
+            "text": "living"
+          }
+        ],
+        "location": [
+          {
+            "link": "Places/Carrow Top.md"
+          }
+        ],
+        "parents": [
+          {
+            "link": "People/Isolde Marrin.md"
+          },
+          {
+            "link": "People/Corin Marrin.md"
+          }
+        ],
+        "status": [
+          {
+            "text": "canon"
+          }
+        ]
+      },
+      "text_links": [
+        "Factions/Salt Company.md"
+      ],
+      "text": "# Wren Marrin\n\n## Personality\n\nA clerk for the [[Salt Company]], and good at it. She took the post to read its ledgers.\n\n## History\n\nShe was sixteen when her father drowned. Her mother has not forgiven where she works, because Wren has not told her why."
+    },
+    {
+      "name": "Carrow Top",
+      "path": "Places/Carrow Top.md",
+      "traits": [
+        "settlement"
+      ],
+      "tags": [],
+      "fields": {
+        "controlled_by": [
+          {
+            "link": "Factions/Salt Company.md"
+          }
+        ],
+        "province": [
+          {
+            "link": "Places/The High Downs.md"
+          }
+        ],
+        "size": [
+          {
+            "text": "town"
+          }
+        ],
+        "status": [
+          {
+            "text": "draft"
+          }
+        ]
+      },
+      "text_links": [
+        "Factions/Salt Company.md"
+      ],
+      "text": "# Carrow Top\n\n## Overview\n\nThe [[Salt Company]]'s town. The streets are straight, the houses are new, and nobody asks what paid for them."
+    },
+    {
+      "name": "Greyfen",
+      "path": "Places/Greyfen.md",
+      "traits": [
+        "region"
+      ],
+      "tags": [],
+      "fields": {
+        "controlled_by": [
+          {
+            "link": "Factions/Tidewardens.md"
+          }
+        ],
+        "part_of": [
+          {
+            "link": "Places/The Saltreach.md"
+          }
+        ],
+        "settlements": [
+          {
+            "link": "Places/Harrowmouth.md"
+          },
+          {
+            "link": "Places/Sedgeby.md"
+          }
+        ],
+        "status": [
+          {
+            "text": "canon"
+          }
+        ]
+      },
+      "text_links": [
+        "Places/Harrowmouth.md"
+      ],
+      "text": "# Greyfen\n\n## Overview\n\nWet black farmland, cut into squares by ditches. It is there only while the walls are.\n\n## Geography\n\nEvery ditch drains to [[Harrowmouth]], where the great gates let the water out at low tide."
+    },
+    {
+      "name": "Harrowmouth",
+      "path": "Places/Harrowmouth.md",
+      "traits": [
+        "settlement"
+      ],
+      "tags": [],
+      "fields": {
+        "controlled_by": [
+          {
+            "link": "Factions/Tidewardens.md"
+          }
+        ],
+        "province": [
+          {
+            "link": "Places/Greyfen.md"
+          }
+        ],
+        "size": [
+          {
+            "text": "city"
+          }
+        ],
+        "status": [
+          {
+            "text": "canon"
+          }
+        ]
+      },
+      "text_links": [
+        "History/The Drowning.md"
+      ],
+      "text": "# Harrowmouth\n\n## Overview\n\nThe only city on the coast, built on top of its own walls. The gates are opened twice a day, and the whole city stops to listen for them.\n\n## Notable Locations\n\n- **The Long Gate**, which failed in [[The Drowning]] and was hung again in iron.\n- **The Lantern House**, where the wardens keep watch."
+    },
+    {
+      "name": "Last Orchard",
+      "path": "Places/Last Orchard.md",
+      "traits": [
+        "settlement"
+      ],
+      "tags": [],
+      "fields": {
+        "controlled_by": [
+          {
+            "link": "Factions/The Ebb.md"
+          }
+        ],
+        "province": [
+          {
+            "link": "Places/The Stray.md"
+          }
+        ],
+        "size": [
+          {
+            "text": "hamlet"
+          }
+        ],
+        "status": [
+          {
+            "text": "canon"
+          }
+        ]
+      },
+      "text_links": [
+        "History/The Drowning.md",
+        "History/The Orchard Winter.md"
+      ],
+      "text": "# Last Orchard\n\n## Overview\n\nNineteen apple trees and the people who won't leave them. The cider is thin and salty and costs nothing if you lost someone.\n\n## History\n\nThose who reached the hill in [[The Drowning]] lived here through [[The Orchard Winter]]. They burned the fences first, then the carts. Nobody burned a tree."
+    },
+    {
+      "name": "River Carrow",
+      "path": "Places/River Carrow.md",
+      "traits": [
+        "waterway"
+      ],
+      "tags": [],
+      "fields": {
+        "flows_into": [
+          {
+            "link": "Places/The Takings.md"
+          }
+        ],
+        "flows_through": [
+          {
+            "link": "Places/The High Downs.md"
+          },
+          {
+            "link": "Places/Greyfen.md"
+          }
+        ],
+        "kind": [
+          {
+            "text": "river"
+          }
+        ],
+        "status": [
+          {
+            "text": "draft"
+          }
+        ]
+      },
+      "text_links": [
+        "Places/Carrow Top.md",
+        "Places/Greyfen.md",
+        "Places/Harrowmouth.md"
+      ],
+      "text": "# River Carrow\n\n## Course\n\nIt rises above [[Carrow Top]], crosses the [[Greyfen]] between banks taller than the houses, and waits at [[Harrowmouth]] for the gates to open."
+    },
+    {
+      "name": "Sedge Water",
+      "path": "Places/Sedge Water.md",
+      "traits": [
+        "waterway"
+      ],
+      "tags": [],
+      "fields": {
+        "flows_into": [
+          {
+            "link": "Places/River Carrow.md"
+          }
+        ],
+        "flows_through": [
+          {
+            "link": "Places/Greyfen.md"
+          }
+        ],
+        "kind": [
+          {
+            "text": "river"
+          }
+        ],
+        "status": [
+          {
+            "text": "draft"
+          }
+        ]
+      },
+      "text_links": [
+        "Places/Sedgeby.md",
+        "History/The Drowning.md"
+      ],
+      "text": "# Sedge Water\n\n## Course\n\nA slow brown stream that passes [[Sedgeby]]. After [[The Drowning]] it ran backwards for nine days."
+    },
+    {
+      "name": "Sedgeby",
+      "path": "Places/Sedgeby.md",
+      "traits": [
+        "settlement"
+      ],
+      "tags": [],
+      "fields": {
+        "controlled_by": [
+          {
+            "link": "Factions/Tidewardens.md"
+          }
+        ],
+        "province": [
+          {
+            "link": "Places/Greyfen.md"
+          }
+        ],
+        "size": [
+          {
+            "text": "village"
+          }
+        ],
+        "status": [
+          {
+            "text": "draft"
+          }
+        ]
+      },
+      "text_links": [
+        "History/The Drowning.md",
+        "People/Edda Marrin.md"
+      ],
+      "text": "# Sedgeby\n\n## Overview\n\nForty houses on stilts. There were two hundred before [[The Drowning]]. [[Edda Marrin]] can tell you who lived in each."
+    },
+    {
+      "name": "The High Downs",
+      "path": "Places/The High Downs.md",
+      "traits": [
+        "region"
+      ],
+      "tags": [],
+      "fields": {
+        "controlled_by": [
+          {
+            "link": "Factions/Salt Company.md"
+          }
+        ],
+        "part_of": [
+          {
+            "link": "Places/The Saltreach.md"
+          }
+        ],
+        "settlements": [
+          {
+            "link": "Places/Carrow Top.md"
+          },
+          {
+            "link": "Places/Whitepans.md"
+          }
+        ],
+        "status": [
+          {
+            "text": "draft"
+          }
+        ]
+      },
+      "text_links": [
+        "History/The Drowning.md"
+      ],
+      "text": "# The High Downs\n\n## Overview\n\nChalk hills and sheep. After [[The Drowning]], the price of a dry field here went up tenfold."
+    },
+    {
+      "name": "The Saltreach",
+      "path": "Places/The Saltreach.md",
+      "traits": [
+        "region"
+      ],
+      "tags": [],
+      "fields": {
+        "parts": [
+          {
+            "link": "Places/Greyfen.md"
+          },
+          {
+            "link": "Places/The High Downs.md"
+          },
+          {
+            "link": "Places/The Stray.md"
+          }
+        ],
+        "status": [
+          {
+            "text": "canon"
+          }
+        ]
+      },
+      "text_links": [
+        "Places/Greyfen.md",
+        "Places/The High Downs.md",
+        "Places/The Takings.md",
+        "History/The Age of Walls.md"
+      ],
+      "text": "# The Saltreach\n\n## Overview\n\nA long, low coast behind sea walls. Half of what the old maps show is under water now.\n\n## Geography\n\nThe [[Greyfen]] lies in the south, below the level of the sea. The [[The High Downs|High Downs]] rise to the north, dry and thin-soiled. East of both is [[The Takings]], which used to be fields.\n\n## History\n\nPeople have lived behind walls here since [[The Age of Walls]] began."
+    },
+    {
+      "name": "The Stray",
+      "path": "Places/The Stray.md",
+      "traits": [
+        "region"
+      ],
+      "tags": [],
+      "fields": {
+        "controlled_by": [
+          {
+            "link": "Factions/The Ebb.md"
+          }
+        ],
+        "part_of": [
+          {
+            "link": "Places/The Saltreach.md"
+          }
+        ],
+        "settlements": [
+          {
+            "link": "Places/Last Orchard.md"
+          }
+        ],
+        "status": [
+          {
+            "text": "canon"
+          }
+        ]
+      },
+      "text_links": [],
+      "text": "# The Stray\n\n## Overview\n\nAn island, though the old maps mark it as a hill. At low tide you can still see the lane that used to run down from it to the farms."
+    },
+    {
+      "name": "The Takings",
+      "path": "Places/The Takings.md",
+      "traits": [
+        "waterway"
+      ],
+      "tags": [],
+      "fields": {
+        "kind": [
+          {
+            "text": "sea"
+          }
+        ],
+        "status": [
+          {
+            "text": "canon"
+          }
+        ]
+      },
+      "text_links": [],
+      "text": "# The Takings\n\n## Overview\n\nThe shallow sea off the coast. There are eleven villages under it. Fishermen know them by name, and moor to the church towers."
+    },
+    {
+      "name": "Whitepans",
+      "path": "Places/Whitepans.md",
+      "traits": [
+        "settlement"
+      ],
+      "tags": [],
+      "fields": {
+        "controlled_by": [
+          {
+            "link": "Factions/Salt Company.md"
+          }
+        ],
+        "province": [
+          {
+            "link": "Places/The High Downs.md"
+          }
+        ],
+        "size": [
+          {
+            "text": "town"
+          }
+        ],
+        "status": [
+          {
+            "text": "draft"
+          }
+        ]
+      },
+      "text_links": [
+        "Factions/Salt Company.md"
+      ],
+      "text": "# Whitepans\n\n## Overview\n\nSalt pans in rows along the shore, and smoke over all of it. The [[Salt Company]] began here, with one pan and a borrowed cart."
+    },
+    {
+      "name": "The Heir",
+      "path": "Story/The Heir.md",
+      "traits": [
+        "character"
+      ],
+      "tags": [],
+      "fields": {
+        "friends": [
+          {
+            "link": "Extras/Oda Fenn.md"
+          }
+        ],
+        "publish": [
+          {
+            "text": "false"
+          }
+        ]
+      },
+      "text_links": [],
+      "text": "# The Heir\n\nNobody at the table knows about them yet."
+    }
+  ]
+}

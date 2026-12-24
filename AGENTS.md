@@ -39,6 +39,7 @@ running that game from its directory.
 | [docs/scheduling.md](docs/scheduling.md) | Ordering systems, sets, chains |
 | [docs/asset-importing.md](docs/asset-importing.md) | Importing sources, `.gasset` files, `asset_id!` |
 | [docs/graph-canvas.md](docs/graph-canvas.md) | Showing nodes and links on a `GraphCanvas`, in the editor or a game |
+| [docs/lorewright.md](docs/lorewright.md) | Bringing a world from Lorewright into a game, or querying a `LoreDatabase` |
 | [docs/testing.md](docs/testing.md) | Writing, changing, or reviewing any test |
 | [docs/profiling.md](docs/profiling.md) | Measuring performance |
 | [docs/shipping-the-editor.md](docs/shipping-the-editor.md) | Giving a game's editor to an artist, or changing the release workflows or the launcher |

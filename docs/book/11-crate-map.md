@@ -20,6 +20,7 @@ game adds itself when it needs them.
 | | `asset-build` | `track_assets` for build scripts, which also writes the registry a game embeds | |
 | | `import` | the import library behind the editor's Import… | |
 | | `gltf`, `obj` | the glTF and OBJ importers | |
+| | `lorewright` | `LoreDatabase`, a world written in Lorewright, its importer, and the `LoreQuery` that finds notes in it | `lorewright` |
 | Rendering | `render` | the wgpu renderer, cameras, lights, materials, the render world | `render` |
 | | `mesh` | mesh data, mesh primitives, bounds, ray tests, `MeshComponent`, skeleton assets and `JointPose` | `mesh` |
 | | `skybox` | `Sun` and `Sky`: a physically based sky that follows the sun, lights the scene and colors its fog | `skybox` |

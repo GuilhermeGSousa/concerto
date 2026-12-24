@@ -62,6 +62,7 @@ concerto-gameplay = { path = "crates/gameplay", version = "0.1.0" }
 concerto-gltf = { path = "crates/gltf", version = "0.1.0" }
 concerto-import = { path = "crates/import", version = "0.1.0" }
 concerto-jolt-ffi = { path = "crates/jolt-ffi", version = "0.1.0" }
+concerto-lorewright = { path = "crates/lorewright", version = "0.1.0" }
 concerto-mcp = { path = "crates/mcp", version = "0.1.0" }
 concerto-mesh = { path = "crates/mesh", version = "0.1.0" }
 concerto-motion-matching = { path = "crates/motion-matching", version = "0.1.0" }
@@ -110,6 +111,7 @@ concerto-audio.workspace = true
 concerto-foundation.workspace = true
 concerto-render.workspace = true
 concerto-director.workspace = true
+concerto-lorewright.workspace = true
 concerto-mesh.workspace = true
 concerto-motion-matching.workspace = true
 concerto-procedural-animation.workspace = true

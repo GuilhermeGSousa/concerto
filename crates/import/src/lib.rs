@@ -24,12 +24,13 @@ pub mod metadata;
 use config::{content_address, ContentConfig};
 use metadata::{sidecar_path, OutputMetadata, SourceMetadata};
 
-static IMPORTERS: [&dyn ErasedImporter; 5] = [
+static IMPORTERS: [&dyn ErasedImporter; 6] = [
     &concerto_render::importers::image_importer::ImageImporter,
     &concerto_gltf::gltf_importer::GltfImporter,
     &concerto_obj::obj_importer::ObjImporter,
     &concerto_bvh::bvh_importer::BvhImporter,
     &concerto_audio::AudioImporter,
+    &concerto_lorewright::LoreImporter,
 ];
 
 /// Every importer the import library runs.
@@ -1290,6 +1291,7 @@ mod tests {
             handled("JPEG", "image"),
             handled("ogg", "audio"),
             handled("wav", "audio"),
+            handled("lore", "lorewright"),
             Extension {
                 extension: "mtl",
                 importer: None,

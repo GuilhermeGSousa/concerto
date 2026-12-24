@@ -12,6 +12,7 @@ pub use concerto_foundation as foundation;
 pub use concerto_foundation::asset_id;
 pub use concerto_gameplay as gameplay;
 use concerto_gameplay::GameplayPlugin;
+pub use concerto_lorewright as lorewright;
 pub use concerto_mesh as mesh;
 pub use concerto_motion_matching as motion_matching;
 pub use concerto_name as name;
@@ -40,6 +41,7 @@ use concerto_audio::AudioPlugin;
 use concerto_director::CameraDirectorPlugin;
 #[cfg(not(target_arch = "wasm32"))]
 use concerto_foundation::assets::derived::CookReport;
+use concerto_lorewright::LorewrightPlugin;
 use concerto_motion_matching::MotionMatchingPlugin;
 use concerto_particles::ParticlesPlugin;
 use concerto_physics::plugin::PhysicsPlugin;
@@ -246,6 +248,7 @@ impl Plugin for DefaultPlugins {
             .register_plugin(AnimationPlugin)
             .register_plugin(RagdollPlugin)
             .register_plugin(ScenePlugin)
+            .register_plugin(LorewrightPlugin)
             .register_plugin(WorldGridPlugin)
             .register_plugin(NavigationPlugin)
             .register_plugin(GameplayPlugin)

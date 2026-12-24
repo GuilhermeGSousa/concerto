@@ -70,6 +70,7 @@ The import picks the importer by file extension:
 | `.bvh`               | `BvhImporter` (`bvh`)     | `BvhSettings` / none            | `skeleton/0`, `animation/<file stem>`, `scene`     |
 | `.png` `.jpg` `.jpeg`| `ImageImporter` (`image`) | none / `TextureSettings`        | one `main` texture                                |
 | `.ogg` `.wav`        | `AudioImporter` (`audio`) | none / none                     | one `main` audio clip                             |
+| `.lore`              | `LoreImporter` (`lorewright`) | none / none                 | one `lore` world; see [lorewright.md](lorewright.md) |
 
 A texture's `.gasset` holds its **source**, the image file's own PNG or JPEG
 bytes as imported, as the file's [uncooked section](#uncooked-data)
@@ -260,8 +261,8 @@ file the editor can save on its own.
 An optional `[settings]` table holds the importer's settings, its typed
 `Importer::Settings` encoded as TOML. The importer that owns the source reads
 it on every import; a sidecar without one uses the importer's defaults, and a
-first import writes none. The `obj`, `image` and `audio` importers have no
-settings (`NoSettings`), so any key fails their import. The `gltf` importer's
+first import writes none. The `obj`, `image`, `audio` and `lorewright`
+importers have no settings (`NoSettings`), so any key fails their import. The `gltf` importer's
 are `events` and `additive`, described under [Clip events](#clip-events) and
 [Additive clips](#additive-clips), and an unknown key fails its import. The
 `bvh` importer's are described under [BVH motion capture](#bvh-motion-capture).
