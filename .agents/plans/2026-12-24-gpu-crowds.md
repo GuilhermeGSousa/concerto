@@ -1,0 +1,396 @@
+# Plan: GPU crowds
+
+Spec: `.agents/specs/2026-12-21-gpu-crowds-design.md`. The owner asked for the
+work to start on 2026-12-24; the spec's "Open questions" are still the
+owner's to answer, and each task below runs on the default the spec gives.
+Read the spec before any task; this plan says how the work is split and fixes
+the names the tasks share. It does not repeat the spec's behaviour.
+
+Branch: `claude/pensive-goodall-5azh6b`, which is `master` with #1238's head
+merged in. Each task commits on it and does not push. Tracking issue: #1235.
+
+Tasks run in order. GPU tests run in the session's container on Mesa's
+software Vulkan driver, so a task's GPU scenario is run with
+`CONCERTO_REQUIRE_GPU=1`, which turns a silent skip into a failure.
+
+## Shared names
+
+Every task must agree on these exactly.
+
+### `concerto-neural`
+
+A new module `dense`, private, with its types re-exported from the crate root.
+
+| Name | What |
+|---|---|
+| `Activation` | `Relu`, `Identity`; `Clone, Copy, Debug, PartialEq, Eq` |
+| `DenseLayer` | Public fields `inputs: usize`, `outputs: usize`, `weights: Vec<f32>` (row-major, `outputs` rows of `inputs`), `bias: Vec<f32>`, `activation: Activation` |
+| `DenseNetwork` | Public fields `input_offset: Vec<f32>`, `input_scale: Vec<f32>`, `layers: Vec<DenseLayer>`; `input_width()`, `output_width()`, `run(&self, input: &[f32], output: &mut [f32]) -> anyhow::Result<()>` |
+| `NotDense` | Why a file is not a chain of dense layers; `Display` names the operator or attribute. `Clone, Debug, PartialEq`, and `std::error::Error` |
+| `Network::dense(&self) -> Result<&DenseNetwork, &NotDense>` | Built once in `Network::from_onnx` |
+
+A network with no input scaling has `input_offset` of zeros and `input_scale`
+of ones, both `input_width()` long. `input_scale` is the reciprocal of the
+file's `Div` constant.
+
+### `concerto-motion-matching`
+
+| Name | What |
+|---|---|
+| `PredictedTrajectory` | Component with one public field, `trajectory: MotionMatchingTrajectory`; `Reflect` with `#[reflect(Component, Default)]` |
+| `KinematicSimulation` | Component: public `velocity_halflife`, `rotation_halflife`, `sample_dt`, `sample_count`, and the springs under `#[reflect(skip)]`. `#[require(DesiredMotion, Transform, PredictedTrajectory)]`, `#[reflect(Component, Default, SceneComponent)]`, `new()`, a `with_<field>` per public field, and `restart(velocity, facing)` |
+| `move_kinematic_characters` | The system, in `Update`, unmarked |
+
+Both are re-exported from the crate root and registered by
+`MotionMatchingPlugin`.
+
+### `concerto-render`
+
+| Name | What |
+|---|---|
+| `RenderCapabilities::gpu_skinning` | Public `bool` |
+| `RenderSet::Animate` | New variant, ordered as the spec says, outside the chain |
+| `skin_palette` | New public module |
+| `SkinPalettes` | Render-world resource, present only with `gpu_skinning`. `allocate(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, bones: u32) -> Option<Range<u32>>`, `free(&mut self, range: Range<u32>)`, `buffer(&self) -> &wgpu::Buffer`, `bind_group(&self) -> &wgpu::BindGroup` (the read-only group vertex shaders take), `capacity(&self) -> u32` in matrices |
+| `SkinPaletteLayout` | Render-world resource holding the read-only layout: binding 0, a read-only storage buffer visible to the vertex stage |
+| `PaletteSkinnedPart` | Public fields `mesh: AssetId`, `material: AssetId`, `casts_shadows: bool` |
+| `PaletteSkinnedInstances` | Render-world component: public `palette: Option<Range<u32>>`, `transform: Mat4`, `parts: Vec<PaletteSkinnedPart>`. Its `on_remove` frees `palette` |
+| `Material::supports_palette_skinning()` | Hook, `false` by default; the derive's `#[material(palette_skinning = true)]` sets it |
+| `PALETTE_SKINNED` | The shader def, a `pub const` in `shader.rs` |
+| `PhaseBindings::palette` | `bool`: the item's pipeline takes the storage palette at group 3 |
+| `MaterialPipeline::palette_pipeline(samples) -> Option<&wgpu::RenderPipeline>` | The `PALETTE_SKINNED` opaque pipeline |
+
+The buffer's usages are `STORAGE | COPY_SRC | COPY_DST`. A matrix is 64
+bytes, and a range counts matrices. Growth doubles the capacity and clamps it
+to what the device's `max_storage_buffer_binding_size` and `max_buffer_size`
+allow; `allocate` returns `None` when a range does not fit a buffer at that
+size.
+
+The instance buffer of palette-skinned parts holds one `u32` per instance at
+shader location 7, the first matrix of the instance's palette.
+
+`RenderPlugin::finish` reads `RenderCapabilities` from the adapter only when
+the render world holds none; a host or a test that inserted one before the
+plugins finish gets what it asked for.
+
+### `concerto-lmm`
+
+| Name | What |
+|---|---|
+| `LearnedMotionModel::live_channels()` | Made public |
+| `Normalisation::normalised(index, raw)` | Made public |
+| `LearnedMotionModel::bone_count(&self, networks: &AssetStore<Network>) -> Option<anyhow::Result<usize>>` | `None` while a network is not loaded; otherwise what `Networks::check` gives today |
+
+### `concerto-lmm-gpu`
+
+In `crates/lmm-gpu`, engine layer, `[lints] workspace = true`. Modules:
+`skeleton`, `status`, `input`, `model`, `crowd`, `extract`, `passes`,
+`plugin`, and `shaders/` for the WGSL.
+
+| Name | What |
+|---|---|
+| `GpuMeshPart` | `Reflect`, `Default`, `Clone`: public `mesh: AssetHandle<Mesh>`, `material: AssetHandle<StandardMaterial>` |
+| `GpuSkeleton` | The scene component of the spec's "The skeleton", with `#[require(Transform, SyncWithRenderWorld, GpuSkeletonStatus, GpuSkeletonInput)]` |
+| `GpuSkeletonStatus` | Public component, `Reflect` with `#[reflect(Component, Default)]`, not a scene component: `Waiting` (the default), `Playing`, `Refused { reason: String }` |
+| `GpuSkeletonInput` | Crate-private component, as the spec's "Inputs"; its default is `dt` 0 and no search |
+| `validate_gpu_skeletons`, `prepare_gpu_skeleton_inputs` | Main-world systems; the first `.at_edit_time()` in `Update`, the second unmarked in `LateUpdate` |
+| `GpuModel` | The `RenderAsset` of `LearnedMotionModel`; no `byte_len` |
+| `GpuCrowds` | Render-world resource: per model, its slots, buffers and the frame's uploads |
+| `GpuCharacter` | Crate-private render-world component: `model: AssetId`, `slot: u32`. Its `on_remove` frees the slot |
+| `extract_gpu_skeletons` | Render system in `Extract`, after `PrepareRenderAssets` |
+| `animate_gpu_skeletons` | Render system in `RenderSet::Animate` |
+| `GpuSkeletonPlugin` | Registers all of it, and tracks `GpuSkeleton`'s removals. It needs `RenderPlugin` and `MaterialPlugin<StandardMaterial>` registered before it |
+
+### What a model holds on the GPU
+
+`F` is the feature width, `Z` the latent width, `S = F + Z` the state width
+and `B` the bone count. A width rounded up to whole `vec4`s is written `F4`,
+`S4`, and so on; `W4` is the widest layer output of the three networks.
+
+- **`net`**, `array<vec4<f32>>`, read-only. For each network: its input offset
+  and input scale, one row each of the padded input width, with a padded
+  lane's scale 0. For each layer: `outputs` rows of the padded input width,
+  with padded lanes 0, then the bias padded to whole `vec4`s. Then the start
+  state, `S4`, and the feature kinds, `F4`: 0 for a feature a pose channel
+  writes, 1 for one a trajectory channel writes, 2 in the padded lanes.
+- **`bones`**, read-only, one per bone: `inverse_bind: mat4x4<f32>`,
+  `rest_scale: vec3<f32>`, `parent: i32` with -1 for a root.
+- **One uniform per layer**: where its rows, bias and input scaling sit in
+  `net`, its padded input width, its outputs, its activation, and the strides
+  of the rows it reads and writes.
+
+### What a crowd holds on the GPU
+
+Per model, for `C` slots, growing by doubling, clamped as `SkinPalettes`
+clamps, with their contents copied:
+
+| Buffer | Element | Holds |
+|---|---|---|
+| `state` | `array<vec4<f32>>`, `S4` per slot | `x` then `z`, contiguous, padded lanes 0 |
+| `characters` | 16 bytes per slot | `flags: u32`, `remaining: u32` (substeps left this frame), padding |
+| `poses` | 64 bytes per bone | `translation: vec4` (`w`: 1 once a velocity was measured), `rotation: vec4` (a quaternion), `linear_velocity: vec4`, `angular_velocity: vec4` |
+| `offsets` | 64 bytes per bone | `position`, `velocity`, `rotation` (a quaternion), `angular_velocity`, one `vec4` each |
+| `scratch_a`, `scratch_b` | `array<vec4<f32>>`, `W4` per slot | A layer's outputs; a padded lane is written 0 |
+| `inputs` | 112 bytes per slot, uploaded each frame | `world: mat4x4`, `dt`, `substeps: u32`, `substep_seconds`, `play_rate`, `blend_halflife`, `same_state_tolerance`, `flags: u32`, `search: i32`, `palette: u32`, padding |
+| `searches` | 16 bytes per search, uploaded | `slot: u32`, `has_trajectory: u32`, padding |
+| `queries` | `array<vec4<f32>>`, `F4` per search, uploaded | The normalised trajectory part of each query, 0 elsewhere |
+
+Flags of `inputs`: `ACTIVE = 1`, `FRESH = 2` (the slot's first frame). Flags
+of `characters`: `STARTED = 1`, `JUMPED = 2`, `RESTARTED = 4`; the last two
+are cleared at the start of each frame.
+
+### The frame of one model
+
+One compute pass, in this order. A dense layer is
+`dispatch_workgroups(ceil(4 * outputs4 / 64), rows, 1)` with a workgroup of
+64 by 1; a pass over slots is `ceil(C / 64)` groups of 64; a pass over bones
+is `(ceil(B / 64), C, 1)`.
+
+1. `start`: over slots. Clears `JUMPED` and `RESTARTED`. A `FRESH` slot, or an
+   active one without `STARTED`, takes the start state and loses its flags.
+   Any other active slot takes its `substeps` as `remaining`.
+2. For each substep below the model's most this frame: the Stepper's layers
+   from `state` over all slots, then `integrate`: a slot with `remaining`
+   above 0 adds `rate * substep_seconds` and counts down. On its last substep
+   a value that is not finite puts the start state back and sets
+   `JUMPED | RESTARTED`.
+3. When a search is due: `query`, which fills the features no trajectory
+   channel wrote, in each search's row, from `x`; the Projector's layers from
+   `queries` over the searches; then `jump`, for a started slot that was not
+   restarted this frame: it restarts on any candidate value that is not
+   finite, and otherwise applies the spec's rule.
+4. The Decompressor's layers from `state` over all slots.
+5. `pose`: over bones. A slot without `STARTED` takes the decompressed pose as
+   its blended pose with offsets of zero first. Then every slot: the
+   transition when `JUMPED`, the decay, the blended pose, and the kept
+   velocity.
+6. `palette_walk`, over slots, which also sets `STARTED`, then
+   `palette_bind`, over bones.
+
+The CPU never includes a search for a slot on its `FRESH` frame, and the
+`jump` pass ignores one if it arrives.
+
+The shaders were drafted and checked with naga before the tasks started; Task
+6's brief carries them.
+
+## Tasks
+
+### Task 1: dense layers in `concerto-neural`
+
+Crates: `concerto-neural`, and the fixtures under `crates/lmm/tests/fixtures`.
+
+- Add the `dense` module with the types of Shared names, and
+  `Network::dense()`. Read the file's graph with `tract`'s own ONNX protobuf
+  types, which the crate already depends on; add no dependency unless reading
+  an initializer needs one, and say which in the report. Check the calls
+  against `tract-onnx` 0.23.12 in `~/.cargo/registry/src`.
+- Accept exactly the chain the spec's "The networks" names: an optional
+  `Sub` then `Div` on the input, each with a constant of the input's width;
+  then `Gemm` and `Relu` pairs; a last `Gemm`; an optional `Mul` then `Add`
+  on the output, folded into the last layer. `Gemm` must have `alpha` and
+  `beta` of 1, `transA` of 0 and `transB` of 1, each read with its ONNX
+  default when absent, so a `Gemm` without `transB` is refused. Each node must
+  read the node before it. Anything else gives a `NotDense` naming the
+  operator or the attribute.
+- `DenseNetwork::run` errors on a slice of the wrong length, as
+  `Network::run` does, and never panics.
+- Fixtures: extend `crates/lmm/tests/fixtures/make_fixtures.py` with a second
+  set built as `train.py` builds its networks, written by a seeded
+  `numpy.random.default_rng`: `trained_decompressor.onnx` (7 to 70 to 36,
+  output scaling and no input scaling), `trained_stepper.onnx` (7 to 8 to 12
+  to 7, both scalings) and `trained_projector.onnx` (5 to 8 to 8 to 8 to 8 to
+  7, both scalings), plus `tanh_stepper.onnx`, the stepper with `Tanh` in
+  place of `Relu`. Keep the stepper's rates small (output deviations near
+  0.2) so that 60 frames of it stay bounded, and give the input scalings
+  deviations between 0.5 and 2 and one of `1e-5`. Run the script and commit
+  the four files; the existing fixtures must come out byte for byte as they
+  are.
+- Tests: one table in `crates/neural/tests/neural/main.rs`. For each of the
+  three trained fixtures, `dense()` is `Ok` and `run` matches
+  `Network::run` within `1e-5` of the larger of 1 and the output's magnitude
+  on four inputs, one of them zeros. For `tanh_stepper.onnx` and for the
+  existing bare-`Gemm` `stepper.onnx`, the network runs; the first's
+  `dense()` names `Tanh`, and the second's is `Ok` with one `Identity` layer.
+- `test-budget.toml`: `crates/neural` goes from 2 to 3.
+- Docs: `crates/neural/README.md`.
+
+### Task 2: `KinematicSimulation` in `concerto-motion-matching`
+
+Crate: `concerto-motion-matching`. Independent of Task 1.
+
+- Move `CharacterSimulation`'s two springs into a private struct that both
+  simulations hold under `#[reflect(skip)]`, whose `advance` and `predict`
+  take the halflives and the sampling as parameters. `predict` writes into a
+  `Vec` it is given, so the kinematic system reuses its samples' allocation.
+  `CharacterSimulation`'s behaviour and its tests must not change; its
+  crate-private field accesses in `systems.rs`, `displacement.rs` and the
+  tests follow the move.
+- Add `PredictedTrajectory`, `KinematicSimulation` and
+  `move_kinematic_characters` as the spec's "The simulation" and Shared
+  names. The move by `Spring::integral` comes before the springs advance.
+- Register both types and the system in `MotionMatchingPlugin`.
+- Tests: the scenario of the spec's Tests section, one test, where the
+  crate's feature scenarios are today. It holds `DesiredMotion`, keeps the
+  trajectory predicted on the first frame, steps with a delta that divides
+  `sample_dt`, and asserts that at each sample's time the entity's position,
+  the spring's velocity (through the next prediction or the distance moved)
+  and its facing are that sample's, within the tolerance the existing
+  property uses.
+- `test-budget.toml`: `crates/motion-matching` goes from 69 to 70.
+- Docs: `crates/motion-matching/README.md`.
+
+### Task 3: the renderer's seams
+
+Crates: `concerto-render`, and the struct literals of `RenderCapabilities` in
+`concerto-particles`' and `concerto-skybox`' tests. Read
+`.agents/reference/gotchas.md`'s Rendering section first.
+
+- `RenderCapabilities::gpu_skinning`, from the two downlevel flags, false in
+  the WebGL2 constants the tests hold. `RenderPlugin::finish` keeps a
+  `RenderCapabilities` the render world already holds.
+- `RenderSet::Animate`, configured in `RenderPlugin::build` with the four
+  edges of the spec and not added to the chain.
+- The `skin_palette` module with `SkinPaletteLayout` and `SkinPalettes`.
+  `RenderPlugin::finish` inserts both only when `gpu_skinning` is true. The
+  allocator hands out exact-size ranges from per-size free lists and
+  otherwise bumps; growth copies the old contents with an encoder submitted
+  at once, as `SkinUniforms::alloc_slot` does, and rebuilds the bind group.
+- Tests: start `crates/render/tests/render/palette_skinning.rs` with one
+  scenario, which Task 4 extends: two ranges do not overlap; a freed range is
+  handed out again for the same size; matrices written to a range are read
+  back unchanged after a growth forced by a larger allocation; and an `App`
+  built with `gpu_skinning` false, through the capabilities seam, has no
+  `SkinPalettes`.
+- `test-budget.toml`: `crates/render` goes from 92 to 93.
+
+### Task 4: palette-skinned draws
+
+Crates: `concerto-render`, its `macros` sub-crate for the derive's attribute,
+and `concerto-particles` for its `PhaseBindings` literal.
+
+- `PaletteSkinnedPart`, `PaletteSkinnedInstances` and its `on_remove`.
+- One binning system in `RenderSet::Queue`, after `clear_draw_stats`, that
+  fills a crate-private resource each frame: the palette instances grouped by
+  `(mesh, material)` for the main pass, the shadow casters among them grouped
+  by mesh, and the same two groupings of the fallback instances (no palette)
+  as `GlobalTransformRaw`. It uploads each to its own vertex buffer. Group
+  with maps that keep their allocations; do not sort every instance.
+- `Material::supports_palette_skinning()` and the derive's
+  `palette_skinning = true`, set on `StandardMaterial`.
+- `shader.wgsl` and `shadow.wgsl` under `PALETTE_SKINNED`: the instance input
+  is one `u32` at location 7, and the bones come from
+  `var<storage, read> palette: array<mat4x4<f32>>` at group 3 (group 1 in
+  `shadow.wgsl`) in place of the uniform palette. A vertex whose weights sum
+  to 0 follows bone 0. Lighting and fragment code stay one copy.
+- The ordinary skinned branch of `shader.wgsl` multiplies the palette's
+  rotation by the instance's for the normal matrix, as the spec's item 5.
+- `MaterialPlugin<M>::finish` builds the `PALETTE_SKINNED` opaque pipelines
+  when the material supports it and `gpu_skinning` is true, and adds a queue
+  system that pushes one `PhaseItem` per main-pass group of this material
+  into the opaque phase of each camera that draws layer 0: palette groups
+  with the new pipeline and `PhaseBindings::palette`, fallback groups with
+  the ordinary opaque pipeline and the uniform palette at offset 0.
+  `PhasePass::draw` binds the storage palette for an item that takes it, and
+  the phase systems take `Option<Res<SkinPalettes>>`.
+- Depth: one system in `RenderSet::Prepass` and `PrepassSet::Cutout` draws the
+  caster groups into every `DepthPassView`, with `LoadOp::Load`, as
+  `render_cutout_meshes` does: palette groups with a `PALETTE_SKINNED`
+  pipeline per `DepthPassKind`, fallback groups with an ordinary one per kind
+  at the uniform palette's offset 0. A view with `layers` draws them only
+  when it draws layer 0. `ShadowPipeline`, `AmbientOcclusionPipelines`,
+  `render_shadow_maps` and `render_ambient_occlusion_depth` stay as they are.
+- Draw statistics: a group is one draw in `RenderDrawStats`, for each camera
+  and each shadow layer.
+- Tests: extend Task 3's scenario with a camera, a directional light of one
+  cascade and `ShadowPipelinePlugin`, spawning `PaletteSkinnedInstances` in
+  the render world: the drawing assertions of the spec's Tests section,
+  including the `App` built with `gpu_skinning` false.
+- Docs: `docs/book/06-rendering.md`, `docs/scheduling.md` and the two entries
+  of `.agents/reference/gotchas.md` the spec lists.
+
+### Task 5: the GPU skeleton's main-world half
+
+Crates: `concerto-lmm`, `concerto-lmm-gpu` (new), the root `Cargo.toml` and
+`src/lib.rs`.
+
+- `concerto-lmm`: the three public items of Shared names, with the node
+  using `bone_count` where it used the private check, so there is one copy.
+- Create `concerto-lmm-gpu` with `skeleton`, `status`, `input` and `plugin`.
+  `validate_gpu_skeletons` and `prepare_gpu_skeleton_inputs` as the spec's
+  "Refusals" and "Inputs". One `FeatureQuery` per model, kept in a main-world
+  resource and rebuilt when the model store changes. The play rate goes
+  through the same rule as `AnimationBlackboard::effective_play_rate`.
+- The root crate: the feature, the re-export and `DefaultPlugins`, as the
+  spec's "Crates". Add the `[workspace.dependencies]` entry. Run
+  `cargo metadata --format-version 1 > /dev/null` and commit `Cargo.lock`.
+  Report `cargo build --locked --target wasm32-unknown-unknown --features
+  learned-motion-matching`.
+- Tests: the statuses table of the spec, in `crates/lmm-gpu/tests/lmm-gpu/`,
+  asserting on `GpuSkeletonStatus`: one row per reason of "Refusals", one for
+  a character that waits, one that plays. It needs no adapter. Build the
+  model and skeleton from the fixture files of `crates/lmm/tests/fixtures`,
+  not by depending on that crate's tests.
+- `test-budget.toml`: `crates/lmm-gpu` is new at 1.
+
+### Task 6: the model and the crowd on the GPU, from start to palette
+
+Crate: `concerto-lmm-gpu`.
+
+- `GpuModel`, `GpuCrowds`, `GpuCharacter`, `extract_gpu_skeletons` and
+  `animate_gpu_skeletons`, with the buffers of Shared names.
+- The passes `start`, the Decompressor's layers, `pose`, `palette_walk` and
+  `palette_bind`: a character shows its model's start pose where its entity
+  is, as an edit `App` shows it.
+- The fallback: a character that waits or is refused, any character on an
+  adapter without `gpu_skinning`, one whose model no longer matches its
+  `GpuModel`, and one there is no room for, gets a `PaletteSkinnedInstances`
+  with no palette. A removed `GpuSkeleton` loses its mirror's components.
+- Tests: start the GPU scenario of the spec, in the crate's one test binary.
+  Three characters at different transforms on the trained fixture model, and
+  three `LearnedMotionMatchingNode`s on the same model. After the first
+  frame, every palette matrix read from `SkinPalettes::buffer()` matches
+  `entity world × forward kinematics of the pose the node's player wrote to
+  its bones × inverse bind` within `1e-3`. A refused character has no
+  palette.
+- `test-budget.toml`: `crates/lmm-gpu` goes from 1 to 2.
+
+### Task 7: stepping and searching on the GPU
+
+Crate: `concerto-lmm-gpu`.
+
+- The Stepper's layers and `integrate`, with the substeps of the spec; the
+  uploads of `searches` and `queries`; `query`, the Projector's layers and
+  `jump`; both restarts.
+- Tests: extend Task 6's scenario to the spec's: the three characters each
+  with its own `PredictedTrajectory`, written by the test, a search period of
+  a few frames, 60 frames, every palette matrix within `1e-3` of the CPU
+  node's on every frame, and at least one jump on the CPU side; the
+  character on `stepper_nan.onnx` for the same frames; the character on
+  `projector_nan.onnx` up to its first search.
+- Docs: `crates/lmm-gpu/README.md`, and the pointer in
+  `crates/lmm/README.md`.
+
+### Task 8: the benchmark
+
+Crate: `concerto-benches`.
+
+- `gpu_crowd`: a frame of 100, 1,000 and 10,000 characters on the reference
+  network sizes, as the spec's Tests section, on a frame with no search and
+  on one where every character searches. Build the networks as `train.py`
+  does, which `learned_motion_matching`'s `Tanh` chain is not. Each character
+  wears one small skinned mesh, under one camera and one directional light.
+- Docs: `docs/testing.md`.
+
+### Task 9: the remaining documentation
+
+- `docs/book/07-animation.md`, `docs/book/11-crate-map.md`,
+  `.agents/reference/architecture.md` and `AGENTS.md`, as the spec lists.
+
+### Task 10: the demo
+
+Waits on the spec's open question 1.
+
+## After the last task
+
+The full done gate of `AGENTS.md`, then a `branch-reviewer` pass over the
+branch against the spec.
