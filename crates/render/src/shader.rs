@@ -15,6 +15,9 @@ pub const SKY_RADIANCE_SQRT: &str = "SKY_RADIANCE_SQRT";
 /// Defined in the fragment shader of a material whose `Mask` assets are drawn with alpha to coverage.
 pub const ALPHA_TO_COVERAGE: &str = "ALPHA_TO_COVERAGE";
 
+/// Defined in the shaders of a pipeline that skins from [`SkinPalettes`](crate::skin_palette::SkinPalettes): each instance is one `u32` at location 7, the first matrix of its palette, and the bones are a storage buffer of `mat4x4<f32>`.
+pub const PALETTE_SKINNED: &str = "PALETTE_SKINNED";
+
 /// Named shader defs.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ShaderDefs(HashMap<String, ShaderDefValue>);

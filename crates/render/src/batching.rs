@@ -267,16 +267,11 @@ impl ViewInstanceBuffer {
         &self.buffer
     }
 
-    pub(crate) fn write_buffer(
-        &mut self,
-        device: &Device,
-        queue: &Queue,
-        values: &[GlobalTransformRaw],
-    ) {
+    pub(crate) fn write_buffer<T: Pod>(&mut self, device: &Device, queue: &Queue, values: &[T]) {
         if values.is_empty() {
             return;
         }
-        let len = values.len() as u64;
+        let len = (size_of_val(values) as u64).div_ceil(Self::STRIDE);
         let mut capacity = self.buffer.size() / Self::STRIDE;
         if len > capacity {
             while capacity < len {

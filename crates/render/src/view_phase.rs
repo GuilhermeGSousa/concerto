@@ -11,6 +11,7 @@ use crate::{
     components::{camera::RenderCamera, shadows::RenderLighting, skeleton::SkinUniforms},
     device::RenderDevice,
     resources::RenderContext,
+    skin_palette::SkinPalettes,
 };
 
 /// The mesh one [`PhaseItem`] draws.
@@ -40,6 +41,10 @@ pub struct PhaseBindings {
     pub lighting: bool,
     /// The bone palettes at group 3, at this offset.
     pub skeleton: Option<u32>,
+    /// The storage buffer of [`SkinPalettes`] at group 3, in place of `skeleton`, for a pipeline
+    /// whose instances each name a palette in it. An item that asks for it where there is no
+    /// `SkinPalettes` is not drawn.
+    pub palette: bool,
 }
 
 /// One draw into a camera's view target, holding everything the draw needs.
@@ -102,6 +107,7 @@ struct PhasePass<'a> {
     context: &'a RenderContext,
     lighting: &'a RenderLighting,
     skins: &'a SkinUniforms,
+    palettes: Option<&'a SkinPalettes>,
 }
 
 impl PhasePass<'_> {
@@ -145,6 +151,12 @@ impl PhasePass<'_> {
             if let Some(offset) = item.bindings.skeleton {
                 pass.set_bind_group(3, self.skins.bind_group(), &[offset]);
             }
+            if item.bindings.palette {
+                let Some(palettes) = self.palettes else {
+                    continue;
+                };
+                pass.set_bind_group(3, palettes.bind_group(), &[]);
+            }
             if vertices != Some(&item.mesh.vertices) {
                 pass.set_vertex_buffer(0, item.mesh.vertices.slice(..));
                 pass.set_index_buffer(item.mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
@@ -165,6 +177,7 @@ pub(crate) fn render_opaque_phase(
     render_cameras: Query<(Entity, &RenderCamera)>,
     lighting: Res<RenderLighting>,
     skins: Res<SkinUniforms>,
+    palettes: Option<Res<SkinPalettes>>,
     context: Res<RenderContext>,
 ) {
     let encoder = device.command_encoder();
@@ -178,6 +191,7 @@ pub(crate) fn render_opaque_phase(
             context: &context,
             lighting: &lighting,
             skins: &skins,
+            palettes: palettes.as_deref(),
         }
         .draw(encoder, &phase.opaque);
     }
@@ -189,6 +203,7 @@ pub(crate) fn render_transparent_phase(
     render_cameras: Query<(Entity, &RenderCamera)>,
     lighting: Res<RenderLighting>,
     skins: Res<SkinUniforms>,
+    palettes: Option<Res<SkinPalettes>>,
     context: Res<RenderContext>,
 ) {
     let encoder = device.command_encoder();
@@ -205,6 +220,7 @@ pub(crate) fn render_transparent_phase(
             context: &context,
             lighting: &lighting,
             skins: &skins,
+            palettes: palettes.as_deref(),
         }
         .draw(encoder, &phase.transparent);
     }

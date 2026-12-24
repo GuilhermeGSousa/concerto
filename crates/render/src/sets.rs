@@ -45,7 +45,7 @@ pub enum BackgroundSet {
 pub enum PrepassSet {
     /// Drawing the depth of opaque meshes for a pass that reads it.
     Depth,
-    /// Drawing masked materials into that depth and into the shadow maps, cut to their shape.
+    /// Drawing into that depth and into the shadow maps what the opaque pass left out: masked materials, cut to their shape, and palette-skinned instances.
     Cutout,
     /// Reading the finished depth, as ambient occlusion does.
     Read,

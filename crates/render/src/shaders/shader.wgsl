@@ -96,6 +96,12 @@ struct TransformInput {
     @location(10) model_matrix_3: vec4<f32>,
 };
 
+#ifdef PALETTE_SKINNED
+struct PaletteInput {
+    @location(7) palette: u32,
+};
+#endif
+
 struct VertexOutput {
     @builtin(position) clip_position: vec4<f32>,
     @location(0) @interpolate(perspective) world_position: vec3<f32>,
@@ -108,8 +114,31 @@ struct VertexOutput {
 @vertex
 fn vs_main(
     model: VertexInput,
+#ifdef PALETTE_SKINNED
+    instance: PaletteInput,
+#else
     instance: TransformInput,
+#endif
 ) -> VertexOutput {
+    var out: VertexOutput;
+    out.tex_coords = model.tex_coords;
+
+    let total_weight = model.bone_weights.x + model.bone_weights.y + model.bone_weights.z + model.bone_weights.w;
+#ifdef PALETTE_SKINNED
+    var pose_transform = palette[instance.palette];
+    if total_weight > 0 {
+        pose_transform = mat4x4<f32>();
+        for (var i: i32 = 0; i < 4; i = i + 1) {
+            pose_transform += palette[instance.palette + model.bone_indices[i]] * model.bone_weights[i];
+        }
+    }
+    let world_position = pose_transform * vec4<f32>(model.position, 1.0);
+    let normal_matrix = mat3x3<f32>(
+        normalize(pose_transform[0].xyz),
+        normalize(pose_transform[1].xyz),
+        normalize(pose_transform[2].xyz),
+    );
+#else
     let model_matrix = mat4x4<f32>(
         instance.model_matrix_0,
         instance.model_matrix_1,
@@ -117,10 +146,7 @@ fn vs_main(
         instance.model_matrix_3,
     );
 
-    let world_position = model_matrix * vec4<f32>(model.position, 1.0);
-
-    var out: VertexOutput;
-    out.tex_coords = model.tex_coords;
+    var world_position = model_matrix * vec4<f32>(model.position, 1.0);
 
     // Normalizing each column strips non-uniform scale, leaving the pure rotation.
     // A pure rotation matrix is its own inverse-transpose, making this correct for normals.
@@ -130,28 +156,27 @@ fn vs_main(
         normalize(instance.model_matrix_2.xyz),
     );
 
-    let total_weight = model.bone_weights.x + model.bone_weights.y + model.bone_weights.z + model.bone_weights.w;
     if total_weight > 0 {
         var pose_transform = mat4x4<f32>();
         for (var i: i32 = 0; i < 4; i = i + 1) {
             pose_transform += bones.bones[model.bone_indices[i]] * model.bone_weights[i];
         }
-        let skinned_pos = pose_transform * world_position;
-        out.clip_position = camera.view_proj * skinned_pos;
-        out.world_position = skinned_pos.xyz;
+        world_position = pose_transform * world_position;
 
-        // Skinned meshes carry their world transform in the bone palette, not
-        // the instance matrix (which is identity for them), so normals must
-        // be rotated by the same blended pose used for position above.
+        // Skinned meshes carry their world transform in the bone palette, so
+        // normals must be rotated by the same blended pose used for position
+        // above. It applies after the instance matrix, which is identity for
+        // them and places a mesh that is drawn with an identity palette.
         normal_matrix = mat3x3<f32>(
             normalize(pose_transform[0].xyz),
             normalize(pose_transform[1].xyz),
             normalize(pose_transform[2].xyz),
-        );
-    } else {
-        out.clip_position = camera.view_proj * world_position;
-        out.world_position = world_position.xyz;
+        ) * normal_matrix;
     }
+#endif
+
+    out.clip_position = camera.view_proj * world_position;
+    out.world_position = world_position.xyz;
 
     let world_normal = normalize(normal_matrix * model.normal);
     out.world_normal = world_normal;
@@ -238,8 +263,13 @@ var sampler_shadow_point: sampler_comparison;
 @group(2) @binding(5)
 var<uniform> shadow_view_projs: ShadowViewProjs;
 
+#ifdef PALETTE_SKINNED
+@group(3) @binding(0)
+var<storage, read> palette: array<mat4x4<f32>>;
+#else
 @group(3) @binding(0)
 var<uniform> bones: Skeleton;
+#endif
 
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {

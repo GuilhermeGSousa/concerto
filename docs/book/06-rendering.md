@@ -501,6 +501,100 @@ other mesh, but two of them merge into one draw call only when they share a
 mesh and a material and come one after the other in that order. They
 receive shadows but cast none.
 
+## Characters skinned on the GPU
+
+A skinned mesh takes its bones from the CPU and a draw call of its own, which
+is too much for a crowd. The renderer has a second way to skin, for a crate
+that animates its characters on the GPU: the bones of every such character sit
+in one storage buffer, and the characters are drawn instanced. The renderer
+does not know what animates them. A game uses none of this directly; it is
+what such a crate builds on.
+
+- `SkinPalettes`, a render-world resource in `concerto::render::skin_palette`,
+  owns the buffer, one `mat4x4<f32>` per bone. `allocate` hands out a range of
+  matrices, a **palette**, and `free` takes one back. A palette's matrices take
+  a vertex from its mesh's bind pose to world space, as a skeleton's do.
+  Whoever allocated a palette writes it, through the queue or from a compute
+  pass over `buffer()`.
+- `RenderSet::Animate` is where that compute pass is recorded. It runs after
+  `Queue` and before the shadow maps, the depth prepass and the scene, so what
+  it writes is what the same frame draws.
+- `PaletteSkinnedInstances` is a render-world component, one per character,
+  which an extract system puts on a render entity. It holds the character's
+  palette, its world matrix, and its `parts`: each a mesh, a material and
+  whether it casts shadows. A mesh's bone indices count from the start of the
+  palette, and a vertex with no bone weight follows the first bone.
+
+```rust
+use concerto::render::{
+    device::RenderDevice,
+    queue::RenderQueue,
+    skin_palette::{PaletteSkinnedInstances, PaletteSkinnedPart, SkinPalettes},
+};
+
+fn dress(
+    palettes: Option<ResMut<SkinPalettes>>,
+    device: Res<RenderDevice>,
+    queue: Res<RenderQueue>,
+    mut cmd: CommandQueue,
+) {
+    let palette = palettes.and_then(|mut palettes| palettes.allocate(&device, &queue, BONES));
+    cmd.insert(
+        PaletteSkinnedInstances {
+            palette,
+            transform: world,
+            parts: vec![PaletteSkinnedPart { mesh, material, casts_shadows: true }],
+        },
+        render_entity,
+    );
+}
+```
+
+Parts that share a mesh and a material are one draw call for each camera,
+however many characters wear them, and the parts that cast shadows are one
+call per mesh in each shadow map and in the ambient occlusion prepass. A part
+is on layer 0, is never culled, and is drawn in the opaque phase whatever its
+material's alpha mode. Removing the component, or despawning its entity, frees
+the palette; inserting the component again over itself does not.
+
+A palette that does not fit grows the buffer, which replaces `buffer()` and
+`bind_group()`. `SkinPalettes` reads as changed after any `allocate` or `free`,
+so a system that keeps a bind group of its own over the buffer builds it again
+when `is_changed()` is true. `allocate` returns `None` when the largest buffer
+the device allows is full.
+
+All of it needs compute shaders and storage buffers in vertex shaders.
+`RenderCapabilities::gpu_skinning` says whether the adapter has both; WebGL2
+has neither, so it is `false` in a browser. Without it there is no
+`SkinPalettes`, which is why a system takes it as an `Option`, and no
+character has a palette.
+
+A character without a palette is drawn by the **fallback**: each part at the
+component's `transform`, as an ordinary instance, in its mesh's bind pose. It
+is lit and shadowed as any mesh is, and still drawn in one call with the parts
+like it. The fallback also draws a character whose crate could not give it a
+palette, because the buffer is full or its data is not ready.
+
+To see the fallback on a machine that has GPU skinning, narrow the
+capabilities before the plugins finish. `RenderPlugin` reads them from the
+adapter only when the render world holds none:
+
+```rust
+use concerto::render::capabilities::RenderCapabilities;
+
+app.render_mut().insert_resource(RenderCapabilities {
+    gpu_skinning: false,
+    ..RenderCapabilities::from_adapter(&gpu.adapter)
+});
+```
+
+Only turn a capability off. Turning on one the adapter lacks makes the renderer
+create what the device refuses.
+
+`StandardMaterial` is the one material that draws palette-skinned parts. A
+material of your own does when it says `palette_skinning = true` in
+`#[material(...)]`; see [Custom materials](#custom-materials).
+
 ## The world grid and the sky
 
 `WorldGrid::default()`, from `concerto::world_grid`, draws an infinite ground
@@ -743,6 +837,32 @@ the surface covers instead of discarding, as `shader.wgsl` does:
 #endif
 ```
 
+A material draws the parts of
+[characters skinned on the GPU](#characters-skinned-on-the-gpu) when it says
+`palette_skinning = true` in `#[material(...)]`. It must use the standard
+vertex inputs and take the camera and lighting groups. Where the adapter has
+`gpu_skinning`, its shaders are compiled a second time with `PALETTE_SKINNED`
+defined, for the pipeline that draws the parts that have a palette. Under that
+def the instance is one `u32` at location 7, the first matrix of its palette,
+in place of the model matrix, and group 3 is the storage buffer of palettes in
+place of the skeleton:
+
+```wgsl
+#ifdef PALETTE_SKINNED
+struct PaletteInput {
+    @location(7) palette: u32,
+};
+
+@group(3) @binding(0)
+var<storage, read> palette: array<mat4x4<f32>>;
+#endif
+```
+
+A vertex then takes the weighted sum of
+`palette[instance.palette + bone_index]`, or `palette[instance.palette]` when
+its weights sum to 0, as `shader.wgsl` does. A part without a palette goes
+through the material's ordinary pipeline.
+
 ### Drawing without a material plugin
 
 A material plugin draws nothing itself. Each frame it queues its meshes in the
@@ -765,7 +885,8 @@ fn queue_trails(mut phases: ResMut<ViewPhases>, cameras: Query<(Entity, &RenderC
 
 An item holds everything its draw needs: a pipeline for the view target's
 format, sample count and depth, its bind group for group 0, which of the
-camera, lighting and skeleton groups it takes, a mesh, and a range of an
-instance buffer bound at vertex slot 1.
+camera, lighting and skeleton groups it takes, or the storage buffer of
+palettes in the skeleton's place, a mesh, and a range of an instance buffer
+bound at vertex slot 1.
 
 Next: [Animation](07-animation.md).

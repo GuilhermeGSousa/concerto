@@ -18,6 +18,12 @@ struct TransformInput {
     @location(10) model_matrix_3: vec4<f32>,
 }
 
+#ifdef PALETTE_SKINNED
+struct PaletteInput {
+    @location(7) palette: u32,
+}
+#endif
+
 struct Skeleton {
     bones: array<mat4x4<f32>, MAX_BONE_COUNT>,
 };
@@ -32,15 +38,39 @@ struct VertexOutput {
 @group(0) @binding(0)
 var<uniform> view_proj: mat4x4<f32>;
 
+#ifdef PALETTE_SKINNED
+@group(1) @binding(0)
+var<storage, read> palette: array<mat4x4<f32>>;
+#else
 @group(1) @binding(0)
 var<uniform> bones: Skeleton;
+#endif
 
 @vertex
 fn vs_main(
     model: VertexInput,
+#ifdef PALETTE_SKINNED
+    instance: PaletteInput,
+#else
     instance: TransformInput,
+#endif
 ) -> VertexOutput {
+    var out: VertexOutput;
+#ifdef CUTOUT
+    out.tex_coords = model.tex_coords;
+#endif
 
+    let total_weight = model.bone_weights.x + model.bone_weights.y + model.bone_weights.z + model.bone_weights.w;
+#ifdef PALETTE_SKINNED
+    var pose_transform = palette[instance.palette];
+    if total_weight > 0 {
+        pose_transform = mat4x4<f32>();
+        for (var i: i32 = 0; i < 4; i = i + 1) {
+            pose_transform += palette[instance.palette + model.bone_indices[i]] * model.bone_weights[i];
+        }
+    }
+    out.clip_position = view_proj * (pose_transform * vec4<f32>(model.position, 1.0));
+#else
     let model_matrix = mat4x4<f32>(
         instance.model_matrix_0,
         instance.model_matrix_1,
@@ -50,12 +80,6 @@ fn vs_main(
 
     let world_position = model_matrix * vec4<f32>(model.position, 1.0);
 
-    var out: VertexOutput;
-#ifdef CUTOUT
-    out.tex_coords = model.tex_coords;
-#endif
-
-    let total_weight = model.bone_weights.x + model.bone_weights.y + model.bone_weights.z + model.bone_weights.w;
     if total_weight > 0 {
         var pose_transform = mat4x4<f32>();
         for (var i: i32 = 0; i < 4; i = i + 1) {
@@ -66,6 +90,7 @@ fn vs_main(
     } else {
         out.clip_position = view_proj * world_position;
     }
+#endif
 
     return out;
 }

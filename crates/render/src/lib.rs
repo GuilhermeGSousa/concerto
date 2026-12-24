@@ -64,7 +64,7 @@ pub mod shader;
 pub mod shadow_pipeline;
 /// The plugin that keeps the built-in meshes, the unit cube and the unit cylinder, loaded.
 pub mod shapes;
-/// The storage buffer of bone palettes that vertex shaders skin from, and the allocator of its ranges.
+/// The storage buffer of bone palettes that vertex shaders skin from, the allocator of its ranges, and the characters drawn instanced from them.
 pub mod skin_palette;
 /// Sky lighting: irradiance as spherical harmonics and a radiance map for reflections.
 pub mod sky_light;

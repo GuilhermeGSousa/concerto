@@ -38,7 +38,10 @@ use crate::{
     },
     resources::RenderContext,
     sets::{BackgroundSet, PostProcessSet, PrepassSet, RenderSet},
-    skin_palette::{SkinPaletteLayout, SkinPalettes},
+    skin_palette::{
+        bin_palette_skinned_instances, render_palette_skinned_depth, PaletteSkinnedBins,
+        PaletteSkinnedDepthPipelines, SkinPaletteLayout, SkinPalettes,
+    },
     sky_light::SkyRadianceMap,
     systems::{
         render::{finish_render, present_window},
@@ -232,6 +235,19 @@ impl Plugin for RenderPlugin {
             Render,
             render_transparent_phase.in_set(RenderSet::Transparent),
         )
+        .add_render_system(
+            Render,
+            bin_palette_skinned_instances
+                .in_set(RenderSet::Queue)
+                .after(clear_draw_stats),
+        )
+        .add_render_system(
+            Render,
+            render_palette_skinned_depth
+                .in_set(RenderSet::Prepass)
+                .in_set(PrepassSet::Cutout)
+                .after(bin_palette_skinned_instances),
+        )
         .add_render_system(Render, assign_fallback_material.before(clear_draw_stats))
         .add_render_system(
             Render,
@@ -342,8 +358,18 @@ impl Plugin for RenderPlugin {
         let batched_instance_buffers = BatchedInstanceBuffers {
             current_input_buffer: InstanceInputUniformBuffer::new(),
         };
-        if capabilities.gpu_skinning {
-            let skin_palette_layout = SkinPaletteLayout::new(&device);
+        let palette_skinned_bins = PaletteSkinnedBins::new(&device);
+        let skin_palette_layout = capabilities
+            .gpu_skinning
+            .then(|| SkinPaletteLayout::new(&device));
+        let palette_skinned_depth_pipelines = PaletteSkinnedDepthPipelines::new(
+            &device,
+            &capabilities,
+            &depth_pass_layout,
+            &skeleton_layout,
+            skin_palette_layout.as_ref(),
+        );
+        if let Some(skin_palette_layout) = skin_palette_layout {
             let skin_palettes = SkinPalettes::new(&device, &skin_palette_layout);
             app.render_mut()
                 .insert_resource(skin_palette_layout)
@@ -382,6 +408,8 @@ impl Plugin for RenderPlugin {
             .insert_resource(render_lighting)
             .insert_resource(skin_uniforms)
             .insert_resource(batched_instance_buffers)
+            .insert_resource(palette_skinned_bins)
+            .insert_resource(palette_skinned_depth_pipelines)
             .insert_resource(RenderDrawStats::default())
             .insert_resource(ViewPhases::default())
             .insert_resource(RenderMeshInstances::default());
