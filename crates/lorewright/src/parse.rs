@@ -111,11 +111,9 @@ impl<'a> Lexer<'a> {
     }
 
     fn in_value(&self) -> bool {
-        let before = self.placed.iter().rev().map(|placed| &placed.token);
+        let mut before = self.placed.iter().rev().map(|placed| &placed.token);
         matches!(
-            before
-                .skip_while(|token| matches!(token, Token::Word(_)))
-                .next(),
+            before.find(|token| !matches!(token, Token::Word(_))),
             Some(Token::Op(_) | Token::OpenSquare | Token::Comma)
         )
     }
@@ -301,7 +299,7 @@ impl Parser {
         };
         Ok(Expr::Field(FieldTest {
             head,
-            field: field.to_lowercase(),
+            field: folded(&field),
             check,
         }))
     }

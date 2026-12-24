@@ -97,7 +97,7 @@ impl FieldTest {
         LoreQuery {
             expr: Expr::Field(Self {
                 head,
-                field: field.to_lowercase(),
+                field: folded(field),
                 check,
             }),
         }
