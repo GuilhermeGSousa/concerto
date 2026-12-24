@@ -26,6 +26,8 @@ multithreaded = ["concerto-app/multithreaded"]
 # Enables the Tracy backend for all `profiling` spans (engine + wgpu
 # internals). Native only — never enable for wasm builds.
 tracy = ["profiling/profile-with-tracy"]
+net = ["dep:concerto-net"]
+net-renet = ["net", "dep:concerto-net-renet"]
 
 [workspace]
 members = ["crates/*", "examples/*"]
@@ -69,6 +71,8 @@ concerto-motion-matching-gizmos = { path = "crates/motion-matching-gizmos", vers
 concerto-name = { path = "crates/name", version = "0.1.0" }
 concerto-navigation = { path = "crates/navigation", version = "0.1.0" }
 concerto-navigation-gizmos = { path = "crates/navigation-gizmos", version = "0.1.0" }
+concerto-net = { path = "crates/net", version = "0.1.0" }
+concerto-net-renet = { path = "crates/net-renet", version = "0.1.0" }
 concerto-noise = { path = "crates/noise", version = "0.1.0" }
 concerto-obj = { path = "crates/obj", version = "0.1.0" }
 concerto-particles = { path = "crates/particles", version = "0.1.0" }
@@ -116,6 +120,8 @@ concerto-procedural-animation.workspace = true
 concerto-ragdoll.workspace = true
 concerto-name.workspace = true
 concerto-navigation.workspace = true
+concerto-net = { workspace = true, optional = true }
+concerto-net-renet = { workspace = true, optional = true }
 concerto-noise.workspace = true
 concerto-gameplay.workspace = true
 concerto-window.workspace = true
@@ -142,6 +148,7 @@ console_log = "1.0.0"
 console_error_panic_hook = "0.1.7"
 
 [dev-dependencies]
+concerto = { path = ".", features = ["net"] }
 serde = { version = "1", features = ["derive"] }
 tempfile = "3"
 

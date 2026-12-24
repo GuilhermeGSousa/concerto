@@ -3,9 +3,10 @@ use concerto_app::{
     schedule_groups::{LateFixedUpdate, LateUpdate, Update},
 };
 use concerto_ecs::IntoSystemConfig;
+use concerto_foundation::mirror::Mirror;
 
 use crate::{
-    collider::{build_box_colliders, register_colliders, BoxCollider},
+    collider::{build_box_colliders, rebuild_mirrored_bodies, register_colliders, BoxCollider},
     contact::report_contacts,
     ground::probe_ground,
     interpolation::interpolate_body_transforms,
@@ -36,6 +37,7 @@ impl Plugin for PhysicsPlugin {
         if !app.is_editing() {
             app.insert_resource(PhysicsPipeline::new());
         }
+        app.track_removals::<Mirror>();
         app.insert_resource(PhysicsState::new())
             .insert_resource(PhysicsSettings::default())
             .insert_resource(PhysicsMeshShapes::default())
@@ -51,7 +53,11 @@ impl Plugin for PhysicsPlugin {
             // LateUpdate, so `TransformPlugin` has already propagated global
             // transforms this frame: bodies are placed from world space, and
             // a collider on a nested entity inherits its parent's scale.
-            .add_system(LateUpdate, register_colliders)
+            .add_system(LateUpdate, rebuild_mirrored_bodies)
+            .add_system(
+                LateUpdate,
+                register_colliders.after(rebuild_mirrored_bodies),
+            )
             .add_system(LateUpdate, apply_collision_layers.after(register_colliders))
             .add_system(Update, interpolate_body_transforms)
             .add_system(Update, clean_shapes_for_dropped_meshes);

@@ -41,6 +41,8 @@ game adds itself when it needs them.
 | | `director` | the virtual-camera stack | `director` |
 | | `gameplay` | camera rigs and player helpers, and the copy of nav steering into `DesiredMotion` | `gameplay` |
 | | `audio` | `AudioClip` and its Ogg and WAV importer, `AudioPlayer`, the `AudioMixer`'s buses, over kira | `audio` |
+| Networking | `net` | `NetPlugin`: sessions in which one machine hosts and the entities marked `Replicated` are kept equal on every joiner, peers and ownership, the `Transport` trait and an in-memory transport | add `concerto-net` |
+| | `net-renet` | `RenetPlugin`: the session transport over UDP, with the `HostSession` and `JoinSession` signals | add `concerto-net-renet` |
 | Interface | `window` | the window, input and their events as plain data, the clipboard | `window` |
 | | `winit` | the winit host behind `concerto::run` | |
 | | `ui` | the UI: layout, text, theme, widgets | `ui` |

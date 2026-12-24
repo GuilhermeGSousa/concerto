@@ -83,6 +83,16 @@ where
             ticks,
         }
     }
+
+    /// Returns the tick the component was last written at.
+    ///
+    /// [`DetectChanges::is_changed`] compares it with the reading system's last run. Compare it
+    /// with a tick kept from [`SystemChangeTick`](crate::system::input::SystemChangeTick) instead
+    /// to ask whether the component was written after that tick, however often the system ran
+    /// since: `value.last_changed().is_newer_than(kept, tick.this_run())`.
+    pub fn last_changed(&self) -> Tick {
+        self.changed_tick
+    }
 }
 
 impl<T> Deref for Ref<'_, T>

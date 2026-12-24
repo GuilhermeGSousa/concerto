@@ -14,6 +14,8 @@ pub mod geometry;
 pub mod hash;
 /// Springs, damping and other smoothing maths.
 pub mod math;
+/// [`Mirror`](mirror::Mirror), the marker of an entity simulated outside this world.
+pub mod mirror;
 /// [`Time`](time::Time), the frame and fixed-step clock, and frame statistics.
 pub mod time;
 /// [`Transform`](transform::Transform) and [`GlobalTransform`](transform::GlobalTransform), and the

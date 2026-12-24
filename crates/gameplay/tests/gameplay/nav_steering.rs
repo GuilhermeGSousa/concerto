@@ -2,6 +2,7 @@ use concerto_app::{
     App, main_schedule::MainSchedulePlugin, plugins::TimePlugin, schedule_groups::Update,
 };
 use concerto_ecs::{Entity, World};
+use concerto_foundation::mirror::Mirror;
 use concerto_gameplay::navigation::follow_nav_steering;
 use concerto_motion_matching::DesiredMotion;
 use concerto_navigation::NavSteering;
@@ -37,6 +38,7 @@ fn steering() -> NavSteering {
 fn desired_motion_takes_the_steering_velocity_and_facing() {
     let mut app = app();
     let entity = world(&mut app).spawn((steering(), DesiredMotion::default()));
+    let mirror = world(&mut app).spawn((steering(), DesiredMotion::default(), Mirror));
 
     app.update();
 
@@ -47,4 +49,5 @@ fn desired_motion_takes_the_steering_velocity_and_facing() {
             rotation: steering().facing,
         }
     );
+    assert_eq!(desired(&mut app, mirror), DesiredMotion::default());
 }

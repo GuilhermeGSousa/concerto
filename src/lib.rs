@@ -17,6 +17,10 @@ pub use concerto_motion_matching as motion_matching;
 pub use concerto_name as name;
 pub use concerto_navigation as navigation;
 use concerto_navigation::NavigationPlugin;
+#[cfg(feature = "net")]
+pub use concerto_net as net;
+#[cfg(feature = "net-renet")]
+pub use concerto_net_renet as net_renet;
 pub use concerto_noise as noise;
 pub use concerto_particles as particles;
 pub use concerto_physics as physics;
@@ -249,6 +253,40 @@ impl Plugin for DefaultPlugins {
             .register_plugin(NavigationPlugin)
             .register_plugin(GameplayPlugin)
             .register_plugin(UIPlugin);
+    }
+}
+
+/// Adds networked sessions to a game that has the [`DefaultPlugins`]: `NetPlugin`, and with the
+/// `net-renet` feature `RenetPlugin`, wired to the rest of the engine.
+///
+/// It registers [`DesiredMotion`](motion_matching::DesiredMotion) as owner-written, so a joiner
+/// steers the characters the host hands it, sends each fixed step after the physics step, and
+/// writes a joiner's smoothed transforms before the systems that read a body's pose. A body on
+/// a [`Mirror`](foundation::mirror::Mirror) follows that transform; see `docs/networking.md`.
+#[cfg(feature = "net")]
+#[derive(Default)]
+pub struct NetworkPlugins;
+
+#[cfg(feature = "net")]
+impl Plugin for NetworkPlugins {
+    fn build(&self, app: &mut App) {
+        use concerto_app::schedule_groups::{LateFixedUpdate, Update};
+        use concerto_ecs::IntoSetConfig;
+        use concerto_net::plugin::{NetPlugin, NetSet, ReplicateApp};
+
+        app.register_plugin(NetPlugin);
+        #[cfg(feature = "net-renet")]
+        app.register_plugin(concerto_net_renet::RenetPlugin);
+        app.replicate_from_owner::<concerto_motion_matching::DesiredMotion>()
+            .configure_sets(
+                LateFixedUpdate,
+                NetSet::Send.after(concerto_physics::step_simulation),
+            )
+            .configure_sets(
+                Update,
+                NetSet::Interpolate
+                    .before(concerto_physics::interpolation::interpolate_body_transforms),
+            );
     }
 }
 

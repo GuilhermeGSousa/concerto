@@ -197,15 +197,22 @@ impl LinkPath {
 
     /// The entity `link` spawned for the node at this path, following its inner links.
     pub fn find_linked(&self, world: &World, link: Entity) -> Option<Entity> {
-        let (first, rest) = self.ids().split_first()?;
-        let entity = *world
-            .get_component_for_entity::<SceneLink>(link)?
-            .spawned
-            .get(first)?;
-        match rest.is_empty() {
-            true => Some(entity),
-            false => LinkPath::new(rest.to_vec()).find_linked(world, entity),
+        self.find_linked_by(link, |link| {
+            world.get_component_for_entity::<SceneLink>(link)
+        })
+    }
+
+    /// [`LinkPath::find_linked`], reading each link's [`SceneLink`] through `scene_link`.
+    pub fn find_linked_by<'a>(
+        &self,
+        link: Entity,
+        scene_link: impl Fn(Entity) -> Option<&'a SceneLink>,
+    ) -> Option<Entity> {
+        let mut entity = link;
+        for id in self.ids() {
+            entity = *scene_link(entity)?.spawned.get(id)?;
         }
+        (!self.ids().is_empty()).then_some(entity)
     }
 }
 

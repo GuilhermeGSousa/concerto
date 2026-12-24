@@ -41,6 +41,7 @@ running that game from its directory.
 | [docs/graph-canvas.md](docs/graph-canvas.md) | Showing nodes and links on a `GraphCanvas`, in the editor or a game |
 | [docs/testing.md](docs/testing.md) | Writing, changing, or reviewing any test |
 | [docs/profiling.md](docs/profiling.md) | Measuring performance |
+| [docs/networking.md](docs/networking.md) | Replicating entities, sessions, peers and ownership, or writing a transport |
 | [docs/shipping-the-editor.md](docs/shipping-the-editor.md) | Giving a game's editor to an artist, or changing the release workflows or the launcher |
 | [crates/editor/README.md](crates/editor/README.md) | Anything in the editor |
 | [docs/agent-pipeline.md](docs/agent-pipeline.md) | Working on an issue labelled `agent`, or a PR from a `claude/issue-<n>` branch |
@@ -204,7 +205,7 @@ Design reasoning goes in your reply or in the spec. Leave existing comments
 alone unless the code they describe changes.
 
 **Systems never take the world.** A system's parameters are `Query`, `Res`,
-`Option<Res<T>>`, `ResMut`, `Option<ResMut<T>>`, `CommandQueue`, `EventReader`, `EventWriter`, `RemovedComponents<T>` (once a plugin calls `App::track_removals::<T>()`), `SystemLocal`,
+`Option<Res<T>>`, `ResMut`, `Option<ResMut<T>>`, `CommandQueue`, `EventReader`, `EventWriter`, `RemovedComponents<T>` (once a plugin calls `App::track_removals::<T>()`), `SystemLocal`, `SystemChangeTick`,
 `InputSet<K>` (the read-only inputs plugins registered under `K` with
 `App::register_input`, declared as their union), and, in an extract system,
 `Extracted`. In the editor crate a system may also take

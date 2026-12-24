@@ -1,0 +1,22 @@
+[package]
+name = "concerto-net-renet"
+version.workspace = true
+edition = "2024"
+description.workspace = true
+repository.workspace = true
+license.workspace = true
+
+[dependencies]
+concerto-app.workspace = true
+concerto-ecs.workspace = true
+concerto-net.workspace = true
+log = "0.4"
+renet = "2.0.1"
+renet_netcode = "2.0.1"
+
+[dev-dependencies]
+concerto-foundation.workspace = true
+concerto-reflect.workspace = true
+
+[lints]
+workspace = true

@@ -287,6 +287,45 @@ impl<'w, 's, P: SystemInput + 'static> SystemInput for StaticSystemInput<'w, 's,
     }
 }
 
+/// The change tick of the system's current run.
+///
+/// A system keeps [`this_run`](Self::this_run) to compare a component's
+/// [`Ref::last_changed`](crate::query::change_detection::Ref::last_changed) with later, which
+/// tells whether the component was written since that run and not only since the last one. A
+/// tick kept in a component's or a resource's data is not clamped by the world: clamp it in a
+/// [`CheckChangeTicks`] listener with [`Tick::check_tick`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SystemChangeTick {
+    ticks: SystemTicks,
+}
+
+impl SystemChangeTick {
+    /// Returns the tick taken from the world's counter when this run started.
+    pub fn this_run(&self) -> Tick {
+        self.ticks.this_run
+    }
+}
+
+impl SystemInput for SystemChangeTick {
+    type State = ();
+
+    type Data<'world, 'state> = SystemChangeTick;
+
+    fn init_state(_world: &mut World) -> Self::State {}
+
+    unsafe fn get_data<'world, 'state>(
+        _state: &'state mut Self::State,
+        _world: UnsafeWorldCell<'world>,
+        ticks: SystemTicks,
+    ) -> Result<Self::Data<'world, 'state>, ValidationError> {
+        Ok(SystemChangeTick { ticks })
+    }
+
+    fn fill_access(_meta: &mut SystemMetadata, _access: &mut SystemAccess) {}
+}
+
+impl ReadOnlySystemInput for SystemChangeTick {}
+
 /// An input's `last_run` in another world's tick space, advanced only once its system's body ran.
 #[derive(Debug, Default)]
 pub struct ForeignTicks {

@@ -1,26 +1,41 @@
 use concerto_ecs::{
-    query::{filter::With, Query},
+    query::{
+        filter::{With, Without},
+        Query,
+    },
     resource::{Res, ResMut},
 };
-use concerto_foundation::transform::Transform;
+use concerto_foundation::{mirror::Mirror, transform::Transform};
 
 use crate::{
     body::BodyId, interpolation::TransformInterpolation, physics_pipeline::PhysicsPipeline,
-    physics_state::PhysicsState, rigid_body::RigidBody, settings::PhysicsSettings,
+    physics_state::PhysicsState, ragdoll::BodyPose, rigid_body::RigidBody,
+    settings::PhysicsSettings,
 };
 
-/// Steps the simulation and writes each simulated body's pose to its `Transform`.
+/// Steps the simulation and writes each simulated body's pose to its `Transform`, when the pose
+/// differs from what the `Transform` holds.
 ///
-/// A static collider's `Transform` is left to whoever moves the entity.
+/// A static collider's `Transform` is left to whoever moves the entity. The body of a
+/// [`Mirror`] goes the other way: before the step it is sent to the entity's `Transform`, read
+/// as a world pose, and the `Transform` is never written.
 pub fn step_simulation(
     mut query: Query<
         (&BodyId, &mut Transform, Option<&mut TransformInterpolation>),
-        With<RigidBody>,
+        (With<RigidBody>, Without<Mirror>),
     >,
+    followed: Query<(&BodyId, &Transform), (With<RigidBody>, With<Mirror>)>,
     mut pipeline: ResMut<PhysicsPipeline>,
     mut state: ResMut<PhysicsState>,
     settings: Option<Res<PhysicsSettings>>,
 ) {
+    for (body_id, transform) in followed.iter() {
+        state.move_body_kinematic(
+            *body_id,
+            BodyPose::new(transform.translation, transform.rotation),
+        );
+    }
+
     {
         profiling::scope!("jolt::step");
         let settings = settings.map(|settings| *settings).unwrap_or_default();
@@ -30,13 +45,16 @@ pub fn step_simulation(
     {
         profiling::scope!("jolt::write_back_transforms");
         for (body_id, mut transform, interpolation) in query.iter_mut() {
-            let mut stepped_transform = state.body_transform(*body_id);
-
-            stepped_transform.scale = transform.scale;
+            let stepped = state.body_transform(*body_id);
             if let Some(mut interpolation) = interpolation {
-                interpolation.push(&stepped_transform);
+                interpolation.push(&stepped);
             }
-            **transform = stepped_transform;
+            if transform.translation != stepped.translation
+                || transform.rotation != stepped.rotation
+            {
+                transform.translation = stepped.translation;
+                transform.rotation = stepped.rotation;
+            }
         }
     }
 }

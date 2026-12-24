@@ -19,9 +19,11 @@ fix the entry in the same commit as the change that made it false.
 - **Ticks are clamped from schedule runs, not from `world.tick()`.** Each
   schedule run starts with `world.check_change_ticks()`, Bevy's tick check. A
   world that only ever runs systems by hand, outside a schedule, is never
-  clamped. A tick kept anywhere other than a component, a resource or a
-  schedule's system clamps itself in a `CheckChangeTicks` listener. Listener
-  ticks are never clamped, as in Bevy.
+  clamped. The check clamps the stamps of components and resources and the
+  ticks of a schedule's systems. A tick kept anywhere else, a `Tick` held in a
+  component's or a resource's own data included, such as one kept from
+  `SystemChangeTick`, clamps itself in a `CheckChangeTicks` listener with
+  `Tick::check_tick`. Listener ticks are never clamped, as in Bevy.
 - **Transform propagation walks only the hierarchies in which something
   changed, and stamps only what moved.** `propagate_global_transforms`
   recomputes every root, then walks a hierarchy only when its root's
@@ -129,6 +131,37 @@ fix the entry in the same commit as the change that made it false.
   later is in no system's access, and `get` refuses it. Read an `InputSet`
   system's access only after `initialize`: before it, the system declares a
   read of the whole world.
+- **A `Mirror` entity is simulated somewhere else.** `Mirror`
+  (`concerto_foundation::mirror`) marks an entity whose simulated state is
+  written from outside this world. A system that decides or integrates state
+  excludes it with `Without<Mirror>`, as `follow_nav_steering` and
+  `steer_nav_agents` do; one that forgets overwrites what the outside wrote. A
+  system that derives presentation from that state, such as animation, still
+  runs on it.
+- **A `Mirror` with a `RigidBody` has a kinematic body that follows its
+  `Transform`.** `step_simulation` sends the body to the `Transform` each fixed
+  step and never writes it, and the entity has no `TransformInterpolation`.
+  Adding or removing `Mirror` on a live body makes `rebuild_mirrored_bodies`
+  destroy it and `register_colliders` build it again in the same `LateUpdate`,
+  with a new `BodyId`. A collider without a `RigidBody` stays static.
+- **Physics writes a `Transform` only when the pose differs.** A body at rest
+  is not `Changed<Transform>` after a step or a frame; do not use the stamp as
+  "a step ran".
+
+## Networking
+
+- **A joiner's `Replicated` entities are exactly the host's.** On a joiner a
+  `Replicated` entity gets `Mirror` as it appears, and one the host did not
+  send is despawned when the session goes live. Spawn local-only things
+  without `Replicated`.
+- **A joiner writes values, never structure.** Only owner-written types on an
+  `Owned` mirror go back to the host; a component a joiner inserts or removes
+  on a mirror stays local and is overwritten or ignored.
+- **Sending needs fixed steps.** `NetSet::Send` runs in `LateFixedUpdate`, so
+  an `App` whose frames hold no fixed step sends nothing. Receiving, and the
+  connect handshake, run every frame in `First`.
+- **`SessionEnded` lives two frames, like every event.** Read it with an
+  `EventReader` in a system, not once after the fact.
 
 ## Rendering
 
