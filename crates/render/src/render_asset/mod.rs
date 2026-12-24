@@ -194,6 +194,10 @@ impl<A: RenderAsset + 'static> RenderAssets<A> {
     pub fn contains(&self, id: &AssetId) -> bool {
         self.0.contains_key(id)
     }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &A> {
+        self.0.values()
+    }
 }
 
 impl<A: RenderAsset + 'static> Default for RenderAssets<A> {

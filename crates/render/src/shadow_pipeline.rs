@@ -81,17 +81,17 @@ impl Plugin for ShadowPipelinePlugin {
             immediate_size: 0,
         });
 
-        let pipelines = SidedPipelines::new(Some(wgpu::Face::Back), |cull_mode| {
-            DepthPassPipeline {
-                label: "Shadow Pipeline",
-                kind: DepthPassKind::Shadow,
-                layout: &pipeline_layout,
-                vertex: &vs_module,
-                fragment: None,
-                cull_mode,
-            }
-            .build(device, capabilities)
+        let pipelines = SidedPipelines::new(DepthPassPipeline {
+            device: device.device.clone(),
+            capabilities: *capabilities,
+            label: "Shadow Pipeline",
+            kind: DepthPassKind::Shadow,
+            layout: pipeline_layout,
+            vertex: vs_module,
+            fragment: None,
+            cull_mode: Some(wgpu::Face::Back),
         });
+        pipelines.get(false);
 
         app.render_mut().insert_resource(ShadowPipeline {
             pipelines,

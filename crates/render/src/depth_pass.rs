@@ -1,4 +1,4 @@
-use std::marker::PhantomData;
+use std::{marker::PhantomData, sync::OnceLock};
 
 use concerto_ecs::{
     query::Query,
@@ -92,74 +92,69 @@ impl DepthPassKind {
     }
 }
 
-pub(crate) struct DepthPassPipeline<'a> {
+pub(crate) struct DepthPassPipeline {
+    pub(crate) device: wgpu::Device,
+    pub(crate) capabilities: RenderCapabilities,
     pub(crate) label: &'static str,
     pub(crate) kind: DepthPassKind,
-    pub(crate) layout: &'a wgpu::PipelineLayout,
-    pub(crate) vertex: &'a wgpu::ShaderModule,
-    pub(crate) fragment: Option<&'a wgpu::ShaderModule>,
+    pub(crate) layout: wgpu::PipelineLayout,
+    pub(crate) vertex: wgpu::ShaderModule,
+    pub(crate) fragment: Option<wgpu::ShaderModule>,
     pub(crate) cull_mode: Option<wgpu::Face>,
 }
 
-impl DepthPassPipeline<'_> {
-    pub(crate) fn build(
-        &self,
-        device: &wgpu::Device,
-        capabilities: &RenderCapabilities,
-    ) -> wgpu::RenderPipeline {
-        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some(self.label),
-            layout: Some(self.layout),
-            vertex: wgpu::VertexState {
-                module: self.vertex,
-                entry_point: Some("vs_main"),
-                buffers: &[
-                    Some(Vertex::describe()),
-                    Some(GlobalTransformRaw::describe()),
-                ],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            },
-            fragment: self.fragment.map(|module| wgpu::FragmentState {
-                module,
-                entry_point: Some("fs_cutout"),
-                targets: &[],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            }),
-            primitive: wgpu::PrimitiveState {
-                cull_mode: self.cull_mode,
-                ..Default::default()
-            },
-            depth_stencil: Some(self.kind.depth_stencil(capabilities)),
-            multisample: wgpu::MultisampleState::default(),
-            multiview_mask: None,
-            cache: None,
-        })
+impl DepthPassPipeline {
+    fn build(&self, cull_mode: Option<wgpu::Face>) -> wgpu::RenderPipeline {
+        self.device
+            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(self.label),
+                layout: Some(&self.layout),
+                vertex: wgpu::VertexState {
+                    module: &self.vertex,
+                    entry_point: Some("vs_main"),
+                    buffers: &[
+                        Some(Vertex::describe()),
+                        Some(GlobalTransformRaw::describe()),
+                    ],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                },
+                fragment: self.fragment.as_ref().map(|module| wgpu::FragmentState {
+                    module,
+                    entry_point: Some("fs_cutout"),
+                    targets: &[],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                }),
+                primitive: wgpu::PrimitiveState {
+                    cull_mode,
+                    ..Default::default()
+                },
+                depth_stencil: Some(self.kind.depth_stencil(&self.capabilities)),
+                multisample: wgpu::MultisampleState::default(),
+                multiview_mask: None,
+                cache: None,
+            })
     }
 }
 
 pub(crate) struct SidedPipelines {
-    single: wgpu::RenderPipeline,
-    double: wgpu::RenderPipeline,
+    pipeline: DepthPassPipeline,
+    single: OnceLock<wgpu::RenderPipeline>,
+    double: OnceLock<wgpu::RenderPipeline>,
 }
 
 impl SidedPipelines {
-    pub(crate) fn new(
-        cull_mode: Option<wgpu::Face>,
-        build: impl Fn(Option<wgpu::Face>) -> wgpu::RenderPipeline,
-    ) -> Self {
-        let single = build(cull_mode);
-        let double = match cull_mode {
-            Some(_) => build(None),
-            None => single.clone(),
-        };
-        Self { single, double }
+    pub(crate) fn new(pipeline: DepthPassPipeline) -> Self {
+        Self {
+            pipeline,
+            single: OnceLock::new(),
+            double: OnceLock::new(),
+        }
     }
 
-    fn get(&self, double_sided: bool) -> &wgpu::RenderPipeline {
-        if double_sided {
-            &self.double
-        } else {
-            &self.single
+    pub(crate) fn get(&self, double_sided: bool) -> &wgpu::RenderPipeline {
+        match self.pipeline.cull_mode {
+            Some(_) if double_sided => self.double.get_or_init(|| self.pipeline.build(None)),
+            cull_mode => self.single.get_or_init(|| self.pipeline.build(cull_mode)),
         }
     }
 }
@@ -242,9 +237,17 @@ pub(crate) struct CutoutBinKey {
     mesh: AssetId,
 }
 
-pub(crate) struct CutoutPipelines<M> {
+struct CutoutPasses {
     shadow: SidedPipelines,
     prepass: SidedPipelines,
+}
+
+pub(crate) struct CutoutPipelines<M> {
+    device: wgpu::Device,
+    capabilities: RenderCapabilities,
+    source: &'static str,
+    layout: wgpu::PipelineLayout,
+    passes: OnceLock<CutoutPasses>,
     _marker: PhantomData<fn() -> M>,
 }
 
@@ -260,10 +263,6 @@ impl<M: Material> CutoutPipelines<M> {
             ShaderRef::Default => STANDARD_CUTOUT_SHADER,
             ShaderRef::Source(source) => source,
         };
-        let mut defs = capabilities.shader_defs();
-        M::shader_defs(&mut defs);
-        let fragment = create_shader_module(device, "Cutout FS", source, &defs);
-        let vertex = depth_pass_vertex_module(device, capabilities, true);
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Cutout Pipeline Layout"),
             bind_group_layouts: &[
@@ -273,30 +272,46 @@ impl<M: Material> CutoutPipelines<M> {
             ],
             immediate_size: 0,
         });
-        let build = |label: &'static str, kind: DepthPassKind| {
-            SidedPipelines::new(M::cull_mode(), |cull_mode| {
-                DepthPassPipeline {
-                    label,
-                    kind,
-                    layout: &layout,
-                    vertex: &vertex,
-                    fragment: Some(&fragment),
-                    cull_mode,
-                }
-                .build(device, capabilities)
-            })
-        };
         Some(Self {
-            shadow: build("Cutout Shadow Pipeline", DepthPassKind::Shadow),
-            prepass: build("Cutout Prepass Pipeline", DepthPassKind::Prepass),
+            device: device.clone(),
+            capabilities: *capabilities,
+            source,
+            layout,
+            passes: OnceLock::new(),
             _marker: PhantomData,
         })
     }
 
-    fn get(&self, kind: DepthPassKind) -> &SidedPipelines {
+    fn passes(&self) -> &CutoutPasses {
+        self.passes.get_or_init(|| {
+            let mut defs = self.capabilities.shader_defs();
+            M::shader_defs(&mut defs);
+            let fragment = create_shader_module(&self.device, "Cutout FS", self.source, &defs);
+            let vertex = depth_pass_vertex_module(&self.device, &self.capabilities, true);
+            let pass = |label: &'static str, kind: DepthPassKind| {
+                SidedPipelines::new(DepthPassPipeline {
+                    device: self.device.clone(),
+                    capabilities: self.capabilities,
+                    label,
+                    kind,
+                    layout: self.layout.clone(),
+                    vertex: vertex.clone(),
+                    fragment: Some(fragment.clone()),
+                    cull_mode: M::cull_mode(),
+                })
+            };
+            CutoutPasses {
+                shadow: pass("Cutout Shadow Pipeline", DepthPassKind::Shadow),
+                prepass: pass("Cutout Prepass Pipeline", DepthPassKind::Prepass),
+            }
+        })
+    }
+
+    pub(crate) fn get(&self, kind: DepthPassKind, double_sided: bool) -> &wgpu::RenderPipeline {
+        let passes = self.passes();
         match kind {
-            DepthPassKind::Shadow => &self.shadow,
-            DepthPassKind::Prepass => &self.prepass,
+            DepthPassKind::Shadow => passes.shadow.get(double_sided),
+            DepthPassKind::Prepass => passes.prepass.get(double_sided),
         }
     }
 }
@@ -431,7 +446,7 @@ pub(crate) fn render_cutout_meshes<M: Material>(
             ) else {
                 continue;
             };
-            pass.set_pipeline(pipelines.get(view.kind).get(material.double_sided));
+            pass.set_pipeline(pipelines.get(view.kind, material.double_sided));
             pass.set_bind_group(1, skins.bind_group(), &[batch.skeleton_offset]);
             pass.set_bind_group(2, &material.bind_group, &[]);
             pass.set_vertex_buffer(0, mesh.vertices.slice(..));

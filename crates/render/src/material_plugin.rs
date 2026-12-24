@@ -5,12 +5,13 @@
 //!
 //! * Registers `M` as an asset type and [`MaterialComponent<M>`] for
 //!   reflection.
-//! * Creates an opaque and a blended `wgpu::RenderPipeline`, each for one and
-//!   for four samples, whose layout is built from `M`'s own bind group layout
-//!   plus whichever engine bind groups `M` declares it needs via
-//!   [`Material::needs_camera`], [`Material::needs_lighting`] and
-//!   [`Material::needs_skeleton`]. A type that culls a side gets a second set,
-//!   [`DoubleSidedPipelines`], for its double-sided assets.
+//! * Inserts [`MaterialPipeline<M>`], whose pipelines have a layout built from
+//!   `M`'s own bind group layout plus whichever engine bind groups `M` declares
+//!   it needs via [`Material::needs_camera`], [`Material::needs_lighting`] and
+//!   [`Material::needs_skeleton`].
+//! * Adds `build_material_pipelines<M>`, which builds the pipelines a material
+//!   asset draws with in the frame the asset is prepared, for the sample count
+//!   of every camera. Only the variants that prepared assets use are built.
 //! * Adds `queue_material_meshes<M>`, which culls and bins the mesh entities
 //!   carrying [`MaterialComponent<M>`] for each camera, opaque ones by key and
 //!   [`AlphaMode::Blend`] ones one draw each, and queues them in the camera's
@@ -43,7 +44,7 @@
 //! Your WGSL declares only the groups (and, within group 2, the bindings) that
 //! your material uses.
 
-use std::marker::PhantomData;
+use std::{marker::PhantomData, sync::OnceLock};
 
 use concerto_app::{
     extractor::Extracted,
@@ -55,7 +56,7 @@ use concerto_ecs::{
     command::CommandQueue,
     component::removed::RemovedComponents,
     entity::EntityHashMap,
-    query::Query,
+    query::{change_detection::DetectChanges, Query},
     resource::{Res, ResMut, Resource},
     system::input::{SystemInputData, SystemLocal},
     world::{FromWorld, World},
@@ -64,6 +65,7 @@ use concerto_ecs::{
 use concerto_foundation::assets::AssetId;
 
 use crate::{
+    ambient_occlusion::AmbientOcclusionPipelines,
     assets::material::{AlphaMode, AsBindGroup, ShaderRef, StandardMaterial},
     batching::{
         clear_draw_stats, BatchedInstanceBuffers, BinCandidate, RenderDrawStats, ViewBatches,
@@ -77,7 +79,8 @@ use crate::{
         skeleton::RenderSkeletonComponent,
     },
     depth_pass::{
-        queue_cutout_meshes, render_cutout_meshes, CutoutBatches, CutoutPipelines, DepthPassLayout,
+        queue_cutout_meshes, render_cutout_meshes, CutoutBatches, CutoutPipelines, DepthPassKind,
+        DepthPassLayout,
     },
     device::RenderDevice,
     frustum::Frustum,
@@ -91,93 +94,97 @@ use crate::{
     },
     resources::RenderContext,
     sets::{PrepassSet, RenderSet},
-    shader::{create_shader_module, ALPHA_TO_COVERAGE},
+    shader::{create_shader_module, ShaderDefs, ALPHA_TO_COVERAGE},
+    shadow_pipeline::ShadowPipeline,
     view_phase::{
         clear_view_phases, PhaseBindings, PhaseInstances, PhaseItem, PhaseMesh, ViewPhases,
     },
-    view_target::{Msaa, ViewPipelines, ViewTarget},
+    view_target::{Msaa, ViewTarget},
     Material,
 };
 
 pub(crate) const DEFAULT_SHADER_SOURCE: &str = include_str!("shaders/shader.wgsl");
 
-/// The pipelines that draw the double-sided assets of a material whose type culls a side.
-pub struct DoubleSidedPipelines {
-    /// Draws both sides into the opaque phase.
-    pub pipelines: ViewPipelines,
-    /// Draws both sides of [`AlphaMode::Mask`] assets into a multisampled target with alpha to
-    /// coverage, when the material has it.
-    pub masked: Option<wgpu::RenderPipeline>,
-    /// Blends only the side the material's own blended pipeline culls, to be drawn before it.
-    pub blended_back: Option<ViewPipelines>,
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum VariantKind {
+    Opaque,
+    Masked,
+    Blended,
+    BlendedBack,
+}
+
+#[derive(Clone, Copy)]
+struct Variant {
+    kind: VariantKind,
+    double_sided: bool,
+    multisampled: bool,
+}
+
+impl Variant {
+    const COUNT: usize = 16;
+
+    fn slot(self) -> usize {
+        self.kind as usize * 4 + self.double_sided as usize * 2 + self.multisampled as usize
+    }
+
+    fn samples(self) -> u32 {
+        if self.multisampled {
+            Msaa::Sample4.samples()
+        } else {
+            Msaa::Off.samples()
+        }
+    }
 }
 
 /// The wgpu render pipelines and material bind-group layout for `M`.
 ///
 /// [`MaterialPlugin<M>`] inserts it as a render-world resource when it
-/// finishes.
+/// finishes. Each pipeline is built the first time it is read, which for the
+/// assets of a full [`MaterialPlugin`] is when they are prepared, before
+/// anything draws with them.
 pub struct MaterialPipeline<M: 'static> {
-    pipelines: ViewPipelines,
-    blended_pipelines: Option<ViewPipelines>,
-    masked_pipeline: Option<wgpu::RenderPipeline>,
-    double_sided: Option<DoubleSidedPipelines>,
+    device: wgpu::Device,
+    layout: wgpu::PipelineLayout,
+    target_format: wgpu::TextureFormat,
+    pipeline_only: bool,
+    vertex: wgpu::ShaderModule,
+    fragment: wgpu::ShaderModule,
+    masked_fragment: OnceLock<wgpu::ShaderModule>,
+    fragment_source: &'static str,
+    shader_defs: ShaderDefs,
+    variants: [OnceLock<wgpu::RenderPipeline>; Variant::COUNT],
     /// The `@group(0)` bind-group layout for `M`'s own data.
     pub bind_group_layout: wgpu::BindGroupLayout,
     _marker: PhantomData<fn() -> M>,
 }
 
-impl<M: 'static> MaterialPipeline<M> {
-    /// Creates the pipeline set from the opaque and blended pipelines and `M`'s own layout, with
-    /// no masked pipeline.
-    pub fn new(
-        pipelines: ViewPipelines,
-        blended_pipelines: Option<ViewPipelines>,
-        bind_group_layout: wgpu::BindGroupLayout,
-    ) -> Self {
-        Self {
-            pipelines,
-            blended_pipelines,
-            masked_pipeline: None,
-            double_sided: None,
-            bind_group_layout,
-            _marker: PhantomData,
-        }
-    }
-
-    /// This pipeline set with `pipeline` drawing `AlphaMode::Mask` assets into a multisampled target with alpha to coverage.
-    pub fn with_masked_pipeline(mut self, pipeline: wgpu::RenderPipeline) -> Self {
-        self.masked_pipeline = Some(pipeline);
-        self
-    }
-
-    /// This pipeline set with `pipelines` drawing double-sided assets.
-    pub fn with_double_sided_pipelines(mut self, pipelines: DoubleSidedPipelines) -> Self {
-        self.double_sided = Some(pipelines);
-        self
-    }
-
-    /// The pipeline that draws an asset of `alpha_mode` into the opaque phase of a target of `samples` samples.
+impl<M: Material> MaterialPipeline<M> {
+    /// The pipeline that draws an asset of `alpha_mode` into the opaque phase of a target of `samples` samples, built now if nothing has read it yet.
     ///
     /// A masked asset on a multisampled target gets the alpha-to-coverage
     /// pipeline when the material has one. A `double_sided` asset gets the
-    /// pipelines that cull neither side; a set without them ignores the flag.
+    /// pipelines that cull neither side; a pipeline-only plugin ignores the
+    /// flag.
     pub fn pipeline_for(
         &self,
         alpha_mode: AlphaMode,
         double_sided: bool,
         samples: u32,
     ) -> &wgpu::RenderPipeline {
-        let double_sided = self.double_sided.as_ref().filter(|_| double_sided);
-        let masked = match double_sided {
-            Some(double_sided) => double_sided.masked.as_ref(),
-            None => self.masked_pipeline.as_ref(),
-        };
-        match masked {
-            Some(masked) if samples > 1 && matches!(alpha_mode, AlphaMode::Mask { .. }) => masked,
-            _ => double_sided
-                .map_or(&self.pipelines, |double_sided| &double_sided.pipelines)
-                .get(samples),
-        }
+        let multisampled = samples > 1;
+        let masked = multisampled
+            && matches!(alpha_mode, AlphaMode::Mask { .. })
+            && M::alpha_to_coverage()
+            && !self.pipeline_only;
+        self.get(Variant {
+            kind: if masked {
+                VariantKind::Masked
+            } else {
+                VariantKind::Opaque
+            },
+            double_sided: double_sided && self.has_double_sided(),
+            multisampled,
+        })
     }
 
     fn draws_of(
@@ -187,8 +194,10 @@ impl<M: 'static> MaterialPipeline<M> {
     ) -> [Option<&wgpu::RenderPipeline>; 2] {
         if material.alpha_mode == AlphaMode::Blend {
             return [
-                self.blended_back_pipeline(samples)
-                    .filter(|_| material.double_sided),
+                material
+                    .double_sided
+                    .then(|| self.blended_back_pipeline(samples))
+                    .flatten(),
                 self.blended_pipeline(samples),
             ];
         }
@@ -198,30 +207,142 @@ impl<M: 'static> MaterialPipeline<M> {
         ]
     }
 
-    /// The pipeline that draws into a target of `samples` samples.
+    /// The pipeline that draws into a target of `samples` samples, built now if nothing has read it yet.
     pub fn pipeline(&self, samples: u32) -> &wgpu::RenderPipeline {
-        self.pipelines.get(samples)
+        self.pipeline_for(AlphaMode::Opaque, false, samples)
     }
 
-    /// The pipeline that blends [`AlphaMode::Blend`] assets without writing depth into a target of `samples` samples.
+    /// The pipeline that blends [`AlphaMode::Blend`] assets without writing depth into a target of `samples` samples, built now if nothing has read it yet.
     ///
     /// Returns `None` for a pipeline-only plugin.
     pub fn blended_pipeline(&self, samples: u32) -> Option<&wgpu::RenderPipeline> {
-        self.blended_pipelines
-            .as_ref()
-            .map(|pipelines| pipelines.get(samples))
+        (!self.pipeline_only).then(|| {
+            self.get(Variant {
+                kind: VariantKind::Blended,
+                double_sided: false,
+                multisampled: samples > 1,
+            })
+        })
     }
 
-    /// The pipeline that blends the back of double-sided [`AlphaMode::Blend`] assets, drawn before [`Self::blended_pipeline`] draws their front.
+    /// The pipeline that blends the back of double-sided [`AlphaMode::Blend`] assets, drawn before [`Self::blended_pipeline`] draws their front, built now if nothing has read it yet.
     ///
     /// Returns `None` for a pipeline-only plugin and for a material that culls
     /// neither side, whose one blended pipeline draws both.
     pub fn blended_back_pipeline(&self, samples: u32) -> Option<&wgpu::RenderPipeline> {
-        self.double_sided
-            .as_ref()?
-            .blended_back
-            .as_ref()
-            .map(|pipelines| pipelines.get(samples))
+        self.has_double_sided().then(|| {
+            self.get(Variant {
+                kind: VariantKind::BlendedBack,
+                double_sided: true,
+                multisampled: samples > 1,
+            })
+        })
+    }
+
+    fn has_double_sided(&self) -> bool {
+        !self.pipeline_only && M::cull_mode().is_some()
+    }
+
+    fn get(&self, variant: Variant) -> &wgpu::RenderPipeline {
+        self.variants[variant.slot()].get_or_init(|| self.build(variant))
+    }
+
+    fn masked_fragment(&self) -> &wgpu::ShaderModule {
+        self.masked_fragment.get_or_init(|| {
+            let mut defs = self.shader_defs.clone();
+            defs.define(ALPHA_TO_COVERAGE);
+            create_shader_module(
+                &self.device,
+                "Masked Material FS",
+                self.fragment_source,
+                &defs,
+            )
+        })
+    }
+
+    fn depth_stencil(&self) -> Option<wgpu::DepthStencilState> {
+        if self.pipeline_only {
+            return M::depth_stencil();
+        }
+        Some(M::depth_stencil().unwrap_or(wgpu::DepthStencilState {
+            format: ViewTarget::DEPTH_FORMAT,
+            depth_write_enabled: Some(false),
+            depth_compare: Some(wgpu::CompareFunction::Always),
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState::default(),
+        }))
+    }
+
+    fn build(&self, variant: Variant) -> wgpu::RenderPipeline {
+        let masked = variant.kind == VariantKind::Masked;
+        let blended = matches!(
+            variant.kind,
+            VariantKind::Blended | VariantKind::BlendedBack
+        );
+        let vertex_layouts: Vec<_> = M::vertex_layouts().into_iter().map(Some).collect();
+        self.device
+            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(match variant.kind {
+                    VariantKind::Opaque => "Material Pipeline",
+                    VariantKind::Masked => "Masked Material Pipeline",
+                    VariantKind::Blended | VariantKind::BlendedBack => "Blended Material Pipeline",
+                }),
+                layout: Some(&self.layout),
+                vertex: wgpu::VertexState {
+                    module: &self.vertex,
+                    entry_point: Some("vs_main"),
+                    buffers: &vertex_layouts,
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: if masked {
+                        self.masked_fragment()
+                    } else {
+                        &self.fragment
+                    },
+                    entry_point: Some("fs_main"),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: self.target_format,
+                        blend: if blended {
+                            Some(wgpu::BlendState::ALPHA_BLENDING)
+                        } else {
+                            M::blend_state()
+                        },
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                }),
+                primitive: wgpu::PrimitiveState {
+                    topology: M::topology(),
+                    strip_index_format: None,
+                    front_face: wgpu::FrontFace::Ccw,
+                    cull_mode: match variant.kind {
+                        VariantKind::BlendedBack => M::cull_mode().map(opposite),
+                        _ if variant.double_sided => None,
+                        _ => M::cull_mode(),
+                    },
+                    polygon_mode: wgpu::PolygonMode::Fill,
+                    unclipped_depth: false,
+                    conservative: false,
+                },
+                depth_stencil: self.depth_stencil().map(|depth_stencil| {
+                    if blended {
+                        wgpu::DepthStencilState {
+                            depth_write_enabled: Some(false),
+                            ..depth_stencil
+                        }
+                    } else {
+                        depth_stencil
+                    }
+                }),
+                multisample: wgpu::MultisampleState {
+                    count: variant.samples(),
+                    mask: !0,
+                    alpha_to_coverage_enabled: masked,
+                },
+                multiview_mask: None,
+                cache: None,
+            })
     }
 }
 
@@ -394,34 +515,111 @@ pub(crate) fn assign_fallback_material(
     let (Some(mut render_materials), Some(pipeline)) = (render_materials, pipeline) else {
         return;
     };
-    if !render_materials.contains(&FALLBACK_MATERIAL) {
-        let grey =
-            StandardMaterial::default().with_base_color_factor(Color::rgba(0.5, 0.5, 0.5, 1.0));
-        let Ok(bind_group) = grey.create_bind_group(
-            &device,
-            &render_textures,
-            &dummy_texture,
-            &pipeline.bind_group_layout,
-        ) else {
-            return;
-        };
-        render_materials.insert(
-            FALLBACK_MATERIAL,
-            RenderMaterial {
-                bind_group,
-                alpha_mode: AlphaMode::Opaque,
-                double_sided: false,
-                _marker: PhantomData,
-            },
+    for (render_entity, main_entity) in unassigned.iter() {
+        if !render_mesh_instances.contains_key(main_entity) {
+            continue;
+        }
+        if !render_materials.contains(&FALLBACK_MATERIAL) {
+            let grey =
+                StandardMaterial::default().with_base_color_factor(Color::rgba(0.5, 0.5, 0.5, 1.0));
+            let Ok(bind_group) = grey.create_bind_group(
+                &device,
+                &render_textures,
+                &dummy_texture,
+                &pipeline.bind_group_layout,
+            ) else {
+                return;
+            };
+            render_materials.insert(
+                FALLBACK_MATERIAL,
+                RenderMaterial {
+                    bind_group,
+                    alpha_mode: AlphaMode::Opaque,
+                    double_sided: false,
+                    _marker: PhantomData,
+                },
+            );
+        }
+        cmd.insert(
+            RenderMaterialComponent::<StandardMaterial>::new(FALLBACK_MATERIAL),
+            render_entity,
         );
     }
+}
 
-    for (render_entity, main_entity) in unassigned.iter() {
-        if render_mesh_instances.contains_key(main_entity) {
-            cmd.insert(
-                RenderMaterialComponent::<StandardMaterial>::new(FALLBACK_MATERIAL),
-                render_entity,
-            );
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct SampleCounts {
+    single: bool,
+    multisampled: bool,
+}
+
+impl FromWorld for SampleCounts {
+    fn from_world(_: &World) -> Self {
+        Self::default()
+    }
+}
+
+impl SampleCounts {
+    fn of(render_cameras: &Query<&RenderCamera>) -> Self {
+        let mut counts = Self::default();
+        for render_camera in render_cameras.iter() {
+            counts.add(render_camera.msaa);
+        }
+        if counts == Self::default() {
+            counts.add(Msaa::default());
+        }
+        counts
+    }
+
+    fn add(&mut self, msaa: Msaa) {
+        match msaa {
+            Msaa::Off => self.single = true,
+            Msaa::Sample4 => self.multisampled = true,
+        }
+    }
+
+    fn iter(self) -> impl Iterator<Item = u32> {
+        let single = self.single.then(|| Msaa::Off.samples());
+        let multisampled = self.multisampled.then(|| Msaa::Sample4.samples());
+        single.into_iter().chain(multisampled)
+    }
+}
+
+pub(crate) fn build_material_pipelines<M: Material>(
+    render_materials: Res<RenderAssets<RenderMaterial<M>>>,
+    render_cameras: Query<&RenderCamera>,
+    pipeline: Res<MaterialPipeline<M>>,
+    cutout: Option<Res<CutoutPipelines<M>>>,
+    shadow: Option<Res<ShadowPipeline>>,
+    ambient_occlusion: Option<Res<AmbientOcclusionPipelines>>,
+    mut built_for: SystemLocal<SampleCounts>,
+) {
+    let counts = SampleCounts::of(&render_cameras);
+    if !render_materials.is_changed() && **built_for == counts {
+        return;
+    }
+    **built_for = counts;
+    for material in render_materials.iter() {
+        for samples in counts.iter() {
+            pipeline.draws_of(material, samples);
+        }
+        if material.alpha_mode == AlphaMode::Blend {
+            continue;
+        }
+        let cutout = cutout
+            .as_ref()
+            .filter(|_| matches!(material.alpha_mode, AlphaMode::Mask { .. }));
+        if let Some(shadow) = &shadow {
+            match cutout {
+                Some(cutout) => cutout.get(DepthPassKind::Shadow, material.double_sided),
+                None => shadow.pipelines.get(material.double_sided),
+            };
+        }
+        if let Some(ambient_occlusion) = &ambient_occlusion {
+            match cutout {
+                Some(cutout) => cutout.get(DepthPassKind::Prepass, material.double_sided),
+                None => ambient_occlusion.prepass.get(material.double_sided),
+            };
         }
     }
 }
@@ -653,16 +851,6 @@ pub(crate) fn queue_material_meshes<M: Material>(
         .retain(|camera, _| render_cameras.contains_entity(*camera));
 }
 
-struct PipelineVariant<'a> {
-    label: &'a str,
-    blend: Option<wgpu::BlendState>,
-    depth_stencil: Option<wgpu::DepthStencilState>,
-    samples: u32,
-    fragment: &'a wgpu::ShaderModule,
-    alpha_to_coverage: bool,
-    cull_mode: Option<wgpu::Face>,
-}
-
 fn opposite(face: wgpu::Face) -> wgpu::Face {
     match face {
         wgpu::Face::Front => wgpu::Face::Back,
@@ -712,6 +900,9 @@ impl<M: Material> MaterialPlugin<M> {
     /// A plugin that only creates the [`MaterialPipeline<M>`] resource, whose
     /// pipeline targets the window's format rather than the view target's.
     ///
+    /// Its single-sample pipeline is built when the plugin finishes, and a
+    /// multisampled one if it is ever read.
+    ///
     /// Use it when the material has its own render pass, such as the skybox or
     /// UI, and needs only the wgpu pipeline built from its trait methods,
     /// without the generic mesh rendering systems.
@@ -741,6 +932,12 @@ impl<M: Material> Plugin for MaterialPlugin<M> {
             .add_render_system(
                 Render,
                 flag_material_instances::<M>.before(RenderSet::Queue),
+            )
+            .add_render_system(
+                Render,
+                build_material_pipelines::<M>
+                    .after(assign_fallback_material)
+                    .before(RenderSet::Queue),
             )
             .add_render_system(
                 Render,
@@ -813,11 +1010,11 @@ impl<M: Material> Plugin for MaterialPlugin<M> {
         });
 
         // Resolve shader sources (fall back to the built-in Phong shader).
-        let vs_src: &str = match M::vertex_shader() {
+        let vs_src: &'static str = match M::vertex_shader() {
             ShaderRef::Default => DEFAULT_SHADER_SOURCE,
             ShaderRef::Source(src) => src,
         };
-        let fs_src: &str = match M::fragment_shader() {
+        let fs_src: &'static str = match M::fragment_shader() {
             ShaderRef::Default => DEFAULT_SHADER_SOURCE,
             ShaderRef::Source(src) => src,
         };
@@ -829,137 +1026,29 @@ impl<M: Material> Plugin for MaterialPlugin<M> {
             .shader_defs();
         M::shader_defs(&mut shader_defs);
 
-        let vs_module = create_shader_module(device, "Material VS", vs_src, &shader_defs);
-        let fs_module = create_shader_module(device, "Material FS", fs_src, &shader_defs);
-
-        // Use the vertex layouts from the material trait.
-        let vertex_layouts: Vec<_> = M::vertex_layouts().into_iter().map(Some).collect();
-
-        let create_pipeline = |variant: PipelineVariant| {
-            let PipelineVariant {
-                label,
-                blend,
-                depth_stencil,
-                samples,
-                fragment,
-                alpha_to_coverage,
-                cull_mode,
-            } = variant;
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(label),
-                layout: Some(&pipeline_layout),
-                vertex: wgpu::VertexState {
-                    module: &vs_module,
-                    entry_point: Some("vs_main"),
-                    buffers: &vertex_layouts,
-                    compilation_options: wgpu::PipelineCompilationOptions::default(),
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: fragment,
-                    entry_point: Some("fs_main"),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: target_format,
-                        blend,
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                    compilation_options: wgpu::PipelineCompilationOptions::default(),
-                }),
-                primitive: wgpu::PrimitiveState {
-                    topology: M::topology(),
-                    strip_index_format: None,
-                    front_face: wgpu::FrontFace::Ccw,
-                    cull_mode,
-                    polygon_mode: wgpu::PolygonMode::Fill,
-                    unclipped_depth: false,
-                    conservative: false,
-                },
-                depth_stencil,
-                multisample: wgpu::MultisampleState {
-                    count: samples,
-                    mask: !0,
-                    alpha_to_coverage_enabled: alpha_to_coverage,
-                },
-                multiview_mask: None,
-                cache: None,
-            })
+        let vertex = create_shader_module(device, "Material VS", vs_src, &shader_defs);
+        let fragment = if vs_src == fs_src {
+            vertex.clone()
+        } else {
+            create_shader_module(device, "Material FS", fs_src, &shader_defs)
         };
 
-        let phase_depth = || {
-            if self.pipeline_only {
-                return M::depth_stencil();
-            }
-            Some(M::depth_stencil().unwrap_or(wgpu::DepthStencilState {
-                format: ViewTarget::DEPTH_FORMAT,
-                depth_write_enabled: Some(false),
-                depth_compare: Some(wgpu::CompareFunction::Always),
-                stencil: wgpu::StencilState::default(),
-                bias: wgpu::DepthBiasState::default(),
-            }))
+        let material_pipeline = MaterialPipeline::<M> {
+            device: device.device.clone(),
+            layout: pipeline_layout,
+            target_format,
+            pipeline_only: self.pipeline_only,
+            vertex,
+            fragment,
+            masked_fragment: OnceLock::new(),
+            fragment_source: fs_src,
+            shader_defs,
+            variants: Default::default(),
+            bind_group_layout: material_layout,
+            _marker: PhantomData,
         };
-        let opaque = |cull_mode| {
-            ViewPipelines::new(|samples| {
-                create_pipeline(PipelineVariant {
-                    label: "Material Pipeline",
-                    blend: M::blend_state(),
-                    depth_stencil: phase_depth(),
-                    samples,
-                    fragment: &fs_module,
-                    alpha_to_coverage: false,
-                    cull_mode,
-                })
-            })
-        };
-        let blended = |cull_mode| {
-            ViewPipelines::new(|samples| {
-                create_pipeline(PipelineVariant {
-                    label: "Blended Material Pipeline",
-                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                    depth_stencil: phase_depth().map(|depth_stencil| wgpu::DepthStencilState {
-                        depth_write_enabled: Some(false),
-                        ..depth_stencil
-                    }),
-                    samples,
-                    fragment: &fs_module,
-                    alpha_to_coverage: false,
-                    cull_mode,
-                })
-            })
-        };
-        let masked_module = (!self.pipeline_only && M::alpha_to_coverage()).then(|| {
-            let mut defs = shader_defs.clone();
-            defs.define(ALPHA_TO_COVERAGE);
-            create_shader_module(device, "Masked Material FS", fs_src, &defs)
-        });
-        let masked = |cull_mode| {
-            masked_module.as_ref().map(|fragment| {
-                create_pipeline(PipelineVariant {
-                    label: "Masked Material Pipeline",
-                    blend: M::blend_state(),
-                    depth_stencil: phase_depth(),
-                    samples: Msaa::Sample4.samples(),
-                    fragment,
-                    alpha_to_coverage: true,
-                    cull_mode,
-                })
-            })
-        };
-
-        let cull_mode = M::cull_mode();
-        let mut material_pipeline = MaterialPipeline::<M>::new(
-            opaque(cull_mode),
-            (!self.pipeline_only).then(|| blended(cull_mode)),
-            material_layout,
-        );
-        if let Some(masked_pipeline) = masked(cull_mode) {
-            material_pipeline = material_pipeline.with_masked_pipeline(masked_pipeline);
-        }
-        if let Some(culled) = cull_mode.filter(|_| !self.pipeline_only) {
-            material_pipeline =
-                material_pipeline.with_double_sided_pipelines(DoubleSidedPipelines {
-                    pipelines: opaque(None),
-                    masked: masked(None),
-                    blended_back: Some(blended(Some(opposite(culled)))),
-                });
+        if self.pipeline_only {
+            material_pipeline.pipeline(Msaa::Off.samples());
         }
         app.render_mut().insert_resource(material_pipeline);
         if !self.pipeline_only {

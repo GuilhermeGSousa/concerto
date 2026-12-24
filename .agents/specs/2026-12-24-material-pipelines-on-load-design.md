@@ -1,7 +1,7 @@
 # Building a material's pipelines when it loads
 
-Status: draft, not approved. No decision is open, but the GPU measurements are
-missing (see [Numbers](#numbers)) and can still change the design.
+Status: approved by the owner on 2026-12-24, before the GPU measurements were
+in (see [Numbers](#numbers)).
 
 Issue #434 says render pipelines are created on first use. They are not: all
 but one are built in each plugin's `finish`. What a game pays for instead is

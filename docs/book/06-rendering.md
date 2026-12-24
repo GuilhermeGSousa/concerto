@@ -207,6 +207,27 @@ cmd.spawn((Camera::default(), Msaa::Off, Transform::IDENTITY));
 - A pass of your own that draws into a view target needs a pipeline for each
   sample count; `ViewPipelines` builds and picks them.
 
+### When pipelines are built
+
+Building a GPU pipeline can take long enough to drop a frame. A material's
+pipelines are built in the frame its asset is prepared, whether or not a mesh
+draws with it, and only for what loaded materials use: their `alpha_mode`,
+their `double_sided` and the sample count of each camera. A second material of
+the same kind builds nothing.
+
+To keep that cost out of play, load one material of each kind behind the
+loading screen and hold its handle until its pipelines are built.
+
+- Pipelines are built for the cameras that exist, and for `Msaa::Sample4` when
+  there is none. A game that uses `Msaa::Off` keeps such a camera alive while
+  it loads.
+- Changing a camera's `Msaa` during play builds the pipelines of every loaded
+  material for the new count in that frame, unless they exist already.
+- A custom material whose shader doesn't match its bindings panics when the
+  first asset of that kind is prepared, not at startup.
+- The pipelines of the sky, post effects, particles, text and the UI are built
+  at startup, so turning an effect on builds none.
+
 ### Depth of field
 
 `DepthOfField` on a camera keeps what is at one distance sharp and softens what

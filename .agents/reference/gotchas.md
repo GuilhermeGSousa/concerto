@@ -162,6 +162,13 @@ fix the entry in the same commit as the change that made it false.
   one item each, or two for a double-sided one, its back and then its front at
   the same distance, and are sorted across material types by distance. The sort
   has to stay stable, or the two swap.
+- **Reading a pipeline variant builds it.** `MaterialPipeline`,
+  `CutoutPipelines` and `SidedPipelines` build a variant at its first read, so
+  nothing is ever drawn without one, and `build_material_pipelines<M>` reads
+  the variants of every prepared asset before `RenderSet::Queue`. A new
+  variant, or a pass that reads one for another reason, is added there too, or
+  it hitches at its first draw. It returns at once unless the prepared assets
+  or the cameras' sample counts changed.
 - **A material's shader returns linear scene light.** The tonemapping pass
   applies exposure and the curve; a shader that tonemaps is tonemapped twice.
   `MaterialPlugin::pipeline_only` is the exception: its pipeline targets the
@@ -544,7 +551,8 @@ fix the entry in the same commit as the change that made it false.
   `Startup`, in the ready step that publishes the content and opens the
   scene, or in a hidden step while it warms up becomes the open request's
   error. A panic while the shown `App` is stepped or takes a signal still
-  takes the editor down. Catching a panic from a
+  takes the editor down, which includes a material whose pipeline fails to
+  build, since its pipelines are built when it is prepared. Catching a panic from a
   schedule is safe only because `TaskPool::scope` re-raises a task's panic
   after every task it spawned has finished; the panicked system's dependants
   never run.

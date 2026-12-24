@@ -117,6 +117,10 @@ What you should see:
   `App::compile_render_schedules`, and `Startup` around the startup schedules
   of both worlds. In the editor these zones are on the `hosted-build` thread,
   which finishes each hosted `App`'s build off the editor's frame.
+- `build_material_pipelines` zones, one per material type, in the render
+  world: the pipelines a material needs are built there in the frame its asset
+  is prepared, not in `Plugin::finish`. In the editor that is a step of the
+  hosted `App`, on the editor's main thread.
 - `apply_deferred` zones at sync points, before `&mut World` systems and at
   the end of each schedule run — long gaps right before one mean the
   scheduler is stalled waiting on one straggler system.

@@ -753,10 +753,12 @@ steps, and drops. The crate has three parts:
   loaded or loading (a `Refused` one counts as settled), and `render_assets_settled` true, or until
   `WARM_UP_LIMIT`, 10 s after the join. A `WarmUpLimit` resource in the
   editor's world, when present, replaces `WARM_UP_LIMIT` for the edit and play
-  `App`s it starts.
+  `App`s it starts. The pipelines of the scene's materials are built in these
+  steps, on the editor's thread; those every `App` needs are built on the
+  `hosted-build` thread.
   Only then does it become the document's `HostedApp`; a panic in a hidden
   step is the build's failure, in the step `warming up`. A preview `App` skips
-  the warm-up. `finish_blocking` and `PendingApp::finish_now` finish on the
+  the warm-up, so its materials' pipelines are built once it is shown. `finish_blocking` and `PendingApp::finish_now` finish on the
   calling thread and skip it too.
   Finishing on the thread and the warm-up happen only when `register_editor`
   inserts `FinishBuildsOffThread`. Without it, as in tests that build the

@@ -212,7 +212,7 @@ impl OcclusionUniform {
 
 #[derive(Resource)]
 pub(crate) struct AmbientOcclusionPipelines {
-    prepass: SidedPipelines,
+    pub(crate) prepass: SidedPipelines,
     view_proj_layout: wgpu::BindGroupLayout,
     occlusion: wgpu::RenderPipeline,
     occlusion_layout: wgpu::BindGroupLayout,
@@ -309,17 +309,17 @@ impl AmbientOcclusionPipelines {
             bind_group_layouts: &[Some(&view_proj_layout), Some(skeleton_layout)],
             immediate_size: 0,
         });
-        let prepass = SidedPipelines::new(Some(wgpu::Face::Back), |cull_mode| {
-            DepthPassPipeline {
-                label: "Depth Prepass Pipeline",
-                kind: DepthPassKind::Prepass,
-                layout: &prepass_layout,
-                vertex: &prepass_module,
-                fragment: None,
-                cull_mode,
-            }
-            .build(device, capabilities)
+        let prepass = SidedPipelines::new(DepthPassPipeline {
+            device: device.clone(),
+            capabilities: *capabilities,
+            label: "Depth Prepass Pipeline",
+            kind: DepthPassKind::Prepass,
+            layout: prepass_layout,
+            vertex: prepass_module,
+            fragment: None,
+            cull_mode: Some(wgpu::Face::Back),
         });
+        prepass.get(false);
 
         let occlusion_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Ambient Occlusion Layout"),
