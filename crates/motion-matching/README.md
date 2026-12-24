@@ -1,7 +1,9 @@
 # concerto-motion-matching
 
 A character simulation that drives a physics body and predicts where it is
-going. It replaces `CharacterMovement` from `concerto-physics`.
+going. It replaces `CharacterMovement` from `concerto-physics`. A second
+simulation moves a character that has no body; see
+[Kinematic characters](#kinematic-characters).
 
 `MotionMatchingPlugin` is part of `DefaultPlugins`; the root crate re-exports
 the crate as `concerto::motion_matching`.
@@ -15,6 +17,14 @@ the crate as `concerto::motion_matching`.
   internal: no field or reflection reaches them. `interpolated_facing(alpha)` is
   the one read of that state: the facing `alpha` of the way from the last fixed
   step to the current one, the facing `apply_character_displacement` uses.
+- `KinematicSimulation`: the same springs for a character with no physics
+  body, such as a crowd character. It moves the entity's `Transform` itself;
+  see [Kinematic characters](#kinematic-characters).
+- `PredictedTrajectory`: the trajectory of a character that has no animation
+  graph to publish it to, held on the character as a
+  `MotionMatchingTrajectory`.
+
+`CharacterSimulation`'s fields:
 
 | Field | Meaning | Default |
 |---|---|---|
@@ -531,9 +541,12 @@ bone. `clips` is one clip per entry, as given to `bake`. It returns
   `update_simple_entities` and `propagate_global_transforms`: places each
   character by this frame's root motion, so its pose is evaluated where it moved
   to; see [Displacement](#displacement).
+- `move_kinematic_characters`, in `Update`: moves each entity with a
+  `KinematicSimulation`, turns it and predicts its path; see
+  [Kinematic characters](#kinematic-characters).
 
-An entity without a `BodyId` is skipped. The simulation holds no position: the
-body has it.
+`drive_body` and `publish_trajectory` skip an entity without a `BodyId`. A
+`CharacterSimulation` holds no position: the body has it.
 
 The prediction starts from the springs and the body's position and holds the
 current `DesiredMotion` constant, sampling the same springs `drive_body` steps,
@@ -561,6 +574,72 @@ fn walk(mut players: Query<&mut DesiredMotion, With<Player>>) {
 
 Capsule traces for collision-aware prediction, past samples and gamepad input
 are separate work. The simulation does not rotate the capsule.
+
+## Kinematic characters
+
+`KinematicSimulation` simulates a character with no physics body, such as one
+of a crowd. It steps the same springs as `CharacterSimulation` and moves the
+entity's `Transform` itself. It requires `DesiredMotion`, `Transform` and
+`PredictedTrajectory`, and it is a scene component, so it is placed and saved
+with a scene.
+
+| Field | Meaning | Default |
+|---|---|---|
+| `velocity_halflife`, `rotation_halflife` | as on `CharacterSimulation` | 0.27 s |
+| `sample_dt`, `sample_count` | trajectory sampling; must match whatever reads the trajectory | 1/3 s, 3 |
+
+`KinematicSimulation::new()` takes the defaults, and each field has a
+`with_<field>`. The springs are internal, as on `CharacterSimulation`. A new
+simulation is at rest and faces `Quat::IDENTITY`: the rotation the entity was
+spawned or placed with is not read. `restart(velocity, facing)` restarts the
+springs moving at `velocity`, without its vertical part, and facing `facing`.
+
+Each `Update`, `move_kinematic_characters` does this for every such entity,
+with the frame's delta and in this order:
+
+1. It moves the `Transform`'s translation along the ground by the distance the
+   velocity spring covers over the delta.
+2. It advances the velocity and facing springs toward `DesiredMotion`, with zero
+   vertical velocity, and sets the `Transform`'s rotation to the facing.
+3. It writes the predicted path to `PredictedTrajectory`, into the samples it
+   already holds.
+
+The height is whatever the `Transform` holds; nothing here changes it. On a
+frame with a delta of 0 nothing moves, and the trajectory is still written.
+
+`PredictedTrajectory` holds one `MotionMatchingTrajectory`, for a character
+with no animation graph, and so no blackboard, to publish it to. `translation`
+is the entity's position after the move, `rotation` its facing, and `samples`
+the prediction from there: the same springs sampled ahead with `DesiredMotion`
+held constant, so the character is at sample `i` after `sample_dt * (i + 1)`
+while that motion holds. Until the system first runs it is the default, with
+no samples. A game that steers its characters itself leaves
+`KinematicSimulation` out and writes `PredictedTrajectory` from its own code.
+
+There is no body, no collision and no fixed step: collisions and navigation
+are the game's, which writes a `DesiredMotion` that goes where the character
+may go. The `Transform` is read as a world placement, so the entity has no
+parent. The system is unmarked, so it runs in a game and not in an edit or
+preview `App`.
+
+A system that writes `DesiredMotion` in `Update` is ordered
+`.before(move_kinematic_characters)` for the character to follow it in the
+same frame. With no order between them the two run in registration order, and
+one registered after the plugin is followed a frame late.
+
+```rust
+let mut simulation = KinematicSimulation::new().with_velocity_halflife(0.15);
+simulation.restart(Vec3::ZERO, facing);
+commands.spawn((Wanderer, simulation, Transform::from_translation(position)));
+
+fn wander(mut crowd: Query<&mut DesiredMotion, With<Wanderer>>) {
+    for mut desired in crowd.iter_mut() {
+        desired.velocity = Vec3::new(0.0, 0.0, -1.4);
+    }
+}
+
+app.add_system(Update, wander.before(move_kinematic_characters));
+```
 
 ## Playing a database
 

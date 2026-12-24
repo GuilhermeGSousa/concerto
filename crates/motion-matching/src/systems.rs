@@ -15,7 +15,7 @@ use crate::{
         yaw_of, CharacterDisplacement, CharacterLink, DataFactor, Placement, Synchronization,
     },
     node::MotionMatchingTrajectory,
-    simulation::{CharacterSimulation, DesiredMotion},
+    simulation::{CharacterSimulation, DesiredMotion, KinematicSimulation, PredictedTrajectory},
 };
 
 /// Advances the springs one fixed step towards the desired motion and sets the body's horizontal velocity.
@@ -29,7 +29,7 @@ pub fn drive_body(
 ) {
     let dt = Time::fixed_delta_time().as_secs_f32();
     for (mut simulation, desired, body_id) in query.iter_mut() {
-        simulation.previous_facing = simulation.facing.value;
+        simulation.previous_facing = simulation.springs.facing.value;
         let velocity = simulation.advance(desired, dt);
         let pull = std::mem::take(&mut simulation.pull) / (2.0 * dt);
         let limit = velocity.length().max(simulation.max_pull_speed);
@@ -62,7 +62,7 @@ pub fn publish_trajectory(
             MotionMatchingTrajectory::key(),
             MotionMatchingTrajectory {
                 translation,
-                rotation: simulation.facing.value,
+                rotation: simulation.springs.facing.value,
                 samples: simulation.predict(translation, desired),
             },
         );
@@ -87,7 +87,7 @@ pub fn restart_released_simulation(
     ) else {
         return;
     };
-    let facing = simulation.facing.value;
+    let facing = simulation.springs.facing.value;
     simulation.restart(carried.velocity.with_y(0.0), facing);
 }
 
@@ -201,8 +201,31 @@ pub fn apply_character_displacement(
         if matches!(method, CharacterDisplacement::Synchronization(_)) {
             let turn = yaw_of(displaced.character.rotation) * yaw_of(rotation).inverse();
             simulation.previous_facing = (turn * simulation.previous_facing).normalize();
-            simulation.facing.value = (turn * simulation.facing.value).normalize();
+            simulation.springs.facing.value = (turn * simulation.springs.facing.value).normalize();
         }
+    }
+}
+
+/// Moves each character with a [`KinematicSimulation`] by its springs and predicts the path ahead of it.
+///
+/// With the frame's delta and in this order: the [`Transform`] moves along the ground by the
+/// distance the velocity spring covers over the delta; both springs advance towards the
+/// [`DesiredMotion`]; the [`Transform`]'s rotation becomes the facing; and the
+/// [`PredictedTrajectory`] is rewritten from there, in the samples it already holds. While the
+/// desired motion is held, the character reaches each predicted sample when that sample's time
+/// comes. A delta of 0 moves nothing and still writes the trajectory.
+pub fn move_kinematic_characters(
+    time: Res<Time>,
+    mut characters: Query<(
+        &mut KinematicSimulation,
+        &DesiredMotion,
+        &mut Transform,
+        &mut PredictedTrajectory,
+    )>,
+) {
+    let dt = time.delta().as_secs_f32();
+    for (mut simulation, desired, mut transform, mut predicted) in characters.iter_mut() {
+        simulation.step(desired, dt, &mut transform, &mut predicted.trajectory);
     }
 }
 
@@ -242,7 +265,7 @@ mod tests {
     use concerto_physics::plugin::PhysicsPlugin;
     use concerto_physics::rigid_body::{AllowedDofs, MotionType, RigidBody};
     use concerto_physics::step_simulation;
-    use concerto_reflect::Reflect;
+    use concerto_reflect::{Reflect, ReflectedValue};
     use glam::{Affine3A, Mat4, Quat, Vec3};
     use uuid::Uuid;
 
@@ -333,8 +356,8 @@ mod tests {
     #[test]
     fn publish_trajectory_writes_the_capsules_path_to_the_skeletons_player() {
         let mut simulation = CharacterSimulation::default();
-        simulation.velocity.value = Vec3::new(1.0, 0.0, 2.0);
-        simulation.facing.value = Quat::from_rotation_y(0.5);
+        simulation.springs.velocity.value = Vec3::new(1.0, 0.0, 2.0);
+        simulation.springs.facing.value = Quat::from_rotation_y(0.5);
         let desired = DesiredMotion {
             velocity: Vec3::new(3.0, 0.0, 4.0),
             rotation: Quat::from_rotation_y(1.0),
@@ -382,8 +405,8 @@ mod tests {
             previous_facing: Quat::from_rotation_y(previous_yaw),
             ..CharacterSimulation::default()
         };
-        simulation.facing.value = Quat::from_rotation_y(yaw);
-        simulation.facing.velocity = Vec3::new(0.0, 0.7, 0.0);
+        simulation.springs.facing.value = Quat::from_rotation_y(yaw);
+        simulation.springs.facing.velocity = Vec3::new(0.0, 0.7, 0.0);
         world.spawn((simulation, Transform::IDENTITY))
     }
 
@@ -653,7 +676,7 @@ mod tests {
         assert_yaw(rotation_of(&world, carried_limp), 0.7);
         assert_near(position_of(&world, carried_limp), Vec3::ZERO);
         assert_yaw(
-            simulation_of(&world, released).facing.value,
+            simulation_of(&world, released).springs.facing.value,
             0.7 + 0.2 * frames as f32,
         );
     }
@@ -672,8 +695,8 @@ mod tests {
 
         let simulation = simulation_of(&world, capsule);
         assert_yaw(simulation.previous_facing, 1.0);
-        assert_yaw(simulation.facing.value, 1.4);
-        assert_eq!(simulation.facing.velocity, Vec3::new(0.0, 0.7, 0.0));
+        assert_yaw(simulation.springs.facing.value, 1.4);
+        assert_eq!(simulation.springs.facing.velocity, Vec3::new(0.0, 0.7, 0.0));
     }
 
     #[derive(Default, Reflect)]
@@ -739,7 +762,10 @@ mod tests {
     }
 
     fn app_with_every_plugin() -> App {
-        let mut app = App::new();
+        with_every_plugin(App::new())
+    }
+
+    fn with_every_plugin(mut app: App) -> App {
         app.register_plugin(MainSchedulePlugin)
             .register_plugin(TimePlugin)
             .register_plugin(AssetManagerPlugin)
@@ -946,6 +972,138 @@ mod tests {
             .unwrap()
             .translation();
         assert_near(global, Vec3::new(0.5, 1.0, 0.0));
+    }
+
+    fn step(app: &mut App, delta: Duration) {
+        app.get_resource_mut::<Time>()
+            .unwrap()
+            .set_frame_delta(Some(delta));
+        app.update();
+    }
+
+    fn predicted(app: &App, entity: Entity) -> MotionMatchingTrajectory {
+        app.main()
+            .world()
+            .get_component_for_entity::<PredictedTrajectory>(entity)
+            .unwrap()
+            .trajectory
+            .clone()
+    }
+
+    #[test]
+    fn a_kinematic_character_walks_the_trajectory_it_predicted_and_stays_where_it_was_placed_while_edited(
+    ) {
+        const STEPS_PER_SAMPLE: u32 = 20;
+        const COVERED_IN_A_HALFLIFE: f32 = 0.4034;
+        const NEAR: f32 = 1.0e-3;
+        let faces = |facing: Quat, expected: Quat| {
+            facing.abs_diff_eq(expected, NEAR) || facing.abs_diff_eq(-expected, NEAR)
+        };
+        let start = Vec3::new(4.0, 1.5, -1.0);
+        let placed = Transform::from_translation_rotation(start, Quat::from_rotation_y(1.0));
+        let moving = Vec3::new(-1.0, 4.0, 0.5);
+        let desired = DesiredMotion {
+            velocity: Vec3::new(3.0, 7.0, -2.0),
+            rotation: Quat::from_rotation_y(2.0),
+        };
+        let sample_dt = 0.25;
+        let tuned = KinematicSimulation::new()
+            .with_velocity_halflife(sample_dt)
+            .with_rotation_halflife(2.0 * sample_dt)
+            .with_sample_dt(sample_dt)
+            .with_sample_count(4);
+        let frame = Duration::from_secs_f32(sample_dt / STEPS_PER_SAMPLE as f32);
+
+        let mut restarted = tuned.clone();
+        restarted.restart(moving, Quat::from_rotation_y(-0.5));
+        let mut app = with_every_plugin(App::new());
+        let character = app
+            .main_mut()
+            .world_mut()
+            .spawn((restarted, desired, placed.clone()));
+
+        step(&mut app, Duration::ZERO);
+
+        let world = app.main().world();
+        assert_eq!(position_of(world, character), start);
+        let turned = rotation_of(world, character);
+        assert!(
+            faces(turned, Quat::from_rotation_y(-0.5)),
+            "a still frame faces {turned:?}"
+        );
+        let still = predicted(&app, character);
+        assert_eq!(still.samples.len(), 4);
+        let velocity = moving
+            .lerp(desired.velocity, COVERED_IN_A_HALFLIFE)
+            .with_y(0.0);
+        assert!(
+            still.samples[0].velocity.distance(velocity) < NEAR,
+            "a velocity halflife ahead: {:?}",
+            still.samples[0].velocity
+        );
+        let yaw = -0.5 + 2.5 * COVERED_IN_A_HALFLIFE;
+        assert!(
+            faces(still.samples[1].rotation, Quat::from_rotation_y(yaw)),
+            "a rotation halflife ahead: {:?}",
+            still.samples[1].rotation
+        );
+
+        step(&mut app, frame);
+        let first = predicted(&app, character);
+
+        for (index, sample) in first.samples.iter().enumerate() {
+            for _ in 0..STEPS_PER_SAMPLE {
+                step(&mut app, frame);
+            }
+            let world = app.main().world();
+            let position = position_of(world, character);
+            let rotation = rotation_of(world, character);
+            assert!(
+                position.distance(sample.position) < NEAR,
+                "sample {index}: at {position:?}, predicted {:?}",
+                sample.position
+            );
+            assert_eq!(position.y, start.y);
+            assert!(
+                faces(rotation, sample.rotation),
+                "sample {index}: faces {rotation:?}, predicted {:?}",
+                sample.rotation
+            );
+            let now = predicted(&app, character);
+            assert_eq!(now.translation, position);
+            assert_eq!(now.rotation, rotation);
+            for (ahead, later) in now.samples.iter().zip(&first.samples[index + 1..]) {
+                assert!(
+                    ahead.velocity.distance(later.velocity) < NEAR,
+                    "from sample {index}: {:?} vs {:?}",
+                    ahead.velocity,
+                    later.velocity
+                );
+            }
+        }
+
+        let stored = ReflectedValue::encode(&tuned).unwrap();
+        for editing in [App::for_editing(), App::for_previewing()] {
+            let mut app = with_every_plugin(editing);
+            let world = app.main_mut().world_mut();
+            let character = world.spawn(placed.clone());
+            assert!(world.apply_scene_component(
+                "KinematicSimulation",
+                &stored,
+                character,
+                &[character]
+            ));
+            assert_eq!(
+                world.get_component_for_entity::<KinematicSimulation>(character),
+                Some(&tuned)
+            );
+
+            step(&mut app, frame);
+
+            let world = app.main().world();
+            assert_eq!(position_of(world, character), start);
+            assert_eq!(rotation_of(world, character), placed.rotation);
+        }
     }
 
     const WALL_X: f32 = 2.0;

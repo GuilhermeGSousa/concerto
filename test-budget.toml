@@ -19,7 +19,7 @@
 "crates/lmm" = 4
 "crates/mcp" = 10
 "crates/mesh" = 10
-"crates/motion-matching" = 69
+"crates/motion-matching" = 70
 "crates/motion-matching-editor" = 12
 "crates/motion-matching-gizmos" = 1
 "crates/name" = 3
