@@ -53,6 +53,9 @@ pub struct GltfImporter;
 #[serde(deny_unknown_fields)]
 #[reflect(Default)]
 pub struct GltfSettings {
+    /// Which sides of the source's materials are drawn.
+    #[serde(default, skip_serializing_if = "MaterialSides::is_from_file")]
+    pub sides: MaterialSides,
     /// Per emitted clip name, the clip times in seconds of each named event.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[reflect(skip)]
@@ -61,6 +64,32 @@ pub struct GltfSettings {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[reflect(skip)]
     pub additive: BTreeMap<String, AdditiveSetting>,
+}
+
+/// Which sides of a glTF source's materials are drawn.
+#[derive(Reflect, Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MaterialSides {
+    /// What each material's `doubleSided` says.
+    #[default]
+    FromFile,
+    /// Both sides, for every material.
+    Double,
+    /// The front only, for every material.
+    Single,
+}
+
+impl MaterialSides {
+    fn is_from_file(&self) -> bool {
+        *self == Self::FromFile
+    }
+
+    fn double_sided(self, in_file: bool) -> bool {
+        match self {
+            Self::FromFile => in_file,
+            Self::Double => true,
+            Self::Single => false,
+        }
+    }
 }
 
 /// One emitted primitive of a glTF mesh: the sub-asset indices of its imported
@@ -133,14 +162,14 @@ impl Importer for GltfImporter {
         let SourceMaterials {
             needed_textures,
             materials,
-        } = SourceMaterials::read(&document, ctx);
+        } = SourceMaterials::read(&document, settings.sides, ctx);
         source.emit_textures(&needed_textures, ctx)?;
 
         for (index, material) in materials.iter().enumerate() {
             ctx.emit(&format!("material/{index}"), material)?;
         }
 
-        let mesh_prims = source.emit_meshes(materials.len(), ctx)?;
+        let mesh_prims = source.emit_meshes(materials.len(), settings.sides, ctx)?;
 
         let hierarchy = NodeHierarchy::of(&document);
         let EmittedSkins { skins, roots } = source.emit_skeletons(&hierarchy, ctx)?;
@@ -230,6 +259,7 @@ impl GltfSource<'_> {
     fn emit_meshes(
         &self,
         default_material_index: usize,
+        sides: MaterialSides,
         ctx: &mut ImportContext,
     ) -> Result<Vec<Vec<PrimRef>>, ImportError> {
         // Primitives with no material index share one default `StandardMaterial`
@@ -263,7 +293,7 @@ impl GltfSource<'_> {
         if default_material_used {
             ctx.emit(
                 &format!("material/{default_material_index}"),
-                &StandardMaterial::default(),
+                &StandardMaterial::default().with_double_sided(sides.double_sided(false)),
             )?;
         }
         Ok(mesh_prims)
@@ -494,7 +524,7 @@ struct SourceMaterials {
 }
 
 impl SourceMaterials {
-    fn read(document: &gltf::Document, ctx: &ImportContext) -> Self {
+    fn read(document: &gltf::Document, sides: MaterialSides, ctx: &ImportContext) -> Self {
         // Color textures (base color, emissive) are sRGB-encoded while data
         // textures (normal, metallic-roughness, occlusion) are linear. An
         // image can be referenced in both roles, so texture sub-assets are
@@ -516,7 +546,10 @@ impl SourceMaterials {
                 };
 
             for gltf_material in document.materials() {
-                materials.push(standard_material(&gltf_material, &mut texture_ref));
+                materials.push(
+                    standard_material(&gltf_material, &mut texture_ref)
+                        .with_double_sided(sides.double_sided(gltf_material.double_sided())),
+                );
             }
         }
         Self {
