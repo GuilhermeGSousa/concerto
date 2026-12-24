@@ -11,13 +11,10 @@ use concerto_ecs::{
     resource::{Res, ResMut, Resource},
     Entity, IntoSystemConfig, With,
 };
-use concerto_foundation::{assets::AssetId, transform::GlobalTransformRaw};
-use concerto_mesh::Vertex;
 use concerto_reflect::{Reflect, ReflectDefault};
 use glam::{Mat4, UVec2, Vec3};
 
 use crate::{
-    assets::vertex::VertexBufferLayout,
     batching::{BatchedInstanceBuffers, BinCandidate, ViewBatches},
     capabilities::RenderCapabilities,
     components::{
@@ -27,7 +24,10 @@ use crate::{
         shadows::RenderShadowCasterViewProj,
         skeleton::{RenderSkeletonComponent, SkinUniforms},
     },
-    depth_pass::{DepthPassKind, DepthPassLayout, DepthPassView, DepthPassViews},
+    depth_pass::{
+        depth_pass_vertex_module, DepthBinKey, DepthPassKind, DepthPassLayout, DepthPassPipeline,
+        DepthPassView, DepthPassViews, SidedPipelines,
+    },
     device::RenderDevice,
     frustum::Frustum,
     layouts::{CameraLayout, SkeletonLayout},
@@ -212,7 +212,7 @@ impl OcclusionUniform {
 
 #[derive(Resource)]
 pub(crate) struct AmbientOcclusionPipelines {
-    prepass: wgpu::RenderPipeline,
+    prepass: SidedPipelines,
     view_proj_layout: wgpu::BindGroupLayout,
     occlusion: wgpu::RenderPipeline,
     occlusion_layout: wgpu::BindGroupLayout,
@@ -303,44 +303,22 @@ impl AmbientOcclusionPipelines {
         depth_pass_layout: &DepthPassLayout,
     ) -> Self {
         let view_proj_layout = depth_pass_layout.0.clone();
-        let prepass_module = create_shader_module(
-            device,
-            "Depth Prepass",
-            include_str!("shaders/shadow.wgsl"),
-            &capabilities.shader_defs(),
-        );
+        let prepass_module = depth_pass_vertex_module(device, capabilities, false);
         let prepass_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Depth Prepass Pipeline Layout"),
             bind_group_layouts: &[Some(&view_proj_layout), Some(skeleton_layout)],
             immediate_size: 0,
         });
-        let prepass = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("Depth Prepass Pipeline"),
-            layout: Some(&prepass_layout),
-            vertex: wgpu::VertexState {
-                module: &prepass_module,
-                entry_point: Some("vs_main"),
-                buffers: &[
-                    Some(Vertex::describe()),
-                    Some(GlobalTransformRaw::describe()),
-                ],
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-            },
-            fragment: None,
-            primitive: wgpu::PrimitiveState {
-                cull_mode: Some(wgpu::Face::Back),
-                ..Default::default()
-            },
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: ViewTarget::DEPTH_FORMAT,
-                depth_write_enabled: Some(true),
-                depth_compare: Some(wgpu::CompareFunction::Less),
-                stencil: wgpu::StencilState::default(),
-                bias: wgpu::DepthBiasState::default(),
-            }),
-            multisample: wgpu::MultisampleState::default(),
-            multiview_mask: None,
-            cache: None,
+        let prepass = SidedPipelines::new(Some(wgpu::Face::Back), |cull_mode| {
+            DepthPassPipeline {
+                label: "Depth Prepass Pipeline",
+                kind: DepthPassKind::Prepass,
+                layout: &prepass_layout,
+                vertex: &prepass_module,
+                fragment: None,
+                cull_mode,
+            }
+            .build(device, capabilities)
         });
 
         let occlusion_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -390,7 +368,7 @@ struct AmbientOcclusionView {
     uniform: wgpu::Buffer,
     occlusion_bind_group: wgpu::BindGroup,
     blur_bind_group: wgpu::BindGroup,
-    batches: ViewBatches<AssetId>,
+    batches: ViewBatches<DepthBinKey>,
 }
 
 fn target_view(
@@ -560,7 +538,7 @@ pub(crate) fn queue_ambient_occlusion_meshes(
                     return None;
                 }
                 Some(BinCandidate {
-                    key: instance.mesh_asset_id,
+                    key: DepthBinKey::of(instance),
                     instance,
                     skeleton_offset: skeleton.map(|skeleton| skeleton.offset),
                 })
@@ -653,18 +631,9 @@ pub(crate) fn render_ambient_occlusion_depth(
         if view.batches.bins.batches.is_empty() {
             continue;
         }
-        pass.set_pipeline(&pipelines.prepass);
         pass.set_bind_group(0, view.view_proj.bind_group(), &[]);
-        pass.set_vertex_buffer(1, view.batches.instances.buffer().slice(..));
-        for batch in &view.batches.bins.batches {
-            let Some(mesh) = render_meshes.get(&batch.key) else {
-                continue;
-            };
-            pass.set_bind_group(1, skins.bind_group(), &[batch.skeleton_offset]);
-            pass.set_vertex_buffer(0, mesh.vertices.slice(..));
-            pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(0..mesh.index_count, 0, batch.instances.clone());
-        }
+        view.batches
+            .draw(&mut pass, &pipelines.prepass, &render_meshes, &skins);
     }
 }
 

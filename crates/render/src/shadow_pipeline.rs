@@ -1,31 +1,25 @@
 use concerto_app::{schedule_groups::Render, Plugin};
 use concerto_ecs::{IntoSystemConfig, Resource};
-use concerto_foundation::transform::GlobalTransformRaw;
-use concerto_mesh::Vertex;
-use wgpu::{
-    DepthBiasState, DepthStencilState, MultisampleState, PipelineCompilationOptions,
-    PipelineLayoutDescriptor, PrimitiveState, RenderPipelineDescriptor, StencilState,
-    TextureFormat,
-};
+use wgpu::PipelineLayoutDescriptor;
 
 use crate::{
-    assets::vertex::VertexBufferLayout,
     batching::clear_draw_stats,
     capabilities::RenderCapabilities,
     components::shadows::{
         collect_shadow_depth_views, queue_shadow_meshes, render_shadow_maps, resize_shadow_maps,
         update_shadow_view_proj, RenderShadowCasterViewProjs, ShadowViewBatches,
     },
-    depth_pass::DepthPassLayout,
+    depth_pass::{
+        depth_pass_vertex_module, DepthPassKind, DepthPassLayout, DepthPassPipeline, SidedPipelines,
+    },
     device::RenderDevice,
     layouts::SkeletonLayout,
     sets::RenderSet,
-    shader::create_shader_module,
 };
 
 #[derive(Resource)]
 pub(crate) struct ShadowPipeline {
-    pub(crate) pipeline: wgpu::RenderPipeline,
+    pub(crate) pipelines: SidedPipelines,
     pub(crate) bind_group_layout: wgpu::BindGroupLayout,
 }
 
@@ -67,12 +61,7 @@ impl Plugin for ShadowPipelinePlugin {
             .get_resource::<RenderCapabilities>()
             .expect("RenderCapabilities not found: make sure the RenderPlugin is registered.");
 
-        let vs_module = create_shader_module(
-            device,
-            "Shadows VS",
-            include_str!("shaders/shadow.wgsl"),
-            &capabilities.shader_defs(),
-        );
+        let vs_module = depth_pass_vertex_module(device, capabilities, false);
 
         let light_view_bind_group_layout = app
             .render()
@@ -92,54 +81,20 @@ impl Plugin for ShadowPipelinePlugin {
             immediate_size: 0,
         });
 
-        let pipeline = device.create_render_pipeline(&RenderPipelineDescriptor {
-            label: Some("Shadow Pipeline"),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &vs_module,
-                entry_point: Some("vs_main"),
-                buffers: &[
-                    Some(Vertex::describe()),
-                    Some(GlobalTransformRaw::describe()),
-                ],
-                compilation_options: PipelineCompilationOptions::default(),
-            },
-            fragment: None,
-            primitive: PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleList,
-                strip_index_format: None,
-                front_face: wgpu::FrontFace::Ccw,
-                cull_mode: Some(wgpu::Face::Back),
-                unclipped_depth: false,
-                polygon_mode: wgpu::PolygonMode::Fill,
-                conservative: false,
-            },
-            depth_stencil: Some(DepthStencilState {
-                format: TextureFormat::Depth32Float,
-                depth_write_enabled: Some(true),
-                depth_compare: Some(wgpu::CompareFunction::Less),
-                stencil: StencilState::default(),
-                bias: DepthBiasState {
-                    constant: 0,
-                    slope_scale: 1.0,
-                    clamp: if capabilities.depth_bias_clamp {
-                        100.0
-                    } else {
-                        0.0
-                    },
-                },
-            }),
-            multisample: MultisampleState {
-                count: 1,
-                mask: !0,
-                alpha_to_coverage_enabled: false,
-            },
-            multiview_mask: None,
-            cache: None,
+        let pipelines = SidedPipelines::new(Some(wgpu::Face::Back), |cull_mode| {
+            DepthPassPipeline {
+                label: "Shadow Pipeline",
+                kind: DepthPassKind::Shadow,
+                layout: &pipeline_layout,
+                vertex: &vs_module,
+                fragment: None,
+                cull_mode,
+            }
+            .build(device, capabilities)
         });
 
         app.render_mut().insert_resource(ShadowPipeline {
-            pipeline,
+            pipelines,
             bind_group_layout: light_view_bind_group_layout,
         });
         app.render_mut()

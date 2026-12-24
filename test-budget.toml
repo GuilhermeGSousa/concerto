@@ -35,7 +35,7 @@
 "crates/ragdoll" = 20
 "crates/ragdoll-editor" = 3
 "crates/reflect" = 17
-"crates/render" = 92
+"crates/render" = 93
 "crates/render/macros" = 1
 "crates/scene" = 11
 "crates/skybox" = 5

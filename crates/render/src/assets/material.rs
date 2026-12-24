@@ -128,6 +128,7 @@ impl From<&AlphaMode> for AlphaMode {
     fragment_shader = include_str!("../shaders/shader.wgsl"),
     cutout_shader = include_str!("../shaders/standard_cutout.wgsl"),
     alpha_to_coverage = true,
+    double_sided = StandardMaterial::double_sided,
     lighting = true,
     skeleton = true,
 )]
@@ -346,6 +347,28 @@ impl StandardMaterial {
         AlphaMode::from(&self.uniform)
     }
 
+    /// Sets whether both sides of the surface are drawn, lit and cast shadows. Defaults to
+    /// `false`, which draws only the side whose triangles wind counter-clockwise.
+    ///
+    /// Use it for thin sheets, such as leaves, cloth and paper. A closed mesh does not need it
+    /// and is cheaper without.
+    pub fn set_double_sided(&mut self, double_sided: bool) {
+        self.uniform
+            .flags
+            .set(MaterialFlags::DOUBLE_SIDED, double_sided);
+    }
+
+    /// Returns the material drawn from both sides or not; see [`Self::set_double_sided`].
+    pub fn with_double_sided(mut self, double_sided: bool) -> Self {
+        self.set_double_sided(double_sided);
+        self
+    }
+
+    /// Returns whether both sides of the surface are drawn.
+    pub fn double_sided(&self) -> bool {
+        self.uniform.flags.contains(MaterialFlags::DOUBLE_SIDED)
+    }
+
     /// Scale UV coordinates for all texture samples.  Defaults to `[1.0, 1.0]`
     /// (no scaling).  Values greater than 1 tile the texture more densely.
     pub fn set_uv_scale(&mut self, scale: [f32; 2]) {
@@ -410,8 +433,8 @@ impl LoadableAsset for StandardMaterial {
     }
 }
 
-/// The bits of [`StandardMaterial`]'s uniform that say which textures it has and how it treats
-/// alpha; the shader reads them.
+/// The bits of [`StandardMaterial`]'s uniform that say which textures it has, how it treats
+/// alpha and which sides it draws; the shader reads them.
 #[repr(transparent)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable, serde::Serialize, serde::Deserialize)]
 pub struct MaterialFlags(u32);
@@ -432,6 +455,8 @@ bitflags! {
         const ALPHA_CUTOUT = 1 << 5;
         /// The alpha mode is [`AlphaMode::Blend`].
         const ALPHA_BLEND = 1 << 6;
+        /// Both sides are drawn, and the back is lit with the normal turned around.
+        const DOUBLE_SIDED = 1 << 7;
     }
 }
 
@@ -664,6 +689,14 @@ pub trait Material: AsBindGroup + LoadableAsset + Send + Sync + 'static {
     /// How this asset's alpha is treated. `Blend` draws it in the transparent pass. Defaults to `Opaque`.
     fn alpha_mode(&self) -> AlphaMode {
         AlphaMode::Opaque
+    }
+
+    /// Whether this asset is drawn, and casts shadows, from both sides, whatever
+    /// [`Self::cull_mode`] says. Defaults to `false`.
+    ///
+    /// The material's own fragment shader has to light the back.
+    fn double_sided(&self) -> bool {
+        false
     }
 
     /// Adds shader defs on top of the platform defs. Defaults to none.

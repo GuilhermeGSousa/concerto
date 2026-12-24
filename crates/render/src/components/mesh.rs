@@ -40,6 +40,7 @@ bitflags! {
         const SHADOW_CASTER = 1 << 2;
         const BLENDED = 1 << 3;
         const CUTOUT = 1 << 4;
+        const DOUBLE_SIDED = 1 << 5;
     }
 }
 
