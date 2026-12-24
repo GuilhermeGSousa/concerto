@@ -122,14 +122,20 @@ cd ../tech-demo
 cargo run -p tech-demo-editor -- --mcp --project <scratch copy of the tech demo>
 ```
 
-`.mcp.json` at the repository root registers it as the `concerto` server, built
-from the tech demo checked out beside this repository in `../tech-demo`, so an
-agent working in the repository can start its own editor. That entry opens the
-game's own project; an agent that will change anything opens a scratch copy
-with `open_project` first. The entry runs `cargo run`, which compiles the editor
-before it starts and can outlast an MCP client's connect timeout, so build it
-first with
-`cargo build --manifest-path ../tech-demo/Cargo.toml -p tech-demo-editor`.
+A game made with `cargo concerto` has a `.mcp.json` that registers its editor
+as the `concerto` server, so a Claude Code session started in the game's
+directory can start that editor; see the project tool's
+[README](../project/README.md#editor). The engine's own `.mcp.json` names no
+game: it runs the `editor/` crate of the game directory in `CONCERTO_GAME`,
+which a session in this repository is started with, such as
+`CONCERTO_GAME=../tech-demo claude`. A relative path is read from this
+repository's root. Without the variable Claude Code cannot start the server.
+Either entry opens the game's own project; an agent that will change anything
+opens a scratch copy with `open_project` first, unless it is authoring a level
+with the `level-authoring` skill, which works in the game's own project on a
+branch. The entry runs `cargo run`, which compiles the editor before it starts
+and can outlast an MCP client's connect timeout, so build it first with
+`cargo build --manifest-path $CONCERTO_GAME/editor/Cargo.toml`.
 
 The editor draws into a 1600×900 picture unless `--mcp-size <width>x<height>`
 names another size. `--decorated` is ignored there, and `--mcp-size` without
@@ -182,7 +188,12 @@ own file name and kind alone, or when `parts_of` names the import's scene by
 address or id, which lists that import's parts and nothing else. A part stored
 inside the import's scene file shows `<file>#<name>` where a loose asset shows
 its address, such as `content/props/crate/scene.gasset#mesh/0`; `open_asset`
-and `place_asset` take that text as they take an address. `scene_tree` shows the edited scene, or while a game
+and `place_asset` take that text as they take an address. The engine's
+built-in meshes are in no file, so each is listed by its name where an address
+would be, after the project's assets and marked `· built in`, as
+`engine/cube · Mesh · <id> · built in`: when `kind` is `Mesh`, or when `query`
+matches the name or the kind, and never under `folder` or `parts_of`. The id
+is what a mesh field takes; no tool takes the name. `scene_tree` shows the edited scene, or while a game
 plays its top-level entities as the hierarchy does, one `id name [components]`
 line per entity, indented, from `root` if given, `depth` levels deep (3) and at
 most `limit` entities (200); a cut subtree or a cut list ends with the call that
@@ -209,10 +220,29 @@ addressed by its index. Ids are scene entities written as
 viewport draws, the edited scene or the game while it plays, followed by the
 camera's pose while editing; with `editor`, the whole editor, panels included,
 at its window size. A picture longer than `max_edge` pixels (1024) on either
-side is scaled down to it, keeping its shape; a smaller one keeps its size. It
+side is scaled down to it, keeping its shape; a smaller one keeps its size.
+With `path` the PNG is written to that file instead, a relative path from the
+editor's working directory, and the answer is one line with no picture,
+`wrote <path> · <width> × <height>`; a path whose folder does not exist, or
+that cannot be written, answers `invalid_arguments` and writes nothing. It
 is the last frame drawn: the viewport's picture changes only when the edit
-`App` steps. `scene_tree`, `find_entities`, `inspect` of an entity and
-`screenshot`'s viewport need an open scene. These six look.
+`App` steps. `measure` answers the world-space bounds of `entity` and
+everything under it, in metres, as
+`size 4.00 × 3.00 × 0.30 m · centre [2.00, 1.50, 0.00] · bottom centre [2.00, 0.00, 0.00]`;
+without `entity`, of everything under the scene's root, which leaves out the
+editor's own grid, or while a game plays of every entity of the game. The bounds are the boxes of the meshes there, each under its entity's
+transform, merged into one box on the world's axes, so a shape that is turned
+measures larger than its own size: a ramp reads its run by its rise, not its
+slab. An entity has its box only once its mesh has loaded and a frame has run.
+While a mesh there has none, the answer is `busy`, not a size that leaves the
+mesh out: it counts the meshes without a box, names the first one's entity by
+id and name, and says to try again after a call that runs a frame. A
+`MeshComponent` whose handle is not set, or names a mesh that is neither
+loaded nor loading, as one that failed to load is, never gets a box, so it
+answers `mesh_not_loaded` instead, naming the entity and saying to set the
+handle or remove the component or the entity. With no mesh there at all it
+answers `nothing_to_measure`. `scene_tree`, `find_entities`, `inspect` of an entity,
+`measure` and `screenshot`'s viewport need an open scene. These seven look.
 
 `open_project` opens `path` and answers once the catalogue is read; the
 project's default or first scene then opens, as it does when the editor opens
@@ -271,13 +301,30 @@ the scene root while editing, and every top-level entity while a game plays,
 never the editor's grid, camera or gizmos. `set_camera`
 places the camera at `position`, `[x, y, z]`, facing the point `look_at`, or
 turned by `yaw` and `pitch` given together: radians, where yaw 0 faces -Z and a
-positive yaw turns left, and pitch is up from level, kept within ±1.55. Giving
-both forms, neither, a `look_at` at the position, or a number that is not
-finite in an `f32` (beyond about ±3.4e38) answers `invalid_arguments`. `frame` and `set_camera` answer the camera's pose, its
-position, yaw, pitch and the direction it looks along, once the edit `App` has
+positive yaw turns left, and pitch is up from level, kept within ±1.55. `fovy`
+sets the lens, the vertical field of view in radians, from 0.01 to 3; without
+it the lens stays as it is, and `frame` puts the default, 0.785, back. Giving
+both forms, neither, a `look_at` at the position, a `fovy` outside its range, or a number that is not
+finite in an `f32` (beyond about ±3.4e38) answers `invalid_arguments`.
+`plan_view` puts the camera above `entity` and everything under it, or above
+everything under the scene's root without one, so the viewport reads as a
+plan: looking down with yaw 0 at the pitch limit, 1.2° off vertical, through a
+10° lens (0.175), from the distance at which what it measures fills the
+picture less a 10% margin, with the camera's far plane raised to reach it, as
+`frame` raises it. It measures as `measure` does, and answers `busy`,
+`mesh_not_loaded` or `nothing_to_measure` as `measure` does, leaving the
+camera where it was. Its answer is the pose and, on a second line,
+`1 px = 0.0340 m · up is -Z · right is +X`: what one pixel covers in the
+viewport's picture at full size, the size on `status`'s `viewport:` line, at
+the height of the middle of what was measured, to three significant figures
+and at least three decimals. The lens is long, not
+parallel, so what is nearer the camera draws a little larger, and a
+`screenshot` scaled down by `max_edge` scales the pixel with it. `frame` puts
+the default lens back. `frame`, `set_camera` and `plan_view` answer the camera's pose, its
+position, yaw, pitch, lens and the direction it looks along, once the edit `App` has
 stepped and the camera shows it; the edit `App` steps only while the viewport
-shows the scene. While a game plays both answer `refused`, since the game has
-no editor camera. All three need an open scene.
+shows the scene. While a game plays all three answer `refused`, since the game has
+no editor camera. All four need an open scene.
 
 `gizmos` lists the component gizmo kinds of the edited scene's `App`, or of the
 game while it plays, one `Bounds · selected` or `Navmesh · always` line per
@@ -313,13 +360,85 @@ level without one, and answers `Created <id> Entity in <parent>.`.
 `list_assets`, named as the Asset Browser shows the asset, its file's name or
 for an import's scene the source's, as a child of `parent` or of the
 scene root, at `position`, `[x, y, z]` in world space, or at the parent's
-origin without one, and selects it. It answers `placed <name> as entity <id>`
-once the asset has loaded and the entity exists. An address that names nothing
+origin without one, and selects it. `yaw` turns it about world up in radians,
+as `set_camera` reads it, and `scale` is one positive number for every axis.
+`position`, `yaw` and `scale` are in world space when given: under a parent
+that is turned or scaled the entity's `Transform` is what shows it so. An
+omitted `yaw` leaves the entity turned as its parent is, and an omitted
+`scale` leaves it sized as its parent is, each whatever the other says; under
+the scene root that is unturned and at the asset's own size. It answers
+`placed <name> as entity <id>`
+once the asset has loaded and the entity exists. `placements` places several
+entities of the asset in one call: a list of 1 to 256 entries
+`{position, yaw, scale}`, where `position` is required and the other two are
+as above. It takes the place of `position`, `yaw` and `scale`, while `parent`
+applies to every entry. The call answers once every entry has ended, one line
+each in the order given, `placed <name> as entity <id>` or
+`refused: <reason>`; a refused entry does not stop the others, and the last
+entity placed is the one selected. `drop: true` rests the asset's lowest
+point on the first mesh of the scene straight below `position`: the cast is
+against the render meshes, so the surface needs no collider, and it starts at
+`position`, which is given above the surface. The entity keeps its `x` and
+`z`, its turn and its scale. With `placements` it applies to every entry, and
+the cast ignores every entity of the call, so no entry lands on another.
+`fit_to` names an entity to fit the asset into, a greybox box for one. The
+asset and the entity are measured along the entity's own axes, so an entity
+that is turned or pitched is as roomy as the same one unturned. The asset
+takes the entity's rotation and the largest scale, the same on every axis, at
+which its bounds stay inside the entity's, and its bottom centre is put on
+the entity's; the entity is not changed, and what the call places under it is
+not measured with it. The answer adds a line,
+`fit scale 0.84 · fills 100% × 87% × 96% of 0.50 × 3.00 × 0.50 m`: the scale
+in world space, how much of the entity's size the asset fills on each of its
+axes, and that size. A call with `drop` or `fit_to` answers later than one
+without: once the asset's link has spawned, links inside it included, and
+every mesh under it has its bounds. An asset with no mesh, a link that is
+refused, a drop with nothing below, and an entity to fit into that has no
+mesh or no size on an axis the asset has one on answer `refused`, and the
+entity the call made is removed. An entity still waiting for a link to spawn
+or for a mesh's bounds 20 seconds after it was made, which is what a mesh
+that is not set or failed to load looks like, is given up the same way by the
+edit `App`: it is removed, and the call answers `refused` with what it waited
+for, the link or the mesh and the node that holds it, by name, or by id and
+name when it is part of the entity to fit into. Until then it holds back the
+other entities waiting to be dropped or fitted, and no longer: a later call
+is not refused for it. The edit `App` gives up whether or not the call is
+still waiting, so a cancelled call leaves no entity either. A call answers
+`timeout` after 30 seconds only when its asset is still loading, which is
+placed if the load ends later, or when its scene is not the one the viewport
+shows, where the edit `App` does not step and the placement ends once it
+steps again. An address that names nothing
 answers `unknown_asset`; an id the project does not have, a kind that cannot
 be placed, which names the kinds that can, a load that fails, a game that
 is playing, and a scene that is the open one or links it, directly or through
-its links' scenes, which answers `a scene cannot link itself`, answer `refused`
+its links' scenes, which answers `a scene cannot link itself`, answer `refused`.
+`placements` together with `position`, `yaw` or `scale`, and `fit_to`
+together with `position`, `yaw`, `scale`, `drop` or `placements`, each of
+which names the pair, `drop` with neither a `position` nor `placements`,
+a list that is empty or longer than 256, a `scale` that is not a positive
+number and a `yaw` or a `position` that is not finite answer
+`invalid_arguments`, and nothing is placed
 (see [Placing assets](#placing-assets)).
+`place_shape` adds a greybox shape, a built-in mesh sized by its transform:
+`shape` is `box`, `plane`, `ramp` or `cylinder`, `size` is `[x, y, z]` in
+metres, and `position` is the bottom centre of the shape in world space. A
+`box` reads `size` as width, height, depth. A `plane` reads width and depth
+and ignores `y`: it is a floor 0.1 m thick whose top is at `position`. A
+`ramp` reads width, rise, run: a slab 0.1 m thick, as long as the slope, whose
+top climbs from `position`'s height by the rise over the run, toward -Z before
+the yaw. A `cylinder` reads diameter, height, diameter. `yaw` turns the shape
+about world up in radians, as `set_camera` reads it, `name` names the entity
+in place of `Box`, `Plane`, `Ramp` or `Cylinder`, `parent` is a group to put it
+under in place of the scene root, and `collider: false` leaves the collider
+out. It selects the entity and answers
+`placed Box as entity 42v3 · 4 × 3 × 0.3 m · BoxCollider`: the name, the id,
+the size the shape takes and the collider it got. That is `· no collider` when
+the call asked for none, and `· no collider: the scene's App has not
+registered BoxCollider` when the recipe has no physics, in which case the shape
+is placed without one. A `size` whose components are not all positive, the
+`y` of a plane aside, and a cylinder whose `x` and `z` differ answer
+`invalid_arguments`; a game that is playing, and a recipe without
+`ShapesPlugin`, answer `refused` (see [Shapes](#shapes)).
 A scene's links show in `scene_tree` collapsed, as `id name [link → <scene address>] (1 change)` or `(<n> changes)`,
 followed by ` — waiting` while its scene loads or ` — refused: <reason>` when
 it was refused, and
@@ -370,8 +489,9 @@ On either route a value that does not decode to the property's type answers
 `invalid_value` and leaves the component as it was, an entity reference is a
 live id such as `42v3`, and an asset handle is an asset id that loads through
 the edit `App`'s `AssetServer`, as a spawned scene's handles do. A handle field
-is edited by the asset picker, so an id that is not one of the project's assets
-of the field's kind answers `refused`. A `SceneEntityRef` field is edited by the
+is edited by the asset picker, so an id that is neither one of the project's
+assets of the field's kind nor a built-in mesh's, on a mesh field, answers
+`refused`. A `SceneEntityRef` field is edited by the
 entity picker, which refuses a node index other than the unset value; one inside
 an `Option` or a list is written whole with the rest of it, unchecked (#377).
 A path `inspect` marks `enum` takes the whole enum, its variant's name for a
@@ -583,9 +703,11 @@ A failed call is a tool result marked `isError` whose text is
 
 | Code | Meaning |
 | --- | --- |
-| `invalid_arguments` | The arguments do not match the tool's input schema, or `target`, `entity`, `component` and `components`, or `kind` and `always`, are given in a combination the tool does not take |
+| `invalid_arguments` | The arguments do not match the tool's input schema; arguments are given in a combination the tool does not take, such as `target`, `entity`, `component` and `components`, `kind` and `always`, `set_camera`'s two forms, or `place_asset`'s `fit_to` or `placements` with `position`; a value is outside what the tool takes, such as a `fovy` out of range, a `size` or a `scale` that is not positive, a number that is not finite, or a `placements` list that is empty or longer than 256; or `screenshot`'s `path` cannot be written |
 | `no_project`, `no_scene`, `not_playing` | The tool needs an open project, an open scene, or a game playing |
-| `busy` | `open_project` while a project is opening, `save` of a scene still loading, or `screenshot` of a picture not drawn yet |
+| `busy` | `open_project` while a project is opening, `save` of a scene still loading, `screenshot` of a picture not drawn yet, or `measure` or `plan_view` of a mesh that has loaded or is loading and has no bounds yet; the message names its entity |
+| `nothing_to_measure` | `measure` or `plan_view` of an entity, or a scene, with no mesh under it |
+| `mesh_not_loaded` | `measure` or `plan_view` of a `MeshComponent` that never gets bounds: its handle is not set, or names a mesh that is neither loaded nor loading; the message names its entity |
 | `unknown_entity`, `stale_entity` | The id names no live entity of the open scene, such as the editor's camera, or of the game while it plays; or a slot that now holds a newer one |
 | `unknown_component` | The entity does not carry the component, or for `add_component` no registered component has that name; the message lists those it could be |
 | `ambiguous_component` | The short name names several components; the message lists their full paths |
@@ -604,7 +726,7 @@ A failed call is a tool result marked `isError` whose text is
 | `play_failed` | The game did not start; the message is the editor's status |
 | `input_released` | `send_input` while the editor, not the game, has input, with a list that does not start with a click on the picture and holds more than key and button releases and pad events; the releases and pad events, which always go through, were sent |
 | `refused` | The call cannot act in the current state, or the editor refused the edit; the message says why |
-| `timeout` | What the call waited for did not happen within 30 seconds |
+| `timeout` | What the call waited for did not happen within 30 seconds; for `place_asset`, the asset was still loading, or the scene it placed in was not the one stepping |
 | `internal` | No system answered the call: a bug |
 
 A tool system that panics takes the editor down, as any system does.
@@ -650,6 +772,7 @@ steps, and drops. The crate has three parts:
   scene needs no renderer; the viewport half is added when the recipe has one.
   In that half, `ViewportEnvironmentPlugin` mirrors the scene's environment
   onto the editor camera: each frame it copies `Sky`, `CameraEnvironment`,
+  `Exposure`, `AutoExposure`, `Bloom`, `ScreenSpaceAmbientOcclusion`,
   `Tonemapping` and `Msaa` from the scene's `MainCamera` (the one with the
   lowest entity index), and removes each copy when that camera lacks it or
   the scene has no `MainCamera`. Its `DepthOfField` is not copied, so what
@@ -1141,7 +1264,8 @@ a click in the viewport selects an entity, the hierarchy expands its ancestors
 and scrolls its row into view, also for an entity created that frame. The title
 counts every listed entity, collapsed and hidden ones included, and the footer
 reads "Loading…" while a scene loads.
-Right-click a row to add a child, duplicate, rename, or delete it;
+Right-click a row to add a child, a 1 m box or a 1 m cylinder under it, or to
+duplicate, rename, or delete it;
 the `+` in the panel header adds a child to the selection, or to the scene when
 nothing is selected. Delete removes the selected entity and its descendants,
 Ctrl+D duplicates it beside itself, and F2 edits its name in the field at the
@@ -1163,10 +1287,13 @@ edit signal: `EntityEdited { edit, result }`, whose result is the entity a
 create or duplicate made; `PropertyCommitted { address, result }`, whose refusal
 is a `PropertyRefusal`, `Undecodable` for a JSON value that does not decode and
 `Refused` for any other reason;
-`ComponentEdited { edit, result }`; and `AssetPlaced { request, result }`, which
+`ComponentEdited { edit, result }`; and `AssetPlaced { request, result, fit }`, which
 carries the `PlaceAsset` it answers, so whoever triggered one knows its outcome
-from another placement of the same asset, and whose
-result is the entity that `PlaceAsset` made. A refused edit's result is the text its
+from another placement of the same asset, whose
+result is the entity that `PlaceAsset` made, and whose `fit` is the
+`FitReport { scale, filled, target_size }` of a placement with `fit_to`; and `ShapePlaced { request, result }`,
+which carries its `PlaceShape` the same way, and whose result is the entity, the
+size the shape takes and the collider it got. A refused edit's result is the text its
 `SceneStatus` carries, so a refused property or component edit also shows in
 Chatter. `SetValue { entity, component, path, value }` writes a JSON value, in
 the shape `inspect` reports, into the field at `path` of a component, or into
@@ -1178,14 +1305,56 @@ load through the edit `App`'s `AssetServer` as a spawned scene's do, and colors
 are their linear `[r, g, b, a]`. It refuses the scene root, an unknown path, a
 value that does not decode, and an entity or component that is not there, and
 a refused set leaves the component as it was.
-`PlaceAsset { asset, parent, at }` adds an entity that uses an asset whose kind
+`PlaceAsset { asset, parent, at, yaw, scale, drop, fit_to }` adds an entity that uses an asset whose kind
 the recipe registered with `register_placeable_asset`: named as the Asset
 Browser shows the asset, under `parent` or the scene root, at `PlaceAt::Position`, a point in
 world space, at `PlaceAt::Origin`, the parent's origin, or at `PlaceAt::Pointer`, a point of the viewport in logical
 pixels, which lands on the scene mesh under it, else on the y = 0 plane within
-200 m, else 10 m along the ray. The entity is spawned and selected once the
+200 m, else 10 m along the ray. `yaw` and `scale` are each an `Option`. A
+`yaw` that is given turns the entity about world up in radians and a `scale`
+that is given scales it on every axis, both in world space as the point is:
+the entity's `Transform` is that placement seen from its parent, so a turned
+or scaled parent does not turn or scale what is placed under it. A `yaw` of
+`None` leaves the entity's own rotation at identity and a `scale` of `None`
+its own scale at one, so it is turned or sized as its parent is; the two are
+independent.
+`drop` moves the entity straight down or up until the lowest point of its
+meshes is on the first scene mesh below where it goes, and `fit_to` fits it
+into an entity: it takes that entity's rotation, the largest scale at which
+its bounds stay inside the entity's, both measured along the entity's axes,
+and has its bottom centre put on the entity's. With `fit_to`, `at`, `yaw`,
+`scale` and `drop` are not read.
+`PlaceAsset::new(asset)` places at the scene root's origin with none of
+these, and `with_parent`, `with_at`, `with_yaw`, `with_scale`, `with_drop`
+and `with_fit_to`
+change one of those. The entity is spawned and selected once the
 asset has loaded, so its `AssetPlaced` can come frames later; a load that
-fails or is cancelled ends it with an error and spawns nothing. It is refused
+fails or is cancelled ends it with an error and spawns nothing. A placement
+with `drop` or `fit_to` ends later still: the entity is spawned with a
+private `Settling` component, and after each frame's transforms are
+propagated a system looks at every such entity. It waits while a link under
+one has not spawned or a `MeshComponent` under one has neither `Aabb` nor
+`AabbSource`, the condition `measure` answers `busy` on, and holds the others
+back meanwhile, so the entities of one list are seated together and a drop
+never lands on one of them. Then it works out each entity's seat from the
+bounds `measure` reports and the triangle test picking uses, and a listener
+sets the `Transform`, selects the entity and writes `AssetPlaced`. A link
+that is refused, an asset with no mesh, a drop with nothing below and a fit
+that cannot be measured despawn the entity and end the placement with an
+error. So does a wait longer than the edit `App`'s `SettleLimit` resource,
+20 seconds unless the recipe or a test inserts another: `Settling` holds the
+`Instant` its entity was spawned at, and an entity still waiting once that
+long has passed is despawned by the same listener, with an error that names the
+link that had not spawned or the node whose mesh had no bounds, which a mesh
+that is not set or failed to load never gets. The limit is measured on the
+wall clock and not in frames, since an edit `App` steps only while the
+viewport shows it and one frame's `Time::delta` is capped at 250 ms: an
+entity left waiting while its `App` was parked under a playing game or sat
+in a background tab is given up in the first frame after the limit. Nothing
+outside the edit `App` has to ask, so a placement ends whether or not
+whoever triggered it still waits, and one entity that can never be measured
+holds the others back no longer than the limit. A placement whose asset is
+still loading has no entity and no limit: it ends when the load does. It is refused
 without an open scene, which is the case while the game plays, and
 `PlaceAt::Pointer` is refused without the viewport's camera. An outcome written by a signal reaches the editor a frame later, as
 any forwarded event does. An edit of a document's value does not pass through a
@@ -1236,7 +1405,7 @@ it reads, and its kind's `NAME`, and draws one entity at a time. The scene
 tools (`src/tools/component_gizmos.rs`) register the engine's in every edit and
 play `App`: `Bounds` boxes each `Aabb`, `Skeleton` joins each bone to its
 parent, `Light` shows a light's reach (`range`, or 5 m when it is 0) and
-`Camera` a camera's frustum cut at 5 m. A game that lists `concerto-physics-editor` adds `Collider`, `Ragdoll` (the entity holding a `RagdollId`), `Contacts`, `Box collider`, `Mesh collider`, `Sensor` and `Body sense`, which draw the physics components; `gizmos kind=Collider always=true` draws every collider. `app.register_component_gizmo::<G>()`
+`Camera` a camera's frustum cut at 5 m. A game that lists `concerto-physics-editor` adds `Collider`, `Ragdoll` (the entity holding a `RagdollId`), `Contacts`, `Box collider`, `Sphere collider`, `Capsule collider`, `Mesh collider`, `Sensor` and `Body sense`, which draw the physics components; `gizmos kind=Collider always=true` draws every collider. `app.register_component_gizmo::<G>()`
 registers another in a hosted `App`; it lists the kind in that `App`'s
 `ComponentGizmos` resource, and draws it only when the `App` has
 `DebugGizmosPlugin`. Two gizmo types with one `NAME` panic. The
@@ -1257,7 +1426,10 @@ drawn for the selection.
 Right-drag looks around;
 WASD and Q/E move while looking, Shift boosts speed, middle-drag pans, and the
 wheel dollies or adjusts flight speed while looking. F frames the selection;
-Shift-F frames the scene.
+Shift-F frames the scene. Framing puts the default lens back when `set_camera`
+or a plan view changed it. The `PlanView` signal looks down on an entity and
+its descendants, or on the scene, through a 10° lens; the `plan_view` tool
+triggers it, and no key or panel does.
 
 ## Placing assets
 
@@ -1277,9 +1449,27 @@ Placing is the `PlaceAsset` signal of the scene tools, described under
 [Saving](#saving) with the other edit signals, and its outcome is
 `Hosted<AssetPlaced>`. The `place_asset` tool triggers it with
 `PlaceAt::Position`, or with `PlaceAt::Origin`, the parent's origin, when the
-call gives no position, and answers when the `AssetPlaced` that carries the
+call gives no position, and with the call's `yaw` and `scale`, each `None`
+when the call leaves it out. `position`, `yaw` and `scale` are world-space
+when given; a `yaw` of `None` gives the entity no rotation of its own and a
+`scale` of `None` no scale of its own, so it is turned or sized as its parent
+is. It
+answers when the `AssetPlaced` that carries the
 request it triggered arrives; another placement of the same asset ending in the
-meantime does not answer the call. The plugin adds
+meantime does not answer the call. With `placements` it triggers one
+`PlaceAsset` per entry and answers once each has its `AssetPlaced`. An
+`AssetPlaced` answers one waiting request and no more, the first that equals
+the one it carries, so two entries alike, or two calls alike, each get the
+entity their own placement made. `drop` goes to every request of the call and
+`fit_to` to its one request, and the `FitReport` an `AssetPlaced` carries
+becomes the answer's `fit scale` line. The call's wait is its `PendingCall`'s
+30 seconds, longer than the edit `App`'s `SettleLimit`, so an entry that
+cannot be seated ends on the edit side first and the call answers its
+reason, with the lines of the entries that were placed. The tool gives up
+nothing itself: a call that reaches its deadline answers `timeout`, which
+happens when the asset is still loading, or when the edit `App` it placed in
+is not stepping, parked under a playing game or in a background tab, and
+its placements end on the edit side as they would have. The plugin adds
 the tool in its `finish`, when the `App` has `McpPlugin`, so the editor without
 `--mcp` has the resource and no tool.
 
@@ -1293,7 +1483,8 @@ become draggable once the scene opens. It finds the tiles by `ContentAsset
 asset. While the front document's game is starting or playing no tile is a
 drag source. Every `ViewportRegion` is a `DropTarget<AssetDrag>`: a drop
 triggers `PlaceAsset` under the scene root with `PlaceAt::Pointer`, the drop
-position less the region's laid-out top-left corner, both in logical pixels.
+position less the region's laid-out top-left corner, both in logical pixels,
+with no yaw and no scale.
 The entity lands where `PlaceAt::Pointer` says, is selected, and a refusal
 shows in Chatter as any refused edit does. With no scene as the edit target the
 drop does nothing. The drop and `place_asset` trigger the same signal, so an
@@ -1304,6 +1495,47 @@ which sees only the cursor moving over the picture and the release. The gizmo
 starts a drag only on a press and picking selects only on a release that
 follows a press on the picture, so the drop moves and selects nothing but the
 entity it places; a gizmo handle may highlight under the dragged label.
+
+### Shapes
+
+`ShapePlacementPlugin` (`shapes.rs`) places greybox shapes, which need no asset
+file: a shape is one of the engine's built-in meshes, `shapes::CUBE` or
+`shapes::CYLINDER`, sized by its entity's transform, so nothing keeps a mesh, a
+size and a collider in step. The signal is `PlaceShape { shape, size, position,
+yaw, name, parent, collider }` of the scene tools (`tools/shapes.rs`), built
+with `PlaceShape::new(shape, size, position)` and its `with_yaw`, `with_name`,
+`with_parent` and `with_collider`; its outcome is `Hosted<ShapePlaced>`, which
+the plugin forwards. The `place_shape` tool triggers it and answers when the
+`ShapePlaced` that carries its request arrives, and the hierarchy's **Add box**
+and **Add cylinder** trigger it for a 1 m shape under the row, at the row's
+position.
+
+| `BlockoutShape` | `size` | What is placed |
+| --- | --- | --- |
+| `Box` | width, height, depth | One entity: the cube scaled to `size`, with a `BoxCollider` of half extents 0.5, which the scale sizes. |
+| `Plane` | width, ignored, depth | A box 0.1 m thick whose top is at `position`. |
+| `Ramp` | width, rise, run | A box 0.1 m thick, as long as the slope, pitched so its top climbs from `position`'s height by the rise over the run, along the shape's forward. |
+| `Cylinder` | diameter, height, diameter | An unscaled entity at the cylinder's middle with a `CapsuleCollider` of that diameter and height, and a child named Mesh that holds the cylinder scaled to `size`. A cylinder wider than it is tall takes a `BoxCollider` of half its size instead. |
+
+`position` is the bottom centre of the shape in world space, for a ramp the
+centre of its footprint at the low end's height, and `yaw` turns the shape
+about world up as `FlyCamera::yaw` reads it; under a `parent` that is moved,
+turned or scaled evenly the shape still lands there. A shape's scale is its
+size, so its children would take that scale: `parent` is a group, and a shape
+is not one. The cylinder is two entities because a capsule cannot take the
+mesh's scale. A click in the viewport selects the child, which holds the mesh,
+and moving that leaves the collider behind, so move the parent, from the
+hierarchy.
+
+The editor does not depend on `concerto-physics`: the collider is added by its
+short name, `BoxCollider` or `CapsuleCollider`, through the edit `App`'s type
+registry, as `add_component` adds one, and its fields `half_extents`, `radius`
+and `half_height` are written by name. `PlacedShape::collider` says what
+happened: `ShapeCollider::Added`, `NotAsked`, or `Unregistered` when the
+recipe registered no such component, in which case the shape is placed without
+one. A recipe without `ShapesPlugin`, which `DefaultPlugins` brings, has no
+built-in meshes, and the placement is refused. A shape has no material, so it
+draws grey.
 
 ## Custom property editors
 
@@ -1568,9 +1800,11 @@ with `register_property_editor` still takes precedence.
 The row names the asset the handle holds, "None" for an empty handle or
 "Missing" for an id the registry does not know, and opens a menu of the
 project's assets of that kind, with a search field that matches each asset's
-name and folder. Picking one writes a handle loaded through the
+name and folder. A mesh field's menu ends with the engine's built-in meshes,
+`engine/cube` and `engine/cylinder`, each marked `built in`, and a row holding
+one shows that name. Picking one writes a handle loaded through the
 scene's `AssetServer`, so the viewport shows the new asset at once. The edit is
-refused if the id is not an asset of that kind, or if the scene `App` never
+refused if the id is neither an asset of that kind nor a built-in one of it, or if the scene `App` never
 registered the asset type with `register_asset` nor named it with
 `AssetServer::name_asset`. `AssetPickerPlugin` keeps the
 row's text current; `EditorPlugin` adds it. The picker's `edit_to` takes the

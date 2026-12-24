@@ -103,6 +103,13 @@ fn every_shape_is_well_formed_with_its_counts_bounds_and_texture_directions() {
             indices: 6 * 16 * 8,
             half_extents: Vec3::new(0.5, 1.5, 0.5),
         },
+        Shape {
+            case: "cylinder",
+            mesh: Mesh::cylinder(0.5, 1.0, 16),
+            vertices: 2 * 17 + 2 * 16,
+            indices: 6 * 16 + 2 * 3 * 14,
+            half_extents: Vec3::new(0.5, 1.0, 0.5),
+        },
     ];
     for shape in &shapes {
         let mesh = &shape.mesh;
@@ -125,6 +132,7 @@ struct Round {
     radius: f32,
     half_height: f32,
     segments: usize,
+    rings: usize,
 }
 
 #[test]
@@ -135,16 +143,26 @@ fn a_round_shape_puts_every_vertex_at_its_radius_from_its_axis_and_closes_its_se
             radius: 1.5,
             half_height: 0.0,
             segments: 16,
+            rings: 9,
         },
         Round {
             mesh: Mesh::capsule(0.25, 2.0, 6, 12),
             radius: 0.25,
             half_height: 2.0,
             segments: 12,
+            rings: 14,
+        },
+        Round {
+            mesh: Mesh::cylinder(0.75, 2.0, 12),
+            radius: 0.75,
+            half_height: 2.0,
+            segments: 12,
+            rings: 2,
         },
     ];
     for shape in &shapes {
-        for vertex in &shape.mesh.vertices {
+        let ringed = shape.rings * (shape.segments + 1);
+        for (index, vertex) in shape.mesh.vertices.iter().enumerate() {
             let position = Vec3::from(vertex.pos_coords);
             let on_axis = Vec3::new(
                 0.0,
@@ -153,11 +171,14 @@ fn a_round_shape_puts_every_vertex_at_its_radius_from_its_axis_and_closes_its_se
             );
             let outward = position - on_axis;
             assert!((outward.length() - shape.radius).abs() < EPSILON * shape.radius.max(1.0));
-            assert!(outward
-                .normalize()
-                .abs_diff_eq(Vec3::from(vertex.normal), EPSILON));
+            let normal = if index < ringed {
+                outward.normalize()
+            } else {
+                Vec3::Y * position.y / shape.half_height
+            };
+            assert!(normal.abs_diff_eq(Vec3::from(vertex.normal), EPSILON));
         }
-        for ring in shape.mesh.vertices.chunks(shape.segments + 1) {
+        for ring in shape.mesh.vertices[..ringed].chunks(shape.segments + 1) {
             assert_eq!(ring[0].pos_coords, ring[shape.segments].pos_coords);
         }
     }

@@ -10,8 +10,8 @@ mod ragdoll;
 mod shapes;
 
 pub use component::{
-    BodySenseGizmo, BoxColliderGizmo, ColliderGizmo, ContactsGizmo, MeshColliderGizmo,
-    RagdollGizmo, SensorGizmo,
+    BodySenseGizmo, BoxColliderGizmo, CapsuleColliderGizmo, ColliderGizmo, ContactsGizmo,
+    MeshColliderGizmo, RagdollGizmo, SensorGizmo, SphereColliderGizmo,
 };
 pub use gizmos::{
     PhysicsGizmos, PhysicsGizmosPlugin, activity_color, draw_colliders, draw_contacts,

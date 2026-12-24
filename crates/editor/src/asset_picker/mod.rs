@@ -30,6 +30,7 @@ use concerto_ui::{
 };
 use concerto_window::input::MouseButton;
 
+use crate::built_in::BuiltInAsset;
 use crate::fonts::{glyph, icon};
 use crate::hosted::EditTarget;
 use crate::import_fold::qualified_name;
@@ -117,10 +118,12 @@ impl ErasedEditor for AssetPicker {
         let id = *edit
             .downcast_ref::<AssetId>()
             .ok_or(EditError::TypeMismatch)?;
+        let kind = self.handle.kind();
         let of_kind = context
             .registry
             .get(id)
-            .is_some_and(|entry| entry.kind == self.handle.kind());
+            .is_some_and(|entry| entry.kind == kind)
+            || BuiltInAsset::of_kind(kind).any(|asset| asset.id == id);
         if !of_kind {
             return Err(EditError::Rejected);
         }
@@ -148,13 +151,16 @@ fn held(values: &Query<&PropertyRowValue>, row: Entity) -> Option<AssetId> {
 }
 
 /// The [`qualified_name`] of the asset `id` names, `None` for a nil id and `Missing` for one not in `registry`.
+///
+/// A built-in mesh, which no registry holds, reads as its name, such as `engine/cube`.
 pub fn asset_name(registry: &AssetRegistry, id: AssetId) -> String {
     if id.is_nil() {
         return "None".into();
     }
-    registry
-        .get(id)
-        .map_or_else(|| "Missing".into(), |entry| qualified_name(entry).into())
+    if let Some(entry) = registry.get(id) {
+        return qualified_name(entry).into();
+    }
+    BuiltInAsset::of(id).map_or_else(|| "Missing".into(), |asset| asset.name.into())
 }
 
 /// A picker's button, which takes the free space of the row it sits in.
@@ -221,8 +227,9 @@ fn toggle_asset_picker(row: Entity, kind: &'static str) -> Listener<UIClick> {
 
 /// Opens the shared menu under `button` on `kind`'s assets, or closes it if `button` opened it.
 ///
-/// The menu is searchable by name and folder, and each item's pick is built by `pick`. `row` is
-/// `None` for a menu that commits to no property.
+/// The menu is searchable by name and folder, and each item's pick is built by `pick`. The
+/// built-in assets of `kind` follow the project's, each marked `built in`. `row` is `None` for a
+/// menu that commits to no property.
 pub fn open_asset_menu(
     button: Entity,
     kind: &str,
@@ -243,16 +250,24 @@ pub fn open_asset_menu(
         }
         menu = Some(entity);
     }
+    let stored = registry.of_kind(kind).map(|entry| {
+        theme
+            .list_item(entry.name())
+            .detail(entry.folder())
+            .selected(current == Some(entry.id))
+            .on_activate(pick(entry.id))
+    });
+    let built_in = BuiltInAsset::of_kind(kind).map(|asset| {
+        theme
+            .list_item(asset.name)
+            .detail("built in")
+            .selected(current == Some(asset.id))
+            .on_activate(pick(asset.id))
+    });
     let list = picker_list(theme)
         .searchable("Search assets…")
         .empty_text(format!("No {kind} assets"))
-        .items(registry.of_kind(kind).map(|entry| {
-            theme
-                .list_item(entry.name())
-                .detail(entry.folder())
-                .selected(current == Some(entry.id))
-                .on_activate(pick(entry.id))
-        }));
+        .items(stored.chain(built_in));
     show_picker_menu(
         menu,
         AssetPickerMenu { row },

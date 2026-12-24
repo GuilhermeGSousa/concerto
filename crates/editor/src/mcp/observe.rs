@@ -9,21 +9,26 @@ use concerto_ecs::{
     signal::listener::GlobalListener,
     system::input::{ComponentMetadata, StaticSystemInput, SystemInputData},
 };
-use concerto_foundation::assets::{
-    asset_server::AssetServer,
-    asset_store::AssetStore,
-    registry::{AssetEntry, AssetRegistry},
+use concerto_foundation::{
+    assets::{
+        asset_server::AssetServer,
+        asset_store::AssetStore,
+        registry::{AssetEntry, AssetRegistry},
+    },
+    transform::GlobalTransform,
 };
 use concerto_mcp::{
     AppMcpExt, McpRead, McpServe, McpTool, Needs, Reply, ToolCalls, ToolError, answer_unanswered,
     host::HostPicture, receive_read_only_calls,
 };
+use concerto_mesh::{Aabb, AabbSource, Mesh, MeshComponent};
 use concerto_reflect::{Reflect, ReflectInternal, TypeRegistry, to_json};
 use concerto_render::{gpu::Gpu, render_asset::render_texture::RenderTexture};
 use concerto_scene::{
     link::{SceneLink, SceneLinkState},
     scene::Scene,
 };
+use glam::Vec3;
 use image::{ImageFormat, RgbaImage, imageops::FilterType};
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -38,6 +43,7 @@ use super::{
 };
 use crate::{
     asset_editor::{ActiveEditor, EditorDocument, Unsaved},
+    built_in::BuiltInAsset,
     entity_ids::{SceneEntities, resolve},
     hierarchy::playing,
     hosted::{EditTarget, EditWorld, HostedApp, PausedPlay, PlayState},
@@ -49,14 +55,19 @@ use crate::{
     links::{change_lines, link_row, state_text},
     placement::PlaceableKinds,
     project::ProjectState,
-    tools::{camera::FlyCamera, links::OpenLinks, scene::SceneRoot, selection::Selection},
+    tools::{
+        camera::{FlyCamera, scene_bounds, subtree},
+        links::OpenLinks,
+        scene::SceneRoot,
+        selection::Selection,
+    },
 };
 
 /// The editor's build, as a `build:` line with the game's and engine's short SHAs or `dev`, and what it has open: the project, its documents, the active one and its values, the selection, the panels' sizes, the viewport's size, and whether it is busy.
 #[derive(Deserialize, JsonSchema)]
 pub struct Status {}
 
-/// The open project's assets as `address · kind · id` lines, filtered and paged; a line marked `· placeable` is an asset place_asset can put in the scene, known once a scene has opened. An import shows as its scene alone, marked `· import of <source> with <n> parts`; its parts are listed only when kind or query asks for them, or with parts_of, and a part stored in the scene's file shows `address#name` for its address.
+/// The open project's assets as `address · kind · id` lines, filtered and paged; a line marked `· placeable` is an asset place_asset can put in the scene, known once a scene has opened. An import shows as its scene alone, marked `· import of <source> with <n> parts`; its parts are listed only when kind or query asks for them, or with parts_of, and a part stored in the scene's file shows `address#name` for its address. The engine's built-in meshes, such as `engine/cube`, follow the project's when kind or query asks for them, each marked `· built in` with its name where an address would be.
 #[derive(Deserialize, JsonSchema)]
 pub struct ListAssets {
     /// Text to find in an asset's name, address or kind, ignoring case; in an import's part, in its file name or kind.
@@ -111,7 +122,14 @@ pub struct Inspect {
     pub components: Option<Vec<String>>,
 }
 
-/// A PNG of the viewport, the scene being edited or the game playing, with the camera's pose while editing; or of the whole editor, panels included.
+/// The world-space bounds of an entity with everything under it, or of the whole scene, in metres, as `size <x> × <y> × <z> m · centre [x, y, z] · bottom centre [x, y, z]`: the merged boxes of the meshes there. A mesh has its box a frame after it loads, and until then the answer is busy, naming its entity; a MeshComponent that is not set or whose mesh failed to load never gets one and answers mesh_not_loaded.
+#[derive(Deserialize, JsonSchema)]
+pub struct Measure {
+    /// The entity to measure with its descendants, such as 42v3, as scene_tree shows it; the whole scene without one.
+    pub entity: Option<String>,
+}
+
+/// A PNG of the viewport, the scene being edited or the game playing, with the camera's pose while editing; or of the whole editor, panels included. With path the PNG is written to a file and the answer is one line.
 #[derive(Deserialize, JsonSchema)]
 pub struct Screenshot {
     /// What to picture: viewport or editor.
@@ -119,6 +137,8 @@ pub struct Screenshot {
     /// The longest edge of the PNG in pixels; a larger picture is scaled down to it, a smaller one is kept.
     #[serde(default = "one_thousand_twenty_four")]
     pub max_edge: u32,
+    /// A file to write the PNG to instead of answering it, in a folder that exists; a relative path is taken from the editor's working directory. The answer is then `wrote <path> · <width> × <height>`, with no picture.
+    pub path: Option<String>,
 }
 
 /// What `screenshot` pictures.
@@ -169,6 +189,7 @@ pub(super) fn build(app: &mut App) {
             find_entities,
         )
         .add_tool::<Inspect, _>(McpTool::read_only("inspect").needs(Needs::Scene), inspect)
+        .add_tool::<Measure, _>(McpTool::read_only("measure").needs(Needs::Scene), measure)
         .add_tool::<Screenshot, _>(
             McpTool::read_only("screenshot").needs(Needs::Scene),
             screenshot_editor,
@@ -437,47 +458,54 @@ fn list(
 ) -> Result<String, ToolError> {
     let folds = ImportFolds::new(registry);
     let matches = filtered(registry, &folds, arguments)?;
-    if matches.is_empty() {
+    let built_in = arguments.built_in();
+    let total = matches.len() + built_in.len();
+    if total == 0 {
         return Ok(format!(
             "No assets match. The project has {}.",
             counted(registry.iter().count())
         ));
     }
-    let found = if matches.len() == 1 {
+    let found = if total == 1 {
         "1 asset matches".to_owned()
     } else {
-        format!("{} match", counted(matches.len()))
+        format!("{} match", counted(total))
     };
     let limit = arguments.limit.max(1);
     let offset = arguments.offset;
-    let shown: Vec<_> = matches.iter().skip(offset).take(limit).collect();
-    if shown.is_empty() {
-        return Ok(format!("{found}; offset {offset} is past the last."));
-    }
-    let mut lines = vec![format!(
-        "{found}; showing {}–{}:",
-        offset + 1,
-        offset + shown.len()
-    )];
-    for asset in &shown {
+    let stored = matches.iter().map(|asset| {
         let mark = if placeable.is_some_and(|kinds| kinds.contains(&asset.kind)) {
             " · placeable"
         } else {
             ""
         };
-        lines.push(format!(
+        format!(
             "{} · {} · {}{mark}{}",
             asset.location(),
             asset.kind,
             asset.id.simple_hex(),
             folds.fold_mark(asset)
-        ));
+        )
+    });
+    let engine = built_in.iter().map(|asset| {
+        format!(
+            "{} · {} · {} · built in",
+            asset.name,
+            asset.kind,
+            asset.id.simple_hex()
+        )
+    });
+    let shown: Vec<String> = stored.chain(engine).skip(offset).take(limit).collect();
+    if shown.is_empty() {
+        return Ok(format!("{found}; offset {offset} is past the last."));
     }
     let next = offset + shown.len();
-    if next < matches.len() {
+    let mut lines = vec![format!("{found}; showing {}–{next}:", offset + 1)];
+    lines.extend(shown);
+    if next < total {
         lines.push(format!(
             "… {} more: list_assets {}",
-            matches.len() - next,
+            total - next,
             arguments.continuation(next, limit)
         ));
     }
@@ -485,6 +513,26 @@ fn list(
 }
 
 impl ListAssets {
+    fn built_in(&self) -> Vec<BuiltInAsset> {
+        let query = self.query.as_deref().unwrap_or("").to_lowercase();
+        let asked = self.kind.is_some() || !query.is_empty();
+        let in_folder = self
+            .folder
+            .as_deref()
+            .is_some_and(|folder| !folder.is_empty());
+        if !asked || in_folder || self.parts_of.is_some() {
+            return Vec::new();
+        }
+        BuiltInAsset::all()
+            .filter(|asset| self.kind.as_deref().is_none_or(|kind| asset.kind == kind))
+            .filter(|asset| {
+                [asset.name, asset.kind]
+                    .iter()
+                    .any(|text| text.to_lowercase().contains(&query))
+            })
+            .collect()
+    }
+
     fn continuation(&self, offset: usize, limit: usize) -> Value {
         let mut call = Map::new();
         if let Some(folder) = &self.folder {
@@ -925,6 +973,125 @@ fn inspect(
     }
 }
 
+pub(super) type BoundsInputs = (
+    Query<'static, 'static, Entity, With<SceneRoot>>,
+    TopLevel,
+    Query<'static, 'static, &'static Children>,
+    Query<'static, 'static, (Entity, &'static Aabb, &'static GlobalTransform)>,
+    Query<
+        'static,
+        'static,
+        (Entity, &'static MeshComponent, Option<&'static Name>),
+        (Without<Aabb>, Without<AabbSource>),
+    >,
+    Option<Res<'static, AssetServer>>,
+    Option<Res<'static, AssetStore<Mesh>>>,
+);
+
+pub(super) fn measured(
+    (roots, top_level, children, bounded, unmeasured, server, meshes): &SystemInputData<
+        BoundsInputs,
+    >,
+    entity: Option<Entity>,
+    playing: bool,
+) -> Result<Aabb, ToolError> {
+    let starts = match entity {
+        Some(entity) => vec![entity],
+        None => top_of_scene(playing, roots, top_level),
+    };
+    let within = subtree(starts, |entity| children.get_entity(entity));
+    let what = entity.map_or_else(|| "the scene".to_owned(), |entity| entity.to_id_string());
+    let without = || {
+        unmeasured
+            .iter()
+            .filter(|(entity, ..)| within.contains(entity))
+    };
+    let named = |entity: Entity, name: Option<&Name>| {
+        let id = entity.to_id_string();
+        name.map_or_else(|| id.clone(), |name| format!("{id} {}", name.as_str()))
+    };
+    let never_loads = |mesh: &MeshComponent| {
+        let id = mesh.handle.id();
+        let stored = meshes
+            .as_deref()
+            .is_some_and(|meshes| meshes.get(&mesh.handle).is_some());
+        let coming = server
+            .as_deref()
+            .is_none_or(|server| server.is_loading_or_loaded(id));
+        id.is_nil() || !(stored || coming)
+    };
+    if let Some((entity, mesh, name)) = without().find(|(_, mesh, _)| never_loads(mesh)) {
+        let why = if mesh.handle.id().is_nil() {
+            "has no mesh set"
+        } else {
+            "names a mesh that is neither loaded nor loading, as one that failed to load is; see the log"
+        };
+        return Err(ToolError::new(
+            "mesh_not_loaded",
+            format!(
+                "Cannot measure {what}: the MeshComponent of entity {} {why}, so it never gets its bounds. Set its handle with set_property, or remove it with remove_component or delete_entity, then measure again.",
+                named(entity, name)
+            ),
+        ));
+    }
+    if let Some((entity, _, name)) = without().next() {
+        return Err(ToolError::new(
+            "busy",
+            format!(
+                "Not every mesh under {what} has its bounds yet, {} without, the first on entity {}: a mesh gets them a frame after it loads. Try again after a call that runs a frame, such as select.",
+                without().count(),
+                named(entity, name)
+            ),
+        ));
+    }
+    scene_bounds(bounded, &within).ok_or_else(|| {
+        ToolError::new(
+            "nothing_to_measure",
+            format!(
+                "Nothing to measure: no entity under {what} has a mesh. Call find_entities with component MeshComponent for the entities that have one."
+            ),
+        )
+    })
+}
+
+fn hundredths(point: Vec3) -> [f32; 3] {
+    point
+        .to_array()
+        .map(|value| (value * 100.0).round() / 100.0 + 0.0)
+}
+
+fn measured_line(bounds: Aabb) -> String {
+    let [width, height, depth] = hundredths(bounds.extent());
+    let [x, y, z] = hundredths(bounds.center());
+    let [_, bottom, _] = hundredths(bounds.min);
+    format!(
+        "size {width:.2} × {height:.2} × {depth:.2} m · centre [{x:.2}, {y:.2}, {z:.2}] · bottom centre [{x:.2}, {bottom:.2}, {z:.2}]"
+    )
+}
+
+fn measure(
+    mut calls: ToolCalls<Measure>,
+    entities: EditWorld<SceneEntities>,
+    scene: EditWorld<BoundsInputs>,
+    documents: StaticSystemInput<EditTargetDocument>,
+) {
+    let playing = documents
+        .iter()
+        .any(|(_, play)| play == Some(&PlayState::Playing));
+    for (arguments, reply) in calls.read() {
+        let answer = arguments
+            .entity
+            .as_deref()
+            .map(|id| resolve(id, &entities))
+            .transpose()
+            .and_then(|entity| measured(&scene, entity, playing));
+        match answer {
+            Ok(bounds) => reply.ok(measured_line(bounds)),
+            Err(error) => reply.err(error),
+        }
+    }
+}
+
 struct LinkLines {
     state: String,
     nodes: &'static str,
@@ -1096,7 +1263,7 @@ fn screenshot_editor(
     for (arguments, reply) in calls.read() {
         if arguments.target == ScreenshotTarget::Editor {
             let drawn = host.as_deref().and_then(|host| host.0.get());
-            answer_picture(reply, &gpu, drawn, arguments.max_edge, "");
+            answer_picture(reply, &gpu, drawn, &arguments, "");
         }
     }
 }
@@ -1117,7 +1284,7 @@ fn screenshot_viewport(
     for (arguments, reply) in calls.read() {
         if arguments.target == ScreenshotTarget::Viewport {
             let drawn = target.picture().get();
-            answer_picture(reply, &gpu, drawn, arguments.max_edge, &pose);
+            answer_picture(reply, &gpu, drawn, &arguments, &pose);
         }
     }
 }
@@ -1126,10 +1293,10 @@ fn answer_picture(
     reply: &Reply,
     gpu: &Gpu,
     drawn: Option<RenderTexture>,
-    max_edge: u32,
+    shot: &Screenshot,
     text: &str,
 ) {
-    if max_edge == 0 {
+    if shot.max_edge == 0 {
         reply.err(ToolError::new(
             "invalid_arguments",
             "max_edge is the PNG's longest edge in pixels; give 1 or more.",
@@ -1143,13 +1310,30 @@ fn answer_picture(
         ));
         return;
     };
-    let picture = fitted(gpu.read_texture(drawn.texture()), max_edge);
+    let picture = fitted(gpu.read_texture(drawn.texture()), shot.max_edge);
     let mut png = std::io::Cursor::new(Vec::new());
-    match picture.write_to(&mut png, ImageFormat::Png) {
-        Ok(()) => reply.ok_image(png.get_ref(), text),
-        Err(error) => reply.err(ToolError::new(
+    if let Err(error) = picture.write_to(&mut png, ImageFormat::Png) {
+        reply.err(ToolError::new(
             "internal",
             format!("The picture did not encode as PNG: {error}"),
+        ));
+        return;
+    }
+    let Some(path) = &shot.path else {
+        reply.ok_image(png.get_ref(), text);
+        return;
+    };
+    match std::fs::write(path, png.get_ref()) {
+        Ok(()) => reply.ok(format!(
+            "wrote {path} · {} × {}",
+            picture.width(),
+            picture.height()
+        )),
+        Err(error) => reply.err(ToolError::new(
+            "invalid_arguments",
+            format!(
+                "The picture was not written to {path}: {error}. Give a path in a folder that exists and can be written to."
+            ),
         )),
     }
 }

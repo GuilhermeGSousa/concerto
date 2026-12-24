@@ -64,6 +64,17 @@ it to an AI agent (below).
   children's: a mesh's bounds, a skeleton's bones, a light's reach or a
   camera's frustum. The **Gizmos** menu on the viewport's
   top-right corner draws a kind for every entity instead, in every scene.
+- **Block out** a level with greybox shapes. Right-click a row in the
+  hierarchy and pick **Add box** or **Add cylinder** for a 1 m shape under it,
+  then size it with the gizmo or the inspector; an agent places a box, a
+  plane, a ramp or a cylinder at a size in metres with `place_shape`. A shape
+  is one of the built-in meshes of chapter 5, scaled by its transform, with a
+  `BoxCollider` or a `CapsuleCollider` (chapter 8) when the recipe has physics,
+  and it draws grey. Its scale is its size, so group shapes under an empty
+  entity and not under each other. A cylinder is two entities, the collider's
+  and under it the mesh's: move the parent, and to resize it set the child's
+  scale and the collider's numbers together. The recipe needs `ShapesPlugin`,
+  which `DefaultPlugins` brings.
 - **Save** with Ctrl+S. A scene an import made belongs to its source and is
   read-only: a save of it is refused. To build on it, make a scene of your own
   and place the import's scene in it. That makes a link: your scene stores
@@ -138,10 +149,10 @@ in the editor's README, and `cargo run -p concerto-editor --example custom_prope
 
 `--mcp` runs the whole editor with no window and serves it over
 [MCP](https://modelcontextprotocol.io) on stdin and stdout, so an AI agent can
-open scenes, look at them, edit them, save, and play the game. The repository's
-`.mcp.json` registers `tech-demo-editor -- --mcp` with Claude Code, built from
-the tech demo checked out beside it in `../tech-demo`; build the editor first,
-since a client gives up if starting it takes too long:
+open scenes, look at them, edit them, save, and play the game. `cargo concerto`
+writes a `.mcp.json` beside the game's `Cargo.toml` that registers the editor
+with Claude Code, so a session started in the game's directory can drive it.
+Build the editor first, since a client gives up if starting it takes too long:
 
 ```sh
 cargo build -p my-game-editor

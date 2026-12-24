@@ -47,7 +47,7 @@ impl Mesh {
                 (normal * radius, normal)
             })
             .collect();
-        Self::revolved(&profile, segments)
+        Self::revolved(&profile, segments, Ends::Poles)
     }
 
     /// A capsule along Y: a cylinder of `half_height` either side of the origin, capped by hemispheres.
@@ -68,7 +68,19 @@ impl Mesh {
         let profile: Vec<(Vec2, Vec2)> = cap(0.0, half_height)
             .chain(cap(FRAC_PI_2, -half_height))
             .collect();
-        Self::revolved(&profile, segments)
+        Self::revolved(&profile, segments, Ends::Poles)
+    }
+
+    /// A cylinder along Y: `radius` around the axis and `half_height` either side of the origin, with a flat cap on each end.
+    ///
+    /// It has at least 3 `segments`. The side maps U around the axis and V from the top to the
+    /// bottom, as [`Mesh::capsule`] does, and each cap maps the square around it to 0..1.
+    pub fn cylinder(radius: f32, half_height: f32, segments: u32) -> Self {
+        let side = [half_height, -half_height].map(|height| (Vec2::new(radius, height), Vec2::X));
+        let mut mesh = Self::revolved(&side, segments, Ends::Open);
+        mesh.push_cap(Vec3::Y, radius, half_height, segments);
+        mesh.push_cap(Vec3::NEG_Y, radius, half_height, segments);
+        mesh
     }
 
     fn empty() -> Self {
@@ -104,7 +116,29 @@ impl Mesh {
             .extend([0, 1, 2, 0, 2, 3].map(|corner| first + corner));
     }
 
-    fn revolved(profile: &[(Vec2, Vec2)], segments: u32) -> Self {
+    fn push_cap(&mut self, normal: Vec3, radius: f32, half_height: f32, segments: u32) {
+        let segments = segments.max(3);
+        let tangent = Vec3::X;
+        let bitangent = normal.cross(tangent);
+        let first = self.vertices.len() as u32;
+        for column in 0..segments {
+            let (sin, cos) = (normal.y * TAU * column as f32 / segments as f32).sin_cos();
+            let around = Vec3::new(sin, 0.0, cos);
+            let uv = Vec2::new(around.dot(tangent), -around.dot(bitangent)) * 0.5 + 0.5;
+            self.vertices.push(Vertex::oriented(
+                around * radius + normal * half_height,
+                uv,
+                normal,
+                tangent,
+            ));
+        }
+        for column in 1..segments - 1 {
+            self.indices
+                .extend([first, first + column, first + column + 1]);
+        }
+    }
+
+    fn revolved(profile: &[(Vec2, Vec2)], segments: u32, ends: Ends) -> Self {
         let segments = segments.max(3);
         let rows = profile.len() as u32;
         let columns = segments + 1;
@@ -130,16 +164,22 @@ impl Mesh {
             for column in 0..segments {
                 let top = row * columns + column;
                 let bottom = top + columns;
-                if row != rows - 2 {
+                if ends == Ends::Open || row != rows - 2 {
                     mesh.indices.extend([top, bottom, bottom + 1]);
                 }
-                if row != 0 {
+                if ends == Ends::Open || row != 0 {
                     mesh.indices.extend([top, bottom + 1, top + 1]);
                 }
             }
         }
         mesh
     }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Ends {
+    Poles,
+    Open,
 }
 
 impl Vertex {
