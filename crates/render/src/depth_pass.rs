@@ -16,7 +16,7 @@ use crate::{
     components::{
         camera::PixelRect,
         material::RenderMaterialComponent,
-        mesh::{RenderMeshInstanceFlags, RenderMeshInstances},
+        mesh::{RenderMeshInstance, RenderMeshInstanceFlags, RenderMeshInstances},
         render_entity::MainEntity,
         skeleton::{RenderSkeletonComponent, SkinUniforms},
         visibility::RenderLayers,
@@ -137,6 +137,76 @@ impl DepthPassPipeline<'_> {
     }
 }
 
+pub(crate) struct SidedPipelines {
+    single: wgpu::RenderPipeline,
+    double: wgpu::RenderPipeline,
+}
+
+impl SidedPipelines {
+    pub(crate) fn new(
+        cull_mode: Option<wgpu::Face>,
+        build: impl Fn(Option<wgpu::Face>) -> wgpu::RenderPipeline,
+    ) -> Self {
+        let single = build(cull_mode);
+        let double = match cull_mode {
+            Some(_) => build(None),
+            None => single.clone(),
+        };
+        Self { single, double }
+    }
+
+    fn get(&self, double_sided: bool) -> &wgpu::RenderPipeline {
+        if double_sided {
+            &self.double
+        } else {
+            &self.single
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct DepthBinKey {
+    double_sided: bool,
+    mesh: AssetId,
+}
+
+impl DepthBinKey {
+    pub(crate) fn of(instance: &RenderMeshInstance) -> Self {
+        Self {
+            double_sided: instance
+                .flags
+                .contains(RenderMeshInstanceFlags::DOUBLE_SIDED),
+            mesh: instance.mesh_asset_id,
+        }
+    }
+}
+
+impl ViewBatches<DepthBinKey> {
+    pub(crate) fn draw(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        pipelines: &SidedPipelines,
+        render_meshes: &RenderAssets<RenderMesh>,
+        skins: &SkinUniforms,
+    ) {
+        pass.set_vertex_buffer(1, self.instances.buffer().slice(..));
+        let mut bound = None;
+        for batch in &self.bins.batches {
+            let Some(mesh) = render_meshes.get(&batch.key.mesh) else {
+                continue;
+            };
+            if bound != Some(batch.key.double_sided) {
+                pass.set_pipeline(pipelines.get(batch.key.double_sided));
+                bound = Some(batch.key.double_sided);
+            }
+            pass.set_bind_group(1, skins.bind_group(), &[batch.skeleton_offset]);
+            pass.set_vertex_buffer(0, mesh.vertices.slice(..));
+            pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..mesh.index_count, 0, batch.instances.clone());
+        }
+    }
+}
+
 pub(crate) fn depth_pass_vertex_module(
     device: &wgpu::Device,
     capabilities: &RenderCapabilities,
@@ -173,8 +243,8 @@ pub(crate) struct CutoutBinKey {
 }
 
 pub(crate) struct CutoutPipelines<M> {
-    shadow: wgpu::RenderPipeline,
-    prepass: wgpu::RenderPipeline,
+    shadow: SidedPipelines,
+    prepass: SidedPipelines,
     _marker: PhantomData<fn() -> M>,
 }
 
@@ -204,15 +274,17 @@ impl<M: Material> CutoutPipelines<M> {
             immediate_size: 0,
         });
         let build = |label: &'static str, kind: DepthPassKind| {
-            DepthPassPipeline {
-                label,
-                kind,
-                layout: &layout,
-                vertex: &vertex,
-                fragment: Some(&fragment),
-                cull_mode: M::cull_mode(),
-            }
-            .build(device, capabilities)
+            SidedPipelines::new(M::cull_mode(), |cull_mode| {
+                DepthPassPipeline {
+                    label,
+                    kind,
+                    layout: &layout,
+                    vertex: &vertex,
+                    fragment: Some(&fragment),
+                    cull_mode,
+                }
+                .build(device, capabilities)
+            })
         };
         Some(Self {
             shadow: build("Cutout Shadow Pipeline", DepthPassKind::Shadow),
@@ -221,7 +293,7 @@ impl<M: Material> CutoutPipelines<M> {
         })
     }
 
-    fn get(&self, kind: DepthPassKind) -> &wgpu::RenderPipeline {
+    fn get(&self, kind: DepthPassKind) -> &SidedPipelines {
         match kind {
             DepthPassKind::Shadow => &self.shadow,
             DepthPassKind::Prepass => &self.prepass,
@@ -350,7 +422,6 @@ pub(crate) fn render_cutout_meshes<M: Material>(
         if let Some(rect) = view.rect {
             rect.apply(&mut pass);
         }
-        pass.set_pipeline(pipelines.get(view.kind));
         pass.set_bind_group(0, &view.view_proj, &[]);
         pass.set_vertex_buffer(1, view_batches.instances.buffer().slice(..));
         for batch in &view_batches.bins.batches {
@@ -360,6 +431,7 @@ pub(crate) fn render_cutout_meshes<M: Material>(
             ) else {
                 continue;
             };
+            pass.set_pipeline(pipelines.get(view.kind).get(material.double_sided));
             pass.set_bind_group(1, skins.bind_group(), &[batch.skeleton_offset]);
             pass.set_bind_group(2, &material.bind_group, &[]);
             pass.set_vertex_buffer(0, mesh.vertices.slice(..));

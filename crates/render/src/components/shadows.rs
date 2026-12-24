@@ -5,7 +5,6 @@ use concerto_ecs::{
     resource::{Res, ResMut, Resource},
     Query,
 };
-use concerto_foundation::assets::AssetId;
 use encase::{ShaderSize, UniformBuffer};
 use glam::{Mat4, Vec2, Vec3};
 use wgpu::{
@@ -28,7 +27,7 @@ use crate::{
         render_entity::MainEntity,
         skeleton::{RenderSkeletonComponent, SkinUniforms},
     },
-    depth_pass::{DepthPassKind, DepthPassView, DepthPassViews},
+    depth_pass::{DepthBinKey, DepthPassKind, DepthPassView, DepthPassViews},
     device::RenderDevice,
     frustum::Frustum,
     layouts::LightingLayout,
@@ -882,7 +881,7 @@ pub(crate) fn collect_shadow_depth_views(
 }
 
 #[derive(Resource, Default)]
-pub(crate) struct ShadowViewBatches(pub(crate) Vec<ViewBatches<AssetId>>);
+pub(crate) struct ShadowViewBatches(pub(crate) Vec<ViewBatches<DepthBinKey>>);
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn queue_shadow_meshes(
@@ -932,7 +931,7 @@ pub(crate) fn queue_shadow_meshes(
                     return None;
                 }
                 Some(BinCandidate {
-                    key: instance.mesh_asset_id,
+                    key: DepthBinKey::of(instance),
                     instance,
                     skeleton_offset: skeleton.map(|skeleton| skeleton.offset),
                 })
@@ -1005,19 +1004,13 @@ pub(crate) fn render_shadow_maps(
             continue;
         };
 
-        render_pass.set_pipeline(&pipeline.pipeline);
         render_pass.set_bind_group(0, &view_proj.bind_group, &[]);
-        render_pass.set_vertex_buffer(1, batches.instances.buffer().slice(..));
-
-        for batch in &batches.bins.batches {
-            let Some(mesh) = render_meshes.get(&batch.key) else {
-                continue;
-            };
-            render_pass.set_bind_group(1, skins.bind_group(), &[batch.skeleton_offset]);
-            render_pass.set_vertex_buffer(0, mesh.vertices.slice(..));
-            render_pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
-            render_pass.draw_indexed(0..mesh.index_count, 0, batch.instances.clone());
-        }
+        batches.draw(
+            &mut render_pass,
+            &pipeline.pipelines,
+            &render_meshes,
+            &skins,
+        );
     }
 }
 

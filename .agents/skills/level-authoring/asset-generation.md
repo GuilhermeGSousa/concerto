@@ -63,8 +63,13 @@ first task is refused for the plan, stop and tell the owner.
 
 4. **Import** with `import_source`, `source` that path. The answer lists the
    scene it made, under `content/levels/<level>/art/<piece>/`. An import that
-   replaces a texture already on screen is drawn with the old one until the
-   scene is opened again (#1241): `open_asset` another scene, then this one.
+   replaces a texture or a material already on screen is drawn with the old one
+   until the scene is opened again (#1241, #899): `open_asset` another scene,
+   then this one.
+
+   If the piece shows see-through gaps, `import_source` it again with
+   `settings` of `{"sides": "Double"}`, then open another scene and this one
+   again. Gaps that stay are holes in the mesh: go back to step 2.
 
 5. **Fit.** `open_asset` the piece's scene. `place_asset` the import's scene
    with `fit_to` naming the box. The answer ends with a line such as

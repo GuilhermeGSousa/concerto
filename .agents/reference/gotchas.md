@@ -159,7 +159,9 @@ fix the entry in the same commit as the change that made it false.
   clones the wgpu handles it draws with, so nothing is looked up at draw time.
   Opaque items draw in the order queued, which is plugin registration order, so
   the world grid still blends over the standard material. Blended instances are
-  one item each and are sorted across material types by distance.
+  one item each, or two for a double-sided one, its back and then its front at
+  the same distance, and are sorted across material types by distance. The sort
+  has to stay stable, or the two swap.
 - **A material's shader returns linear scene light.** The tonemapping pass
   applies exposure and the curve; a shader that tonemaps is tonemapped twice.
   `MaterialPlugin::pipeline_only` is the exception: its pipeline targets the
@@ -257,16 +259,20 @@ fix the entry in the same commit as the change that made it false.
   draw the masked instances of `M` into every one of them with `M`'s cutout
   shader, in `PrepassSet::Cutout`, loading the depth the uncut pass left. A
   new depth-only pass pushes a `DepthPassView` to get cutouts.
-- **Blended instances cast no shadow, and blended assets of different
-  material types do not interleave.** `flag_alpha_instances<M>` sets
-  `RenderMeshInstanceFlags::BLENDED`, and `CUTOUT` for a `Mask` asset of a
-  material with a cutout shader, every frame from the prepared material's
-  alpha mode, because `extract_mesh` overwrites the flags whenever it
-  extracts the mesh again, and `queue_shadow_meshes` skips the flag. Each
-  `MaterialPlugin<M>` sorts and draws only its own blended instances in
-  `RenderSet::Transparent`, so where blended surfaces of two types overlap,
-  one type is drawn wholly over the other whatever their distance; one sorted
-  phase across types is #898.
+- **The depth passes know a material only by its instance flags.**
+  `flag_material_instances<M>` sets `RenderMeshInstanceFlags::BLENDED`,
+  `DOUBLE_SIDED`, and `CUTOUT` for a `Mask` asset of a material with a cutout
+  shader, every frame from the prepared material, because `extract_mesh`
+  overwrites the flags whenever it extracts the mesh again. It runs before
+  `RenderSet::Queue`, where the shadow and prepass queues read them: `BLENDED`
+  is skipped, so blended instances cast no shadow, and `DOUBLE_SIDED` picks the
+  pipeline that culls nothing.
+- **The standard shader finds the back of a surface without `front_facing`.**
+  `pbr_fs` compares the triangle's plane, from the derivatives of the world
+  position, with the vertex normal and the eye, so a mirroring transform or a
+  triangle wound the wrong way is still lit on the side the camera sees.
+  Culling does go by winding, so a mirrored single-sided mesh is drawn inside
+  out (#1246).
 - **Present mode is whatever the surface lists first,** usually vsync. Frame
   rate is not a measure of CPU cost; see [docs/profiling.md](../../docs/profiling.md).
 
