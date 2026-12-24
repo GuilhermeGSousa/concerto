@@ -19,34 +19,13 @@ use concerto_reflect::Reflect;
 
 /// Where imported outputs are placed in a project's content tree.
 pub mod config;
+mod importers;
 pub mod metadata;
 
 use config::{content_address, ContentConfig};
 use metadata::{sidecar_path, OutputMetadata, SourceMetadata};
 
-static IMPORTERS: [&dyn ErasedImporter; 6] = [
-    &concerto_render::importers::image_importer::ImageImporter,
-    &concerto_gltf::gltf_importer::GltfImporter,
-    &concerto_obj::obj_importer::ObjImporter,
-    &concerto_bvh::bvh_importer::BvhImporter,
-    &concerto_audio::AudioImporter,
-    &concerto_lorewright::LoreImporter,
-];
-
-/// Every importer the import library runs.
-pub fn importers() -> &'static [&'static dyn ErasedImporter] {
-    &IMPORTERS
-}
-
-/// The importer for files with `extension`, given without a dot and in any case.
-pub fn importer_for(extension: &str) -> Option<&'static dyn ErasedImporter> {
-    let extension = extension.to_ascii_lowercase();
-    importers().iter().copied().find(|importer| {
-        importer
-            .supported_extensions()
-            .contains(&extension.as_str())
-    })
-}
+pub use importers::Importers;
 
 /// The settings given to one import.
 ///
@@ -101,15 +80,16 @@ impl ContentScan {
     /// # Errors
     ///
     /// Fails when `source` does not resolve, when `destination` is not a file
-    /// inside the project with the source's extension, when no importer reads the
-    /// extension, and when the sidecar cannot be read or its settings do not parse.
+    /// inside the project with the source's extension, when none of `importers`
+    /// reads the extension, and when the sidecar cannot be read or its settings do not parse.
     pub fn staged_settings(
         &self,
+        importers: &Importers,
         source: &Path,
         destination: &str,
     ) -> anyhow::Result<StagedSettings> {
         let placement = Placement::resolve(source, destination, &self.project_root)?;
-        let importer = importer_of(&placement.source, &placement.placed)?;
+        let importer = importers.reading(&placement.source, &placement.placed)?;
         let metadata = SourceMetadata::for_source(
             importer,
             &placement.placed,
@@ -137,7 +117,7 @@ pub fn embeds_by_default(kind: &str) -> bool {
     matches!(kind, "Mesh" | "StandardMaterial" | "Skeleton")
 }
 
-/// What [`import_source_into`] wrote.
+/// What [`Importers::import_source_into`] wrote.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImportedSource {
     /// Every content asset written, with its import provenance; one stored in the scene file has `embedded_in`.
@@ -217,74 +197,6 @@ fn loose_address(
         .unwrap_or_else(|| content_address(config, relative_source, name))
 }
 
-/// Imports a source in place and returns an entry, with provenance, for every content asset written.
-///
-/// No registry file is written. The source's committed `.import.toml` sidecar
-/// owns output UUIDs; scanning content headers finds their current locations,
-/// including files moved since the previous import. An output that has lost its
-/// import provenance belongs to the editor, is not rewritten, and is not
-/// returned. A source that emits a scene stores its meshes, materials and
-/// skeletons inside the scene's file unless the sidecar says `file = true`.
-///
-/// The complete plan is validated before writing. Files are staged and replaced
-/// individually; this is not a multi-file transaction or a concurrent writer API.
-///
-/// # Errors
-///
-/// Fails when `config` is invalid, when `source` or `project_root` does not
-/// resolve, when the content tree or the sidecar cannot be read, when the
-/// importer fails, and when an output cannot be written.
-pub fn import_source(
-    source: &Path,
-    project_root: &Path,
-    config: &ContentConfig,
-) -> anyhow::Result<Vec<AssetEntry>> {
-    config.validate()?;
-    let source = source
-        .canonicalize()
-        .with_context(|| format!("resolving source '{}'", source.display()))?;
-    std::fs::create_dir_all(project_root)?;
-    let project_root = project_root.canonicalize()?;
-    Ok(import_placed(
-        &source,
-        &source,
-        &project_root,
-        config,
-        ImportSettings::default(),
-    )?
-    .assets)
-}
-
-/// Imports `source` into the project as `destination`, copying it and every file it refers to.
-///
-/// Nothing is copied unless the import succeeds. Given `settings` are written to
-/// the sidecar, and given asset settings to the source's main asset.
-///
-/// # Errors
-///
-/// Fails when `config` is invalid, when `source` does not resolve, when
-/// `destination` is not a file inside the project with the source's extension,
-/// when the content tree or the sidecar cannot be read, when the importer fails,
-/// and when a file cannot be copied or written.
-pub fn import_source_into(
-    source: &Path,
-    destination: &str,
-    project_root: &Path,
-    config: &ContentConfig,
-    settings: ImportSettings,
-) -> anyhow::Result<ImportedSource> {
-    config.validate()?;
-    std::fs::create_dir_all(project_root)?;
-    let placement = Placement::resolve(source, destination, project_root)?;
-    import_placed(
-        &placement.source,
-        &placement.placed,
-        &placement.project_root,
-        config,
-        settings,
-    )
-}
-
 struct Placement {
     source: PathBuf,
     placed: PathBuf,
@@ -348,27 +260,6 @@ fn placed_path(target: &Path) -> PathBuf {
             _ => return target.to_path_buf(),
         }
     }
-}
-
-fn importer_of(read: &Path, source: &Path) -> anyhow::Result<&'static dyn ErasedImporter> {
-    let extension = extension_of(read);
-    importer_for(&extension).with_context(|| {
-        format!(
-            "no importer handles '.{extension}' (source '{}')",
-            source.display()
-        )
-    })
-}
-
-fn import_placed(
-    read: &Path,
-    source: &Path,
-    project_root: &Path,
-    config: &ContentConfig,
-    settings: ImportSettings,
-) -> anyhow::Result<ImportedSource> {
-    let importer = importer_of(read, source)?;
-    import_with(importer, read, source, project_root, config, settings)
 }
 
 struct Existing {
@@ -1270,45 +1161,62 @@ mod tests {
     use super::*;
     use concerto_asset_import::{Importer, NoSettings};
 
-    struct Extension {
-        extension: &'static str,
-        importer: Option<&'static str>,
+    struct Named {
+        name: &'static str,
+        extensions: &'static [&'static str],
+    }
+
+    impl Importer for Named {
+        type Settings = NoSettings;
+        type AssetSettings = NoSettings;
+
+        fn name(&self) -> &'static str {
+            self.name
+        }
+
+        fn supported_extensions(&self) -> &'static [&'static str] {
+            self.extensions
+        }
+
+        fn import(
+            &self,
+            _source_path: &Path,
+            _settings: &NoSettings,
+            _asset_settings: Option<&NoSettings>,
+            _ctx: &mut ImportContext,
+        ) -> Result<(), concerto_asset_import::ImportError> {
+            Ok(())
+        }
     }
 
     #[test]
-    fn each_extension_finds_its_importer_without_regard_to_case() {
-        let handled = |extension, importer| Extension {
-            extension,
-            importer: Some(importer),
+    fn an_importer_is_found_by_extension_in_any_case_and_refused_when_it_clashes() {
+        static MESH: Named = Named {
+            name: "mesh",
+            extensions: &["gltf", "glb"],
         };
-        let cases = [
-            handled("gltf", "gltf"),
-            handled("GLB", "gltf"),
-            handled("obj", "obj"),
-            handled("bvh", "bvh"),
-            handled("png", "image"),
-            handled("jpg", "image"),
-            handled("JPEG", "image"),
-            handled("ogg", "audio"),
-            handled("wav", "audio"),
-            handled("lore", "lorewright"),
-            Extension {
-                extension: "mtl",
-                importer: None,
-            },
-            Extension {
-                extension: "txt",
-                importer: None,
-            },
-        ];
-        for case in &cases {
-            assert_eq!(
-                importer_for(case.extension).map(|importer| importer.name()),
-                case.importer,
-                "{}",
-                case.extension
-            );
+        static SAME_NAME: Named = Named {
+            name: "mesh",
+            extensions: &["obj"],
+        };
+        static SAME_EXTENSION: Named = Named {
+            name: "other",
+            extensions: &["obj", "GLB"],
+        };
+        let mut importers = Importers::default();
+        importers.register(&MESH).unwrap();
+
+        let same_name = importers.register(&SAME_NAME).unwrap_err().to_string();
+        assert!(same_name.contains("'mesh'"), "{same_name}");
+        let same_extension = importers.register(&SAME_EXTENSION).unwrap_err().to_string();
+        for part in ["'mesh'", "'other'", "'.GLB'"] {
+            assert!(same_extension.contains(part), "{same_extension}");
         }
+
+        let found = |extension| importers.for_extension(extension).map(|found| found.name());
+        assert_eq!(found("gltf"), Some("mesh"));
+        assert_eq!(found("GLB"), Some("mesh"));
+        assert_eq!(found("obj"), None, "a refused importer adds nothing");
     }
 
     #[derive(serde::Serialize, serde::Deserialize)]
@@ -1376,7 +1284,7 @@ mod tests {
         type AssetSettings = NoSettings;
 
         fn name(&self) -> &'static str {
-            "bvh"
+            "scripted"
         }
 
         fn supported_extensions(&self) -> &'static [&'static str] {

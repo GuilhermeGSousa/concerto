@@ -32,6 +32,15 @@ which one a game has.
 
 ## Importing
 
+The importer is an editor extension, so an editor has it only when its game asks
+for it. Add it to the game's `Cargo.toml`, then run `cargo concerto editor <dir>
+--update`:
+
+```toml
+[package.metadata.concerto.editor]
+plugins = [{ package = "concerto-lorewright-editor", install = "concerto_lorewright_editor::install" }]
+```
+
 Import the `.lore` file with the editor's Import… or the MCP tool
 `import_source`, as any source (see [asset-importing.md](asset-importing.md)).
 After the world changes, export over the same file and import it again; the

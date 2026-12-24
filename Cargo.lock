@@ -1221,15 +1221,20 @@ dependencies = [
  "bincode",
  "concerto",
  "concerto-app",
+ "concerto-asset-import",
+ "concerto-audio",
+ "concerto-bvh",
  "concerto-color",
  "concerto-debug-gizmos",
  "concerto-director",
  "concerto-ecs",
  "concerto-foundation",
+ "concerto-gltf",
  "concerto-import",
  "concerto-mcp",
  "concerto-mesh",
  "concerto-name",
+ "concerto-obj",
  "concerto-reflect",
  "concerto-render",
  "concerto-scene",
@@ -1340,15 +1345,12 @@ dependencies = [
  "anyhow",
  "bincode",
  "concerto-animation",
- "concerto-app",
  "concerto-asset-format",
  "concerto-asset-import",
- "concerto-audio",
  "concerto-bvh",
  "concerto-ecs",
  "concerto-foundation",
  "concerto-gltf",
- "concerto-lorewright",
  "concerto-mesh",
  "concerto-obj",
  "concerto-reflect",
@@ -1384,6 +1386,19 @@ dependencies = [
  "serde_json",
  "tempfile",
  "unicode-normalization",
+]
+
+[[package]]
+name = "concerto-lorewright-editor"
+version = "0.1.0"
+dependencies = [
+ "concerto",
+ "concerto-app",
+ "concerto-editor",
+ "concerto-foundation",
+ "concerto-import",
+ "concerto-lorewright",
+ "tempfile",
 ]
 
 [[package]]

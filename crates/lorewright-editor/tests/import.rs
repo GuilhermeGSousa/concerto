@@ -1,30 +1,37 @@
+//! A Lorewright world goes through the editor's importers into an asset a game reads.
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 use concerto_app::{
+    App,
     main_schedule::MainSchedulePlugin,
     plugins::{AssetManagerPlugin, TimePlugin},
-    App,
 };
+use concerto_editor::import::ImportPlugin;
 use concerto_foundation::assets::{
-    asset_server::AssetServer, asset_store::AssetStore, registry::AssetRegistry, AssetId,
-    ContentAssetRoot,
+    AssetId, ContentAssetRoot, asset_server::AssetServer, asset_store::AssetStore,
+    registry::AssetRegistry,
 };
-use concerto_import::config::ContentConfig;
-use concerto_import::import_source_into;
+use concerto_import::{Importers, config::ContentConfig};
 use concerto_lorewright::{LoreAudience, LoreDatabase, LoreNote, LorewrightPlugin};
 
 fn import(project: &Path) -> AssetId {
     let source =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../lorewright/tests/fixtures/saltreach.lore");
-    let imported = import_source_into(
-        &source,
-        "assets/saltreach.lore",
-        project,
-        &ContentConfig::default(),
-        Default::default(),
-    )
-    .expect("import succeeds");
+    let mut editor = App::new();
+    editor.register_plugin(ImportPlugin);
+    concerto_lorewright_editor::install(&mut editor);
+    let imported = editor
+        .get_resource::<Importers>()
+        .expect("the editor holds its importers")
+        .import_source_into(
+            &source,
+            "assets/saltreach.lore",
+            project,
+            &ContentConfig::default(),
+            Default::default(),
+        )
+        .expect("import succeeds");
     let [asset] = imported.assets.as_slice() else {
         panic!("a world is one asset, not {}", imported.assets.len());
     };

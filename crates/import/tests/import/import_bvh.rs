@@ -5,7 +5,6 @@ use concerto_animation::clip::AnimationClip;
 use concerto_foundation::assets::content::{decode_content_asset, resave_content_asset};
 use concerto_foundation::assets::registry::AssetRegistry;
 use concerto_import::config::ContentConfig;
-use concerto_import::import_source_into;
 use concerto_import::metadata::{sidecar_path, SourceMetadata};
 use concerto_reflect::ReflectedValue;
 
@@ -39,7 +38,7 @@ fn source(dir: &Path) -> std::path::PathBuf {
 }
 
 fn import(source: &Path, project: &Path) -> anyhow::Result<concerto_import::ImportedSource> {
-    import_source_into(
+    crate::importers().import_source_into(
         source,
         "assets/walk.bvh",
         project,

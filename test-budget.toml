@@ -11,12 +11,13 @@
 "crates/debug-gizmos" = 1
 "crates/director" = 4
 "crates/ecs" = 93
-"crates/editor" = 176
+"crates/editor" = 177
 "crates/foundation" = 67
 "crates/gameplay" = 11
 "crates/gltf" = 7
-"crates/import" = 25
+"crates/import" = 24
 "crates/lorewright" = 2
+"crates/lorewright-editor" = 1
 "crates/mcp" = 10
 "crates/mesh" = 10
 "crates/motion-matching" = 71

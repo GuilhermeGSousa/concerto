@@ -45,10 +45,13 @@ pub fn sidecar_path(source: &Path) -> PathBuf {
 impl SourceMetadata {
     /// Loads the import sidecar at `path` and checks it.
     ///
+    /// The importer it names need not be registered: a project may hold sources that only another
+    /// editor imports.
+    ///
     /// # Errors
     ///
-    /// Fails when the file cannot be read or parsed, has a version other than 1, names an importer
-    /// this crate does not have, or gives two outputs the same asset id.
+    /// Fails when the file cannot be read or parsed, has a version other than 1, or
+    /// gives two outputs the same asset id.
     pub fn load(path: &Path) -> anyhow::Result<Self> {
         let text = std::fs::read_to_string(path)
             .with_context(|| format!("reading source metadata '{}'", path.display()))?;
@@ -58,16 +61,6 @@ impl SourceMetadata {
             bail!(
                 "unsupported source metadata version {} in '{}'",
                 metadata.version,
-                path.display()
-            );
-        }
-        if !crate::importers()
-            .iter()
-            .any(|importer| importer.name() == metadata.importer)
-        {
-            bail!(
-                "unknown importer '{}' in '{}'",
-                metadata.importer,
                 path.display()
             );
         }
