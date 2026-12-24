@@ -127,6 +127,8 @@ out when the query is tried there.
 - `Settlement.links_in > 3` keeps to settlements, and so do the other built-in
   link fields and `[[folder/links]]` after a trait. Lorewright forgets the
   trait there.
+- `rivals.house != Marrin`, where no note in the world has a `house`, finds the
+  notes with rivals, as any `!=` does. Lorewright finds none.
 - `tags == ""` finds notes without tags. In Lorewright it finds none.
 - A date in the world's own calendar, `212 Stormgate 15`, compares as text in
   both; the calendar itself is not exported.
