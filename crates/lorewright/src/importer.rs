@@ -9,10 +9,10 @@ use crate::database::{
     LoreDatabase, LoreEnum, LoreIndex, LoreTrait, StoredField, StoredNote, StoredValue,
 };
 
-const FORMAT: &str = "concerto-lore";
+const FORMAT: &str = "lorewright-lore";
 const VERSION: u32 = 1;
 
-/// Imports the `.lore` file of `lorewright export concerto` as one [`LoreDatabase`] named `lore`.
+/// Imports the `.lore` file of `lorewright export lore` as one [`LoreDatabase`] named `lore`.
 pub struct LoreImporter;
 
 #[derive(Deserialize)]
@@ -100,14 +100,14 @@ impl LoreFile {
         let heading: Heading = serde_json::from_str(text).map_err(|err| err.to_string())?;
         if heading.format != FORMAT {
             return Err(format!(
-                "its format is '{}', not '{FORMAT}': write it with `lorewright export concerto`",
+                "its format is '{}', not '{FORMAT}': write it with `lorewright export lore`",
                 heading.format
             ));
         }
         if heading.version != VERSION {
             return Err(format!(
                 "it is version {} of the format and this engine reads version {VERSION}: update the \
-                 older of the two, Lorewright's Concerto plugin or the engine, and export again",
+                 older of the two, Lorewright's lore-file plugin or the engine, and export again",
                 heading.version
             ));
         }

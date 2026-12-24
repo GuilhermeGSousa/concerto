@@ -1,6 +1,6 @@
 //! Worlds written in [Lorewright](https://github.com/ABostrom/lorewright) as an asset a game can query.
 //!
-//! [`LoreImporter`] turns the `.lore` file of `lorewright export concerto` into one
+//! [`LoreImporter`] turns the `.lore` file of `lorewright export lore` into one
 //! [`LoreDatabase`], which holds every note with its traits, fields, links and text. A
 //! [`LoreQuery`], built in Rust or parsed from Lorewright's own query text, finds notes in it.
 

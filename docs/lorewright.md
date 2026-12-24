@@ -6,19 +6,19 @@ each with typed fields. Its world can be exported to one file, imported as one
 asset, and queried by the game.
 
 ```
-the writer's vault  ──(lorewright export concerto)──▶  assets/saltreach.lore
+the writer's vault  ──(lorewright export lore)──▶  assets/saltreach.lore
 assets/saltreach.lore  ──(import)──▶  content/saltreach/lore.gasset
 ```
 
 ## Exporting
 
-The format comes from `concerto`, one of Lorewright's optional plugins. It
+The format comes from `lore-file`, one of Lorewright's optional plugins. It
 needs Lorewright 2.0.48 or newer. Get it once, then export from the vault's
 folder:
 
 ```sh
-lorewright package get concerto
-lorewright export concerto --out ../my-game/assets --opt name=saltreach
+lorewright package get lore-file
+lorewright export lore --out ../my-game/assets --opt name=saltreach
 ```
 
 `name` is the file's name, `world` without it. `--where '<query>'` and

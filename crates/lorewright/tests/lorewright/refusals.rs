@@ -12,7 +12,7 @@ struct BadQuery {
 
 fn file(audience: &str, version: u32, notes: &str) -> String {
     format!(
-        r#"{{"format": "concerto-lore", "version": {version}, "audience": "{audience}",
+        r#"{{"format": "lorewright-lore", "version": {version}, "audience": "{audience}",
             "schema": {{"common": {{}}, "traits": {{}}}}, "notes": [{notes}]}}"#
     )
 }
@@ -34,7 +34,7 @@ fn a_file_or_a_query_that_makes_no_sense_is_refused_saying_where() {
         },
         BadFile {
             contents: r#"{"format": "lorewright-export", "version": 1, "notes": []}"#.into(),
-            says: "lorewright export concerto",
+            says: "lorewright export lore",
         },
         BadFile {
             contents: file("public", 2, ""),
