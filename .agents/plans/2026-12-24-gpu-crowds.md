@@ -321,6 +321,35 @@ Crates: `concerto-render`, and the struct literals of `RenderCapabilities` in
   `SkinPalettes`.
 - `test-budget.toml`: `crates/render` goes from 92 to 93.
 
+Done in `c494afe`. What the later tasks use from it:
+
+- **The surface.** `concerto_render::skin_palette`, not re-exported at the
+  crate root: `SkinPaletteLayout { pub palette_layout }` and `SkinPalettes`
+  with the methods of Shared names. Their constructors are crate-private, so
+  only `RenderPlugin::finish` makes them, and only with `gpu_skinning`.
+- **Ranges** bump from 0 with no reserved slot. A new range reads as zeros
+  until written, and a reused one holds its last owner's matrices. Reuse is
+  by exact length. A double free is not detected.
+- **A growth** starts from 1,024 matrices, replaces `buffer()` and
+  `bind_group()`, and submits its copy at once: a pass already recorded in
+  the frame that writes the old buffer is lost to the new one, so ranges are
+  allocated in `Extract`. Any `allocate` or `free` through `ResMut` marks the
+  resource changed, so "changed" means "may have grown".
+- **The seam.** `RenderPlugin::finish` keeps a `RenderCapabilities` the
+  render world holds and inserts it again, so other plugins' `finish` read
+  the narrowed one. Nothing stops a host claiming `gpu_skinning` on an
+  adapter without it; the docs say not to.
+- **The scenario** asserts one thing more than planned: a range the device's
+  largest buffer cannot hold is refused and the capacity stays. Its `Scene`
+  takes optional capabilities and finishes the plugins last.
+- **`Animate`'s order** was checked by hand, with members in every set, with
+  `Shadows` empty, and without `MaterialPlugin<StandardMaterial>`: the direct
+  edge to `Prepass` only matters when `Shadows` is empty. Task 4's scenario
+  guards the main pass with a copy recorded in `Animate`.
+- With wgpu's default limits the largest palette is 2,097,152 matrices, and
+  doubling from 1,024 lands on it exactly, so the clamp only bites on a
+  device a host built with other limits.
+
 ### Task 4: palette-skinned draws
 
 Crates: `concerto-render`, its `macros` sub-crate for the derive's attribute,
@@ -366,6 +395,57 @@ and `concerto-particles` for its `PhaseBindings` literal.
 - Docs: `docs/book/06-rendering.md`, `docs/scheduling.md` and the two entries
   of `.agents/reference/gotchas.md` the spec lists.
 
+Done in `675956b`. What the later tasks use from it, and what it decided
+where the spec was silent:
+
+- **The surface.** `concerto_render::skin_palette::PaletteSkinnedPart` and
+  `PaletteSkinnedInstances`, not re-exported at the crate root, as Shared
+  names has them. `PaletteSkinnedInstances` is not `Clone`, since it owns its
+  range. `MaterialPipeline::with_palette_pipelines` is public, as
+  `with_masked_pipeline` is.
+- **Inserting the component again does not free the old range.** Only removal
+  and despawn do. A consumer writes the component in place through
+  `Query<&mut PaletteSkinnedInstances>`, and frees a range itself when it
+  swaps one.
+- **A growth needs nothing of the renderer**: it takes `bind_group()` at draw
+  time. A consumer with its own bind group over `buffer()` rebuilds it when
+  `Res<SkinPalettes>::is_changed()`, which every `free` also sets, the hook's
+  included.
+- **A pass recorded in `RenderSet::Animate` in the frame of an allocation is
+  drawn that frame.** The scenario asserts it for the main pass with a copy
+  recorded there; for the depth passes it follows from the set order.
+- **The renderer logs nothing for the fallback.** The one warning naming the
+  adapter is Task 6's.
+- **Nothing checks that `palette.start + bone index` stays inside the
+  range.** Task 5's validation of a mesh's bone indices is the only guard.
+- **Depth draws every caster whatever its material type**, while only a
+  material that supports palette skinning draws a part in a camera's scene.
+  A masked material on a part with a palette discards in the main pass and
+  casts an uncut shadow; Task 5 refuses such materials.
+- **`RenderSet::Prepass` is never empty now**: `RenderPlugin` puts the depth
+  system in it, ordered after the binning. The gotchas file says so.
+- An item with `palette: true` where no `SkinPalettes` exists is skipped.
+- The scenario asserts four things beyond the plan: the second instance of a
+  shared draw is at its own place, a vertex with no weight follows bone 0, a
+  turned fallback character is lit (the only guard of the normal fix), and a
+  despawned character's range is handed out again.
+- Not checked on this machine: point and spot shadow maps with palette
+  casters, and the ambient occlusion prepass beyond one run by hand.
+- The owner's games are not in this container: a `PhaseBindings { .. }`
+  literal in them needs `palette: false`.
+
+**Two things about this machine, found while Tasks 4 and 5 ran side by side:**
+
+- **One build directory does not serve two checkouts.** Cargo names a
+  workspace crate's unit by its workspace-relative path, so a worktree
+  sharing `target/` takes the other checkout's build of a crate as fresh.
+  A task that runs beside another gets a build directory of its own.
+- **`/dev/null` was a regular file for fifteen minutes**, because a task ran
+  `rustc -o /dev/null` as root, which replaces the device with the compiler's
+  output. Cargo then cached a failed `rustc` probe in
+  `target/.rustc_info.json`. Never give `/dev/null` to `-o`, and check
+  `stat -c %F /dev/null` when a cargo failure makes no sense.
+
 ### Task 5: the GPU skeleton's main-world half
 
 Crates: `concerto-lmm`, `concerto-lmm-gpu` (new), the root `Cargo.toml` and
@@ -389,6 +469,51 @@ Crates: `concerto-lmm`, `concerto-lmm-gpu` (new), the root `Cargo.toml` and
   model and skeleton from the fixture files of `crates/lmm/tests/fixtures`,
   not by depending on that crate's tests.
 - `test-budget.toml`: `crates/lmm-gpu` is new at 1.
+
+Done in `6bd77a6`, built in a worktree beside Task 4 and brought over. What
+the later tasks use from it, and what it decided where the spec was silent:
+
+- **`GpuSkeletonInput`** (`crates/lmm-gpu/src/input.rs`), all crate-private:
+  `dt`, `play_rate` (the effective one), `search: GpuSearch` (`None`,
+  `Current`, `Trajectory`) and `query: Vec<f32>`, which holds
+  `feature_dims()` normalised values with 0 where no trajectory channel
+  writes, and means something only when `search` is `Trajectory`. It is
+  rewritten every frame in a game, and stays at rest in an edit `App`.
+- **The first search.** A character whose status first reads `Playing` in the
+  `Update` of frame N has its first input in that frame's `LateUpdate`, with
+  a real `dt` and no search, and its first search in frame N + 1. A
+  trajectory that is too short still restarts the timer, as on the node.
+- **Starting the two sides together.** Assets land in their stores in
+  `LateUpdate` and validation runs in `Update`, so a character spawned in the
+  frame its assets are added plays one frame later than a node spawned beside
+  it. A scenario lets the assets land for one `update()` before it spawns
+  either side.
+- **The fixture** (`tests/lmm-gpu/fixture.rs`): `OnnxFiles::trained()` and its
+  variants; `Assets::of(&App)` with `skeleton(bones)` (a chain, 1 m a bone,
+  inverse binds the inverse of the rest pose), `model(files, &skeleton)`
+  (`F` = 5, offset `[1, -1, 0, 0, 0]`, divisors `[2, 4, 1, 1, 1]`, rate 60, a
+  start of zeros), `mesh(bone_indices, bone_weights)` (one triangle) and
+  `material(alpha_mode)`; and `Stage`, a renderer-less `App`. An unused
+  helper fails the build, since dead code is denied in test binaries too.
+- **Waiting beats refused**: a character waits while anything it names is not
+  loaded, and only then takes the first refusal, model before parts.
+- **A warning is logged each time the status becomes a `Refused` it does not
+  already hold**, so refused, waiting, refused warns twice.
+- **The node keeps calling the private check**, which `bone_count` wraps, so
+  there is one copy.
+- **The two systems are crate-private**, since a public one could not name
+  `GpuSkeletonInput`. A game that writes `PredictedTrajectory` does it in
+  `Update`.
+- A play rate other than 1 allocates one `Vec` a search, in
+  `MotionMatchingTrajectory::rescaled`.
+- A model whose decompressor writes no bone, on a skeleton with none, passes
+  validation; Task 6 treats it as having nothing to animate.
+- An entity's name is `concerto_ecs::component::name::Name`.
+- The plugin does not track `GpuSkeleton`'s removals yet; Task 6 adds it.
+- `cargo deny` passes. It warns on a yanked `owned_ttf_parser` and on an
+  ignore entry no crate matches, neither from this work.
+- Not run: the inspector and the MCP tools on a `GpuSkeleton`. A throwaway
+  test showed it captures and spawns as a scene component.
 
 ### Task 6: the model and the crowd on the GPU, from start to palette
 
