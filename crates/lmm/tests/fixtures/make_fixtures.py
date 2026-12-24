@@ -1,3 +1,4 @@
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy
@@ -43,6 +44,14 @@ WRONG_POSE = POSE - 1
 NARROW_LATENT = 1
 NARROW_STATE = FEATURES + NARROW_LATENT
 
+TRAINED_SEED = 7
+DECOMPRESSOR_HIDDEN = [70]
+STEPPER_HIDDEN = [8, 12]
+PROJECTOR_HIDDEN = [8, 8, 8, 8]
+BIAS_DEVIATION = 0.25
+SMALLEST_DEVIATION = 1.0e-5
+STILL_LANE = STATE - 1
+
 
 def dense(shape, entries):
     values = numpy.zeros(shape, dtype=numpy.float32)
@@ -66,6 +75,103 @@ def write(name, weights, bias):
     model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", OPSET)])
     onnx.checker.check_model(model)
     onnx.save(model, Path(__file__).parent / f"{name}.onnx")
+
+
+@dataclass
+class Scaling:
+    mean: numpy.ndarray
+    deviation: numpy.ndarray
+
+
+@dataclass
+class Layer:
+    weights: numpy.ndarray
+    bias: numpy.ndarray
+
+
+def state_scaling(rng):
+    mean = rng.uniform(-0.5, 0.5, STATE)
+    deviation = rng.uniform(0.5, 2.0, STATE)
+    mean[STILL_LANE] *= SMALLEST_DEVIATION
+    deviation[STILL_LANE] = SMALLEST_DEVIATION
+    return Scaling(mean, deviation)
+
+
+def rate_scaling(rng):
+    mean = rng.uniform(-0.05, 0.05, STATE)
+    deviation = rng.uniform(0.15, 0.25, STATE)
+    mean[STILL_LANE] *= SMALLEST_DEVIATION
+    deviation[STILL_LANE] *= SMALLEST_DEVIATION
+    return Scaling(mean, deviation)
+
+
+def random_layers(rng, widths):
+    return [
+        Layer(
+            rng.normal(0.0, numpy.sqrt(2.0 / inputs), (outputs, inputs)),
+            rng.normal(0.0, BIAS_DEVIATION, outputs),
+        )
+        for inputs, outputs in zip(widths, widths[1:])
+    ]
+
+
+class OnnxChain:
+    def __init__(self):
+        self.nodes = []
+        self.constants = []
+
+    def append(self, operator, *constants, **attributes):
+        names = []
+        for values in constants:
+            names.append(f"constant_{len(self.constants)}")
+            array = numpy.asarray(values, dtype=numpy.float32)
+            self.constants.append(numpy_helper.from_array(array, names[-1]))
+        source = self.nodes[-1].output[0] if self.nodes else "input"
+        result = f"value_{len(self.nodes)}"
+        self.nodes.append(helper.make_node(operator, [source, *names], [result], **attributes))
+
+    def write(self, name, input_width, output_width):
+        self.nodes[-1].output[0] = "output"
+        graph = helper.make_graph(
+            self.nodes,
+            name,
+            [helper.make_tensor_value_info("input", TensorProto.FLOAT, ["batch", input_width])],
+            [helper.make_tensor_value_info("output", TensorProto.FLOAT, ["batch", output_width])],
+            self.constants,
+        )
+        model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", OPSET)])
+        onnx.checker.check_model(model)
+        onnx.save(model, Path(__file__).parent / f"{name}.onnx")
+
+
+def write_chain(name, layers, activation, input_scaling, output_scaling):
+    chain = OnnxChain()
+    if input_scaling is not None:
+        chain.append("Sub", input_scaling.mean)
+        chain.append("Div", input_scaling.deviation)
+    for layer in layers[:-1]:
+        chain.append("Gemm", layer.weights, layer.bias, transB=1)
+        chain.append(activation)
+    chain.append("Gemm", layers[-1].weights, layers[-1].bias, transB=1)
+    if output_scaling is not None:
+        chain.append("Mul", output_scaling.deviation)
+        chain.append("Add", output_scaling.mean)
+    chain.write(name, layers[0].weights.shape[1], layers[-1].weights.shape[0])
+
+
+def write_trained():
+    rng = numpy.random.default_rng(TRAINED_SEED)
+    state = state_scaling(rng)
+    rates = rate_scaling(rng)
+    pose = Scaling(dense(POSE, DECOMPRESSOR_BIAS), rng.uniform(0.05, 0.15, POSE))
+    features = Scaling(state.mean[:FEATURES], state.deviation[:FEATURES])
+    decompressor = random_layers(rng, [STATE, *DECOMPRESSOR_HIDDEN, POSE])
+    stepper = random_layers(rng, [STATE, *STEPPER_HIDDEN, STATE])
+    projector = random_layers(rng, [FEATURES, *PROJECTOR_HIDDEN, STATE])
+    write_chain("trained_decompressor", decompressor, "Relu", None, pose)
+    write_chain("trained_stepper", stepper, "Relu", state, rates)
+    write_chain("tanh_stepper", stepper, "Tanh", state, rates)
+    write_chain("trained_projector", projector, "Relu", features, state)
 
 
 def main():
@@ -116,6 +222,7 @@ def main():
             [0.0] * FEATURES + PROJECTED_LATENT[:NARROW_LATENT], dtype=numpy.float32
         ),
     )
+    write_trained()
 
 
 if __name__ == "__main__":

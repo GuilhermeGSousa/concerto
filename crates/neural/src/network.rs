@@ -6,6 +6,8 @@ use concerto_foundation::assets::{Asset, LoadableAsset};
 use serde::{de::Error, Deserialize, Deserializer, Serialize, Serializer};
 use tract_onnx::{prelude::*, tract_hir::infer::Factoid};
 
+use crate::dense::{DenseNetwork, NotDense};
+
 /// A neural network that runs on one input vector at a time.
 ///
 /// It is an asset, stored as the bytes of an ONNX file. Decoding one builds it, so every
@@ -19,6 +21,7 @@ pub struct Network {
     plan: Arc<TypedSimplePlan>,
     input_width: usize,
     output_width: usize,
+    dense: Result<DenseNetwork, NotDense>,
 }
 
 impl Network {
@@ -26,7 +29,8 @@ impl Network {
     ///
     /// The file's batch axis may be symbolic; it is fixed to one. The input width is the one the
     /// file declares, and the output width is read from the model once that has resolved its
-    /// shapes.
+    /// shapes. The file is also read as a chain of [dense layers](Self::dense); a file that is
+    /// not one still builds.
     ///
     /// # Errors
     ///
@@ -34,7 +38,17 @@ impl Network {
     /// the model does not have exactly one input and one output, or when either is not
     /// `[batch, width]` values of `f32` for a known `width`.
     pub fn from_onnx(bytes: Vec<u8>) -> anyhow::Result<Self> {
-        let model = tract_onnx::onnx().model_for_read(&mut Cursor::new(&bytes))?;
+        let reader = tract_onnx::onnx();
+        let file = reader
+            .proto_model_for_read(&mut Cursor::new(&bytes))
+            .context("the bytes are not an ONNX file")?;
+        let graph = file
+            .graph
+            .as_ref()
+            .context("the ONNX file holds no graph")?;
+        let model = reader
+            .model_for_proto_model(&file)
+            .context("the runtime cannot load the ONNX file")?;
         let inputs = model.input_outlets()?.len();
         ensure!(
             inputs == 1,
@@ -63,11 +77,13 @@ impl Network {
                 fact.shape
             ),
         };
+        let dense = DenseNetwork::from_graph(graph, input_width);
         Ok(Self {
             onnx: bytes,
             plan,
             input_width,
             output_width,
+            dense,
         })
     }
 
@@ -96,6 +112,26 @@ impl Network {
     /// Returns the number of values [`run`](Self::run) gives.
     pub fn output_width(&self) -> usize {
         self.output_width
+    }
+
+    /// Returns the network as a chain of dense layers, read from its file when it was built.
+    ///
+    /// The chain is the one learned motion matching's training writes, in this order:
+    ///
+    /// - an optional input scaling, `Sub` then `Div`, each by a constant of the input's width;
+    /// - `Gemm` then `Relu` for each hidden layer, and a last `Gemm`;
+    /// - an optional output scaling, `Mul` then `Add`, each by a constant of the output's width.
+    ///
+    /// Every operator reads the one before it. Every `Gemm` takes its weights, one row for each
+    /// output, and a bias as constants, with `alpha` and `beta` of 1, `transA` of 0 and `transB`
+    /// of 1.
+    ///
+    /// # Errors
+    ///
+    /// Returns why the file is anything else, naming the operator or the attribute that does not
+    /// fit. Such a network still [runs](Self::run).
+    pub fn dense(&self) -> Result<&DenseNetwork, &NotDense> {
+        self.dense.as_ref()
     }
 
     /// Runs the network on `input` and writes its result into `output`.
