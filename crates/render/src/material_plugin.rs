@@ -165,6 +165,11 @@ impl<M: Material> MaterialPipeline<M> {
     /// pipeline when the material has one. A `double_sided` asset gets the
     /// pipelines that cull neither side; a pipeline-only plugin ignores the
     /// flag.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the pipeline is built now and `M`'s shaders don't compose or
+    /// don't match its layout.
     pub fn pipeline_for(
         &self,
         alpha_mode: AlphaMode,
@@ -208,6 +213,11 @@ impl<M: Material> MaterialPipeline<M> {
     }
 
     /// The pipeline that draws into a target of `samples` samples, built now if nothing has read it yet.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the pipeline is built now and `M`'s shaders don't compose or
+    /// don't match its layout.
     pub fn pipeline(&self, samples: u32) -> &wgpu::RenderPipeline {
         self.pipeline_for(AlphaMode::Opaque, false, samples)
     }
@@ -215,6 +225,11 @@ impl<M: Material> MaterialPipeline<M> {
     /// The pipeline that blends [`AlphaMode::Blend`] assets without writing depth into a target of `samples` samples, built now if nothing has read it yet.
     ///
     /// Returns `None` for a pipeline-only plugin.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the pipeline is built now and `M`'s shaders don't compose or
+    /// don't match its layout.
     pub fn blended_pipeline(&self, samples: u32) -> Option<&wgpu::RenderPipeline> {
         (!self.pipeline_only).then(|| {
             self.get(Variant {
@@ -229,6 +244,11 @@ impl<M: Material> MaterialPipeline<M> {
     ///
     /// Returns `None` for a pipeline-only plugin and for a material that culls
     /// neither side, whose one blended pipeline draws both.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the pipeline is built now and `M`'s shaders don't compose or
+    /// don't match its layout.
     pub fn blended_back_pipeline(&self, samples: u32) -> Option<&wgpu::RenderPipeline> {
         self.has_double_sided().then(|| {
             self.get(Variant {

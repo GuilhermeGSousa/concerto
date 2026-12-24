@@ -223,8 +223,13 @@ loading screen and hold its handle until its pipelines are built.
   it loads.
 - Changing a camera's `Msaa` during play builds the pipelines of every loaded
   material for the new count in that frame, unless they exist already.
-- A custom material whose shader doesn't match its bindings panics when the
-  first asset of that kind is prepared, not at startup.
+- A mesh without a material draws with a grey `StandardMaterial`, prepared when
+  the first such mesh appears. Loading any opaque, single-sided
+  `StandardMaterial` first builds the pipeline it needs.
+- A custom material whose shaders don't match its bindings panics when the
+  first asset of that kind is prepared, not at startup. So does one whose
+  cutout shader, or fragment shader under `ALPHA_TO_COVERAGE`, doesn't compile,
+  at its first `Mask` asset.
 - The pipelines of the sky, post effects, particles, text and the UI are built
   at startup, so turning an effect on builds none.
 

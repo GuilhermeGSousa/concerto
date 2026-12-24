@@ -9,6 +9,7 @@ use concerto_mesh::{Mesh, MeshComponent};
 use concerto_particles::ParticleEmitter;
 use concerto_render::{
     assets::material::{AlphaMode, StandardMaterial},
+    batching::RenderDrawStats,
     components::{camera::Camera, light::Light, material::MaterialComponent},
     gpu::Gpu,
     Msaa, ScreenSpaceAmbientOcclusion,
@@ -36,12 +37,29 @@ impl Scene {
     }
 }
 
-fn load(app: &App, alpha_mode: AlphaMode, double_sided: bool) -> AssetHandle<StandardMaterial> {
-    app.get_resource::<AssetServer>().unwrap().add(
-        StandardMaterial::default()
-            .with_alpha_mode(alpha_mode)
-            .with_double_sided(double_sided),
-    )
+#[derive(Clone, Copy, Debug)]
+struct Kind {
+    alpha_mode: AlphaMode,
+    double_sided: bool,
+    builds: isize,
+}
+
+impl Kind {
+    fn new(alpha_mode: AlphaMode, double_sided: bool, builds: isize) -> Self {
+        Self {
+            alpha_mode,
+            double_sided,
+            builds,
+        }
+    }
+
+    fn load(self, app: &App) -> AssetHandle<StandardMaterial> {
+        app.get_resource::<AssetServer>().unwrap().add(
+            StandardMaterial::default()
+                .with_alpha_mode(self.alpha_mode)
+                .with_double_sided(self.double_sided),
+        )
+    }
 }
 
 fn spawn_camera(app: &mut App, msaa: Msaa) -> Entity {
@@ -52,6 +70,9 @@ fn spawn_camera(app: &mut App, msaa: Msaa) -> Entity {
 
 #[test]
 fn loading_a_material_builds_its_pipelines_and_showing_anything_later_builds_none() {
+    if Gpu::request_for_test().is_none() {
+        return;
+    }
     let Some(app) = concerto::headless(|app| {
         app.register_plugin(DefaultPlugins);
     }) else {
@@ -64,23 +85,28 @@ fn loading_a_material_builds_its_pipelines_and_showing_anything_later_builds_non
     });
 
     let mask = AlphaMode::Mask { cutoff: 0.5 };
+    let kinds = [
+        Kind::new(AlphaMode::Opaque, false, 1),
+        Kind::new(AlphaMode::Opaque, true, 3),
+        Kind::new(mask, false, 3),
+        Kind::new(mask, true, 3),
+        Kind::new(AlphaMode::Blend, false, 1),
+        Kind::new(AlphaMode::Blend, true, 1),
+    ];
     let mut materials = Vec::new();
-    for alpha_mode in [AlphaMode::Opaque, mask, AlphaMode::Blend] {
-        for double_sided in [false, true] {
-            let kind = format!("{alpha_mode:?}, double-sided: {double_sided}");
-            let built = scene.built_by(|app| materials.push(load(app, alpha_mode, double_sided)));
-            assert!(built > 0, "the first {kind} builds what draws it");
-            let built = scene.built_by(|app| materials.push(load(app, alpha_mode, double_sided)));
-            assert_eq!(built, 0, "a second {kind} needs nothing new");
-        }
+    for kind in kinds {
+        let built = scene.built_by(|app| materials.push(kind.load(app)));
+        assert_eq!(built, kind.builds, "the first {kind:?}");
+        let built = scene.built_by(|app| materials.push(kind.load(app)));
+        assert_eq!(built, 0, "a second {kind:?} needs nothing new");
     }
 
     let built = scene.built_by(|app| {
         spawn_camera(app, Msaa::Off);
     });
-    assert!(
-        built > 0,
-        "a camera with another sample count needs its own"
+    assert_eq!(
+        built, 4,
+        "opaque and blended, each with its double-sided one, for the new sample count"
     );
 
     let shown = scene.built_by(|app| {
@@ -128,4 +154,13 @@ fn loading_a_material_builds_its_pipelines_and_showing_anything_later_builds_non
         ));
     });
     assert_eq!(shown, 0, "everything shown was built when it loaded");
+
+    let stats = scene
+        .app
+        .render()
+        .get_resource::<RenderDrawStats>()
+        .unwrap();
+    assert_eq!(stats.cameras.len(), 3);
+    assert!(stats.cameras.values().all(|camera| camera.draws > 0));
+    assert!(stats.shadow_layers.iter().any(|layer| layer.draws > 0));
 }

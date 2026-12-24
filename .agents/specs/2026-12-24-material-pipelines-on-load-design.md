@@ -99,8 +99,8 @@ flags; we can, with at most 14 for a material type.
 
 ### Pipelines built once, on demand
 
-A private `LazyPipeline` holds a `OnceLock<wgpu::RenderPipeline>`. Reading it
-builds the pipeline if nothing has yet. That is the "wait" rule, and it makes
+Each pipeline sits in a `OnceLock<wgpu::RenderPipeline>`. Reading it builds the
+pipeline if nothing has yet. That is the "wait" rule, and it makes
 drawing without a pipeline impossible.
 
 `MaterialPipeline<M>` holds one for each variant, with what building needs: the
