@@ -3,6 +3,8 @@ use concerto_editor::{
     import::{ImportStaging, RowState, accept_picked},
     project::{ProjectState, discover_project},
 };
+use concerto_import::Importers;
+use concerto_obj::obj_importer::ObjImporter;
 use std::path::PathBuf;
 
 #[test]
@@ -18,11 +20,16 @@ fn picked_files_open_the_dialog_validated_with_a_file_inside_the_project_staged_
     let mut state = ProjectState::default();
     state.project = Some(discover_project(project.path()).expect("discover").0);
     let mut staging = ImportStaging::default();
+    let mut importers = Importers::default();
+    importers
+        .register::<ObjImporter>()
+        .expect("the first importer");
 
     accept_picked(
         Some(vec![inside, outside, PathBuf::from("/elsewhere/notes.txt")]),
         &mut staging,
         &mut state,
+        &importers,
     );
 
     assert!(staging.visible);

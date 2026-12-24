@@ -35,6 +35,11 @@ taffy = "0.9.2"
 anyhow = "1"
 rfd = "0.15"
 concerto-import.workspace = true
+concerto-asset-import.workspace = true
+concerto-audio.workspace = true
+concerto-bvh.workspace = true
+concerto-gltf.workspace = true
+concerto-obj.workspace = true
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 schemars = "1"

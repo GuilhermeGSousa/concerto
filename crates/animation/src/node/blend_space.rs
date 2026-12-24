@@ -82,7 +82,7 @@ impl BlendSpace2DInstanceNode {
         Some(Corners {
             a: triangle.a,
             b: triangle.b,
-            b_share: (ab_sum > 1e-6).then(|| point.lambda_b / ab_sum),
+            b_share: (ab_sum > 1e-6).then_some(point.lambda_b / ab_sum),
             c: triangle.c,
             c_share: point.lambda_c,
         })

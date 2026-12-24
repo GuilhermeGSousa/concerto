@@ -19,7 +19,7 @@ use concerto_ecs::{
         listener::{IntoListener, Listener},
     },
 };
-use concerto_import::importer_for;
+use concerto_import::Importers;
 use concerto_reflect::Reflect;
 use concerto_ui::{
     elements::prelude::*,
@@ -156,10 +156,15 @@ impl ImportStaging {
         self.scan = None;
     }
 
-    fn confirm_checked(&mut self, queue: &mut ImportQueue, project: &ProjectState) {
+    fn confirm_checked(
+        &mut self,
+        queue: &mut ImportQueue,
+        project: &ProjectState,
+        importers: &Importers,
+    ) {
         let root = project.project.as_ref().map(|project| &project.root);
         if let Some(root) = root {
-            validate_rows(&mut self.rows, root);
+            validate_rows(&mut self.rows, root, importers);
         }
         self.confirm(queue);
         if let Some(root) = root {
@@ -276,6 +281,7 @@ fn edit_destinations(
     fields: Query<&DialogField>,
     mut staging: ResMut<ImportStaging>,
     project: Res<ProjectState>,
+    importers: Res<Importers>,
 ) {
     let edits: Vec<(usize, String)> = changes
         .read()
@@ -297,16 +303,17 @@ fn edit_destinations(
             && row.destination != destination
         {
             row.destination = destination;
-            stage_row(row, scan);
+            stage_row(row, scan, &importers);
         }
     }
-    validate_rows(rows, &project.root);
+    validate_rows(rows, &project.root, &importers);
 }
 
 fn write_settings(
     edited: Query<(Entity, &SettingsRows, &ReflectRows), Changed<ReflectRows>>,
     shown: Query<Entity, Added<ReflectRows>>,
     mut staging: ResMut<ImportStaging>,
+    importers: Res<Importers>,
 ) {
     for (entity, rows, value) in edited.iter() {
         if shown.contains_entity(entity) {
@@ -322,7 +329,7 @@ fn write_settings(
         let Some(importer) = row
             .source
             .extension()
-            .and_then(|extension| importer_for(&extension.to_string_lossy()))
+            .and_then(|extension| importers.for_extension(&extension.to_string_lossy()))
         else {
             continue;
         };
@@ -335,7 +342,7 @@ fn write_settings(
 }
 
 impl StagedImport {
-    fn shown_value(&self, kind: SettingsKind) -> Option<Box<dyn Reflect>> {
+    fn shown_value(&self, kind: SettingsKind, importers: &Importers) -> Option<Box<dyn Reflect>> {
         let Some(Ok(staged)) = &self.staged else {
             return None;
         };
@@ -347,13 +354,14 @@ impl StagedImport {
             ),
         };
         let value = edit.or(current)?;
-        let importer = importer_for(&self.source.extension()?.to_string_lossy())?;
+        let importer = importers.for_extension(&self.source.extension()?.to_string_lossy())?;
         Some(importer.clone_settings(value))
     }
 }
 
 fn show_settings(
     staging: Res<ImportStaging>,
+    importers: Res<Importers>,
     types: Res<AppTypeRegistry>,
     mut panels: Query<(&mut SettingsPanel, &mut UINode)>,
     mut sections: Query<(Entity, &SettingsSection, &mut UINode), Without<SettingsPanel>>,
@@ -389,7 +397,8 @@ fn show_settings(
         }
         let mut visible = false;
         for (section, kind, mut section_node) in sections.iter_mut() {
-            let value = selected.and_then(|index| staging.rows[index].shown_value(kind.0));
+            let value =
+                selected.and_then(|index| staging.rows[index].shown_value(kind.0, &importers));
             if section_node.visible != value.is_some() {
                 section_node.visible = value.is_some();
             }
@@ -426,6 +435,7 @@ fn press_keys(
     mut staging: ResMut<ImportStaging>,
     mut queue: ResMut<ImportQueue>,
     project: Res<ProjectState>,
+    importers: Res<Importers>,
     guard: Res<UnsavedGuard>,
 ) {
     for action in fired.read() {
@@ -449,7 +459,7 @@ fn press_keys(
         return;
     }
     requested.0 = false;
-    staging.confirm_checked(&mut queue, &project);
+    staging.confirm_checked(&mut queue, &project, &importers);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -684,6 +694,11 @@ mod tests {
         world.insert_resource(ActionMap::default());
         world.insert_resource(FocusedWidget::default());
         world.insert_resource(ImportQueue::default());
+        let mut importers = Importers::default();
+        importers
+            .register::<concerto_obj::obj_importer::ObjImporter>()
+            .expect("the first importer");
+        world.insert_resource(importers);
         world.insert_resource(UnsavedGuard::default());
         world.insert_resource(ConfirmRequested::default());
         world.insert_resource(EventChannel::<UITextInputChanged>::default());

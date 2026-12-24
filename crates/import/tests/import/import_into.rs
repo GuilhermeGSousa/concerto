@@ -8,9 +8,7 @@ use concerto_foundation::assets::content::{
 use concerto_foundation::assets::registry::{AssetEntry, AssetRegistry};
 use concerto_import::config::ContentConfig;
 use concerto_import::metadata::{sidecar_path, SourceMetadata};
-use concerto_import::{
-    import_source_into, ContentScan, ImportSettings, ImportedSource, StagedSettings,
-};
+use concerto_import::{ContentScan, ImportSettings, ImportedSource, StagedSettings};
 use concerto_render::assets::texture::{
     Compression, MaxSize, Texture, TextureRole, TextureSettings, TextureSource,
 };
@@ -157,14 +155,15 @@ fn a_source_imported_into_the_project_brings_the_files_it_refers_to_and_nothing_
         let scratch = tempfile::tempdir().expect("tempdir");
         let project = tempfile::tempdir().expect("tempdir");
         let source = (case.source)(project.path(), scratch.path());
-        let imported = import_source_into(
-            &source,
-            case.destination,
-            project.path(),
-            &config(),
-            Default::default(),
-        )
-        .unwrap_or_else(|error| panic!("{}: {error:#}", case.destination));
+        let imported = crate::importers()
+            .import_source_into(
+                &source,
+                case.destination,
+                project.path(),
+                &config(),
+                Default::default(),
+            )
+            .unwrap_or_else(|error| panic!("{}: {error:#}", case.destination));
 
         assert_eq!(imported.siblings, case.siblings, "{}", case.destination);
         assert_eq!(
@@ -232,14 +231,15 @@ fn an_import_that_cannot_complete_writes_nothing_and_keeps_what_was_there() {
             .iter()
             .map(|file| std::fs::read(project.path().join(file)).expect("seeded"))
             .collect();
-        import_source_into(
-            &source,
-            case.destination,
-            project.path(),
-            &config(),
-            Default::default(),
-        )
-        .expect_err(case.case);
+        crate::importers()
+            .import_source_into(
+                &source,
+                case.destination,
+                project.path(),
+                &config(),
+                Default::default(),
+            )
+            .expect_err(case.case);
         assert_eq!(files_under(project.path()), case.left, "{}", case.case);
         for (file, bytes) in case.left.iter().zip(before) {
             assert_eq!(
@@ -265,26 +265,28 @@ fn importing_again_keeps_every_asset_id_and_replaces_the_copied_files() {
     }
     let project = tempfile::tempdir().expect("tempdir");
     let gltf = source.path().join("triangle_ext.gltf");
-    let first = import_source_into(
-        &gltf,
-        "assets/tri.gltf",
-        project.path(),
-        &config(),
-        Default::default(),
-    )
-    .expect("first");
+    let first = crate::importers()
+        .import_source_into(
+            &gltf,
+            "assets/tri.gltf",
+            project.path(),
+            &config(),
+            Default::default(),
+        )
+        .expect("first");
 
     let mut buffer = std::fs::read(source.path().join("triangle_ext.bin")).expect("read");
     buffer[0] ^= 0x01;
     std::fs::write(source.path().join("triangle_ext.bin"), &buffer).expect("write");
-    let second = import_source_into(
-        &gltf,
-        "assets/tri.gltf",
-        project.path(),
-        &config(),
-        Default::default(),
-    )
-    .expect("second");
+    let second = crate::importers()
+        .import_source_into(
+            &gltf,
+            "assets/tri.gltf",
+            project.path(),
+            &config(),
+            Default::default(),
+        )
+        .expect("second");
 
     assert_eq!(
         std::fs::read(project.path().join("assets/triangle_ext.bin")).expect("read"),
@@ -305,14 +307,15 @@ fn copies_keep_the_permissions_of_their_sources() {
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).expect("chmod");
     }
     let project = tempfile::tempdir().expect("tempdir");
-    import_source_into(
-        &source.path().join("triangle_ext.gltf"),
-        "assets/tri.gltf",
-        project.path(),
-        &config(),
-        Default::default(),
-    )
-    .expect("the import succeeds");
+    crate::importers()
+        .import_source_into(
+            &source.path().join("triangle_ext.gltf"),
+            "assets/tri.gltf",
+            project.path(),
+            &config(),
+            Default::default(),
+        )
+        .expect("the import succeeds");
     for name in ["tri.gltf", "triangle_ext.bin"] {
         let mode = std::fs::metadata(project.path().join("assets").join(name))
             .expect("metadata")
@@ -422,14 +425,15 @@ fn typed_settings_reach_their_sidecar_and_texture_settings_survive_reimports() {
         .with_compression(Compression::Bc7)
         .with_max_size(MaxSize::S1024);
 
-    let image = import_source_into(
-        &picture_path,
-        "assets/picture.png",
-        root,
-        &config(),
-        asset_settings(given),
-    )
-    .expect("the image imports");
+    let image = crate::importers()
+        .import_source_into(
+            &picture_path,
+            "assets/picture.png",
+            root,
+            &config(),
+            asset_settings(given),
+        )
+        .expect("the image imports");
     let ImportedTexture {
         texture: main,
         source: main_source,
@@ -443,7 +447,7 @@ fn typed_settings_reach_their_sidecar_and_texture_settings_survive_reimports() {
     assert!(!sidecar.contains("settings"), "{sidecar}");
     let staged = ContentScan::new(root, &config())
         .expect("the project scans")
-        .staged_settings(&picture_path, "assets/picture.png")
+        .staged_settings(&crate::importers(), &picture_path, "assets/picture.png")
         .expect("the image stages");
     assert_eq!(
         staged
@@ -453,14 +457,15 @@ fn typed_settings_reach_their_sidecar_and_texture_settings_survive_reimports() {
         Some(&given)
     );
 
-    let first = import_source_into(
-        &gltf,
-        "assets/materials.gltf",
-        root,
-        &config(),
-        ImportSettings::default(),
-    )
-    .expect("the glTF imports");
+    let first = crate::importers()
+        .import_source_into(
+            &gltf,
+            "assets/materials.gltf",
+            root,
+            &config(),
+            ImportSettings::default(),
+        )
+        .expect("the glTF imports");
     for (name, image, role) in [
         ("texture/0", 0, TextureRole::Color),
         ("texture/1_linear", 1, TextureRole::Normal),
@@ -488,14 +493,15 @@ fn typed_settings_reach_their_sidecar_and_texture_settings_survive_reimports() {
         AssetRegistry::from_content_tree(root, "content", "gasset").expect("registry");
     resave_content_asset(&edited, root, &normal_entry.address, &mut registry).expect("resave");
     write_material_gltf(scratch.path(), 4);
-    let second = import_source_into(
-        &gltf,
-        "assets/materials.gltf",
-        root,
-        &config(),
-        ImportSettings::default(),
-    )
-    .expect("the glTF imports again");
+    let second = crate::importers()
+        .import_source_into(
+            &gltf,
+            "assets/materials.gltf",
+            root,
+            &config(),
+            ImportSettings::default(),
+        )
+        .expect("the glTF imports again");
     let normal = imported_texture(root, &second, "texture/1_linear").texture;
     assert_eq!(normal.settings.compression, Compression::Bc7);
     let added = imported_texture(root, &second, "texture/3");
@@ -507,50 +513,54 @@ fn typed_settings_reach_their_sidecar_and_texture_settings_survive_reimports() {
     let (mut header, _) = ContentAssetHeader::read(&file).expect("content asset");
     header.uncooked = None;
     std::fs::write(&path, header.write(b"not a texture").expect("encode")).expect("write");
-    let third = import_source_into(
-        &gltf,
-        "assets/materials.gltf",
-        root,
-        &config(),
-        ImportSettings::default(),
-    )
-    .expect("a texture that does not decode re-imports");
+    let third = crate::importers()
+        .import_source_into(
+            &gltf,
+            "assets/materials.gltf",
+            root,
+            &config(),
+            ImportSettings::default(),
+        )
+        .expect("a texture that does not decode re-imports");
     let normal = imported_texture(root, &third, "texture/1_linear").texture;
     assert_eq!(normal.settings, TextureSettings::default());
 
-    let mistyped = import_source_into(
-        &gltf,
-        "assets/materials.gltf",
-        root,
-        &config(),
-        asset_settings(given),
-    )
-    .expect_err("a glTF has no asset settings");
+    let mistyped = crate::importers()
+        .import_source_into(
+            &gltf,
+            "assets/materials.gltf",
+            root,
+            &config(),
+            asset_settings(given),
+        )
+        .expect_err("a glTF has no asset settings");
     assert!(
         format!("{mistyped:#}").contains("NoSettings"),
         "{mistyped:#}"
     );
-    let underivable = import_source_into(
-        &picture_path,
-        "assets/fresh.png",
-        root,
-        &config(),
-        asset_settings(TextureSettings::default().with_compression(Compression::Bc5)),
-    )
-    .expect_err("settings a colour texture cannot derive in are refused");
+    let underivable = crate::importers()
+        .import_source_into(
+            &picture_path,
+            "assets/fresh.png",
+            root,
+            &config(),
+            asset_settings(TextureSettings::default().with_compression(Compression::Bc5)),
+        )
+        .expect_err("settings a colour texture cannot derive in are refused");
     let message = format!("{underivable:#}");
     assert!(message.contains("sRGB"), "{message}");
 
     let walk = scratch.path().join("walk.bvh");
     std::fs::write(&walk, WALK).expect("write bvh");
-    import_source_into(
-        &walk,
-        "assets/walk.bvh",
-        root,
-        &config(),
-        ImportSettings::default(),
-    )
-    .expect("the BVH imports");
+    crate::importers()
+        .import_source_into(
+            &walk,
+            "assets/walk.bvh",
+            root,
+            &config(),
+            ImportSettings::default(),
+        )
+        .expect("the BVH imports");
     let sidecar = sidecar_path(&root.join("assets/walk.bvh"));
     let mut metadata = SourceMetadata::load(&sidecar).expect("sidecar");
     assert!(metadata.settings.is_empty(), "{:?}", metadata.settings);
@@ -558,23 +568,24 @@ fn typed_settings_reach_their_sidecar_and_texture_settings_survive_reimports() {
     std::fs::write(&sidecar, toml::to_string(&metadata).expect("encode")).expect("write");
     let StagedSettings { mut settings, .. } = ContentScan::new(root, &config())
         .expect("the project scans")
-        .staged_settings(&walk, "assets/walk.bvh")
+        .staged_settings(&crate::importers(), &walk, "assets/walk.bvh")
         .expect("the BVH stages");
     settings
         .downcast_mut::<BvhSettings>()
         .expect("BVH settings")
         .scale = 0.5;
-    import_source_into(
-        &walk,
-        "assets/walk.bvh",
-        root,
-        &config(),
-        ImportSettings {
-            settings: Some(settings),
-            asset_settings: None,
-        },
-    )
-    .expect("the BVH imports with its settings");
+    crate::importers()
+        .import_source_into(
+            &walk,
+            "assets/walk.bvh",
+            root,
+            &config(),
+            ImportSettings {
+                settings: Some(settings),
+                asset_settings: None,
+            },
+        )
+        .expect("the BVH imports with its settings");
     let written = SourceMetadata::load(&sidecar).expect("sidecar").settings;
     assert_eq!(written["scale"].as_float(), Some(0.5), "{written:?}");
     assert_eq!(
@@ -592,7 +603,7 @@ fn typed_settings_reach_their_sidecar_and_texture_settings_survive_reimports() {
     .expect("write");
     let malformed = ContentScan::new(root, &config())
         .expect("the project scans")
-        .staged_settings(&walk, "assets/walk.bvh")
+        .staged_settings(&crate::importers(), &walk, "assets/walk.bvh")
         .err()
         .expect("an unparsable sidecar does not stage");
     assert!(format!("{malformed:#}").contains("scale"), "{malformed:#}");

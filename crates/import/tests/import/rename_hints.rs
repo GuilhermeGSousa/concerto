@@ -5,7 +5,7 @@ use concerto_foundation::assets::content::ContentAssetHeader;
 use concerto_foundation::assets::AssetId;
 use concerto_import::config::ContentConfig;
 use concerto_import::metadata::{sidecar_path, SourceMetadata};
-use concerto_import::{import_source_into, ImportedSource};
+use concerto_import::ImportedSource;
 
 const WALK: &str = "HIERARCHY
 ROOT Hips
@@ -31,7 +31,7 @@ Frame Time: 0.0333333
 ";
 
 fn import(source: &Path, destination: &str, project: &Path) -> anyhow::Result<ImportedSource> {
-    import_source_into(
+    crate::importers().import_source_into(
         source,
         destination,
         project,

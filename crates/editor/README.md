@@ -69,6 +69,13 @@ own: an extension tool named as an editor tool, or as another extension's, is
 refused when the `App` is built under `--mcp`, with the panic
 ``MCP tool `<name>` is added twice``, so the editor never starts with it.
 
+To make the editor import another kind of file, `install` calls
+`app.register_importer::<MyImporter>()`
+(`concerto_editor::import::ImporterAppExt`), and **Import…** and
+`import_source` take it like the engine's own; [Writing a new
+importer](../../docs/asset-importing.md#writing-a-new-importer) has the whole of
+it.
+
 `install` runs on the editor's `App`, and the scenes are edited and played in
 `App`s of their own, built from the game's recipe and the scene tools. To add
 to those, an extension calls
@@ -1066,7 +1073,8 @@ revealed.
 ## Importing
 
 **Import…** beside the Asset Browser search opens a file picker for glTF, OBJ, BVH, image,
-Ogg and WAV sources; several files can be picked at once. A dialog then lists each
+Ogg and WAV sources, and those of any importer an [extension
+crate](#extension-crates) added; several files can be picked at once. A dialog then lists each
 file with the project-relative destination it will be copied to, which you can
 edit before confirming. Enter confirms and Escape cancels. Selecting a file
 shows its settings below the list: **Import settings**, the importer's own,

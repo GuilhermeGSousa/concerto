@@ -210,15 +210,11 @@ impl<T: Reflect + Default> List for Vec<T> {
     }
 
     fn get(&self, index: usize) -> Option<&dyn Reflect> {
-        self.as_slice()
-            .get(index)
-            .map(|value| value as &dyn Reflect)
+        <[T]>::get(self, index).map(|value| value as &dyn Reflect)
     }
 
     fn get_mut(&mut self, index: usize) -> Option<&mut dyn Reflect> {
-        self.as_mut_slice()
-            .get_mut(index)
-            .map(|value| value as &mut dyn Reflect)
+        <[T]>::get_mut(self, index).map(|value| value as &mut dyn Reflect)
     }
 
     fn push_default(&mut self) {

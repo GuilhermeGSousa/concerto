@@ -1,6 +1,7 @@
 //! Importing source files into the open project.
 
 pub mod dialog;
+mod importers;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Component, Path, PathBuf};
@@ -16,28 +17,29 @@ use concerto_foundation::assets::{
     registry::{AssetEntry, AssetRegistry},
 };
 use concerto_import::config::ContentConfig;
-use concerto_import::{
-    ContentScan, ImportSettings, ImportedSource, StagedSettings, importer_for, importers,
-};
+use concerto_import::{ContentScan, ImportSettings, ImportedSource, Importers, StagedSettings};
 use concerto_reflect::{Reflect, TypeRegistry, to_json};
 
 use crate::project::{AssetsWritten, ProjectState};
+
+pub use importers::{DefaultImportersPlugin, ImporterAppExt};
 
 /// Imports a source into the project at `destination` with `settings`, bringing the files it refers to along.
 ///
 /// # Errors
 ///
 /// Fails when the project's content config cannot be read or is invalid, when `destination` is not a
-/// file inside the project with the source's extension, or when reading, converting or writing the
-/// source fails.
+/// file inside the project with the source's extension, when none of `importers` reads that
+/// extension, or when reading, converting or writing the source fails.
 pub fn import_source_into(
+    importers: &Importers,
     source: &Path,
     destination: &str,
     project_root: &Path,
     settings: ImportSettings,
 ) -> anyhow::Result<ImportedSource> {
     let config = ContentConfig::load_or_default(project_root)?;
-    concerto_import::import_source_into(source, destination, project_root, &config, settings)
+    importers.import_source_into(source, destination, project_root, &config, settings)
 }
 
 /// Scans the content of the project at `project_root` once, for staging a batch of rows against it.
@@ -126,26 +128,30 @@ pub fn stage_sources(sources: Vec<PathBuf>) -> Vec<StagedImport> {
 }
 
 /// Reads the settings `row` would import with at its destination from `scan`, dropping its edits.
-pub fn stage_row(row: &mut StagedImport, scan: &anyhow::Result<ContentScan>) {
+pub fn stage_row(
+    row: &mut StagedImport,
+    scan: &anyhow::Result<ContentScan>,
+    importers: &Importers,
+) {
     row.settings = None;
     row.asset_settings = None;
     row.staged = Some(match scan {
         Ok(scan) => scan
-            .staged_settings(&row.source, &row.destination)
+            .staged_settings(importers, &row.source, &row.destination)
             .map_err(|error| format!("{error:#}")),
         Err(error) => Err(format!("{error:#}")),
     });
 }
 
 /// Re-decides every row's state against the project on disk.
-pub fn validate_rows(rows: &mut [StagedImport], project_root: &Path) {
+pub fn validate_rows(rows: &mut [StagedImport], project_root: &Path, importers: &Importers) {
     let counts = destination_counts(rows);
     for row in rows.iter_mut() {
         let occurrences = counts
             .get(&normalised(&row.destination))
             .copied()
             .unwrap_or(0);
-        row.state = row.row_state(project_root, occurrences);
+        row.state = row.row_state(project_root, occurrences, importers);
     }
 }
 
@@ -184,7 +190,12 @@ fn placement_problem(destination: &str) -> Option<&'static str> {
 }
 
 impl StagedImport {
-    fn row_state(&self, project_root: &Path, occurrences: usize) -> RowState {
+    fn row_state(
+        &self,
+        project_root: &Path,
+        occurrences: usize,
+        importers: &Importers,
+    ) -> RowState {
         if let Some(problem) = placement_problem(&self.destination) {
             return RowState::Rejected(problem.into());
         }
@@ -192,7 +203,7 @@ impl StagedImport {
             return RowState::Rejected("listed twice".into());
         }
         let source_extension = extension_of(&self.source);
-        if importer_for(&source_extension).is_none() {
+        if importers.for_extension(&source_extension).is_none() {
             return RowState::Rejected(format!("no importer for '.{source_extension}'"));
         }
         if extension_of(Path::new(&self.destination)) != source_extension {
@@ -333,6 +344,7 @@ pub fn accept_picked(
     sources: Option<Vec<PathBuf>>,
     staging: &mut ImportStaging,
     state: &mut ProjectState,
+    importers: &Importers,
 ) {
     let Some(sources) = sources else {
         state.status = "Import cancelled.".into();
@@ -345,9 +357,9 @@ pub fn accept_picked(
     keep_project_sources_in_place(&mut rows, &root);
     let scan = scan_content(&root);
     for row in &mut rows {
-        stage_row(row, &scan);
+        stage_row(row, &scan, importers);
     }
-    validate_rows(&mut rows, &root);
+    validate_rows(&mut rows, &root, importers);
     staging.rows = rows;
     staging.visible = !staging.rows.is_empty();
     staging.scan = Some(scan);
@@ -371,6 +383,7 @@ fn drive_picker(
     mut picker: ResMut<ImportPicker>,
     mut staging: ResMut<ImportStaging>,
     mut state: ResMut<ProjectState>,
+    importers: Res<Importers>,
 ) {
     if picker.job.as_ref().is_some_and(|job| job.is_finished()) {
         let finished = picker
@@ -379,7 +392,7 @@ fn drive_picker(
             .expect("the job was just observed as finished")
             .join();
         match finished {
-            Ok(picked) => accept_picked(picked, &mut staging, &mut state),
+            Ok(picked) => accept_picked(picked, &mut staging, &mut state, &importers),
             Err(_) => state.status = "The file picker failed.".into(),
         }
     }
@@ -390,11 +403,7 @@ fn drive_picker(
     {
         return;
     }
-    let extensions: Vec<&str> = importers()
-        .iter()
-        .flat_map(|importer| importer.supported_extensions())
-        .copied()
-        .collect();
+    let extensions: Vec<&str> = importers.extensions().collect();
     picker.job = Some(std::thread::spawn(move || {
         rfd::FileDialog::new()
             .add_filter("Assets", &extensions)
@@ -403,14 +412,13 @@ fn drive_picker(
 }
 
 /// Runs queued imports one at a time and adds each one's assets to the open project's registry.
+///
+/// It brings no importer: [`DefaultImportersPlugin`] and [`ImporterAppExt::register_importer`] add them.
 pub struct ImportPlugin;
 
 impl Plugin for ImportPlugin {
     fn build(&self, app: &mut App) {
-        let types = app.main_mut().world_mut().type_registry();
-        for importer in importers() {
-            importer.register_types(&mut types.write());
-        }
+        app.insert_resource(Importers::default());
         app.insert_resource(ImportQueue::default());
         app.insert_resource(ImportStaging::default());
         app.insert_resource(ImportPicker::default());
@@ -425,6 +433,7 @@ fn drive_imports(
     mut queue: ResMut<ImportQueue>,
     mut state: ResMut<ProjectState>,
     types: Res<AppTypeRegistry>,
+    importers: Res<Importers>,
 ) {
     let root = state.project.as_ref().map(|project| project.root.clone());
     if let Some(root) = &root {
@@ -462,14 +471,15 @@ fn drive_imports(
     queue.current = Some(name);
     queue.current_destination = Some(row.destination.clone());
     let types = types.clone();
+    let importers = importers.clone();
     queue.job = Some(std::thread::spawn(move || {
         let used = row.settings_used(&types);
         let settings = ImportSettings {
             settings: row.settings,
             asset_settings: row.asset_settings,
         };
-        let result =
-            import_source_into(&row.source, &row.destination, &root, settings).map_err(|error| {
+        let result = import_source_into(&importers, &row.source, &row.destination, &root, settings)
+            .map_err(|error| {
                 let error = format!("{error:#}");
                 log::error!(
                     "importing '{}' to '{}' in '{}' failed: {error}",
@@ -632,6 +642,15 @@ mod tests {
     use super::*;
     use concerto_foundation::assets::{content::ImportProvenance, registry::EmbeddedIn};
 
+    fn importers() -> Importers {
+        let mut importers = Importers::default();
+        importers
+            .register::<concerto_obj::obj_importer::ObjImporter>()
+            .and_then(|()| importers.register::<concerto_gltf::gltf_importer::GltfImporter>())
+            .expect("the importers read different files");
+        importers
+    }
+
     #[test]
     fn the_project_content_config_decides_where_assets_are_written() {
         let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../obj/tests/fixtures");
@@ -643,6 +662,7 @@ mod tests {
         std::fs::write(project.path().join("content.toml"), "extension = \"bin\"\n")
             .expect("write config");
         let imported = import_source_into(
+            &importers(),
             &source.path().join("square.obj"),
             "assets/square.obj",
             project.path(),
@@ -701,7 +721,7 @@ mod tests {
             })
             .collect();
 
-        validate_rows(&mut staged, project.path());
+        validate_rows(&mut staged, project.path(), &importers());
 
         for (row, staged) in table.iter().zip(&staged) {
             assert_eq!(staged.importable(), row.importable, "{}", row.destination);

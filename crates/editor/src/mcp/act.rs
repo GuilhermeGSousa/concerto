@@ -16,7 +16,7 @@ use concerto_foundation::{
     },
     transform::{GlobalTransform, Transform},
 };
-use concerto_import::importer_for;
+use concerto_import::Importers;
 use concerto_mcp::{
     AppMcpExt, McpServe, McpTool, Needs, PendingCall, ToolCalls, ToolError, answer_unanswered,
 };
@@ -576,6 +576,7 @@ fn import_source(
     state: Res<ProjectState>,
     commands: Res<EditorCommands>,
     mut queue: ResMut<ImportQueue>,
+    importers: Res<Importers>,
     types: Res<AppTypeRegistry>,
     mut cmd: CommandQueue,
 ) {
@@ -603,8 +604,8 @@ fn import_source(
             Some(destination) => rows[0].destination = destination.clone(),
             None => keep_project_sources_in_place(&mut rows, &root),
         }
-        stage_row(&mut rows[0], &scan_content(&root));
-        validate_rows(&mut rows, &root);
+        stage_row(&mut rows[0], &scan_content(&root), &importers);
+        validate_rows(&mut rows, &root, &importers);
         if let RowState::Rejected(reason) = &rows[0].state {
             reply.err(ToolError::new(
                 "import_refused",
@@ -617,7 +618,7 @@ fn import_source(
         }
         let (Some(Ok(staged)), Some(importer)) = (
             &rows[0].staged,
-            importer_for(
+            importers.for_extension(
                 &rows[0]
                     .source
                     .extension()
@@ -686,7 +687,7 @@ fn patched(
         )
     };
     let type_id = (value.as_ref() as &dyn std::any::Any).type_id();
-    let stored = ReflectedValue::from_json(patch, type_id, types).map_err(&refused)?;
+    let stored = ReflectedValue::from_json(patch, type_id, types).map_err(refused)?;
     let warnings = stored.apply(value.as_mut());
     if let Some(warning) = warnings.first() {
         return Err(refused(warning.to_string()));

@@ -63,6 +63,7 @@ impl Default for BvhSettings {
 }
 
 /// Imports BVH motion capture files.
+#[derive(Default)]
 pub struct BvhImporter;
 
 impl Importer for BvhImporter {
