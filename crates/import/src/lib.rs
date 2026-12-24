@@ -117,7 +117,7 @@ pub fn embeds_by_default(kind: &str) -> bool {
     matches!(kind, "Mesh" | "StandardMaterial" | "Skeleton")
 }
 
-/// What [`import_source_into`] wrote.
+/// What [`Importers::import_source_into`] wrote.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ImportedSource {
     /// Every content asset written, with its import provenance; one stored in the scene file has `embedded_in`.
