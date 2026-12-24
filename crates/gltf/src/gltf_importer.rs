@@ -46,6 +46,7 @@ use uuid::Uuid;
 const LUMINOUS_EFFICACY: f32 = 683.0;
 
 /// The [`Importer`] of `.gltf` and `.glb` sources, registered under the name `gltf`.
+#[derive(Default)]
 pub struct GltfImporter;
 
 /// Importer settings read from the `[settings]` table of a glTF source's sidecar.

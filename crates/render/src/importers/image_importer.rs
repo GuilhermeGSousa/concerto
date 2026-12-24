@@ -6,6 +6,7 @@ use crate::assets::texture::{
 use concerto_asset_import::{ImportContext, ImportError, Importer, NoSettings};
 
 /// Imports PNG and JPEG files as [`Texture`]s, with [`TextureSettings`] per asset.
+#[derive(Default)]
 pub struct ImageImporter;
 
 impl SourceEncoding {

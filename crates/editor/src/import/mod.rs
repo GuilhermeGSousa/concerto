@@ -645,8 +645,8 @@ mod tests {
     fn importers() -> Importers {
         let mut importers = Importers::default();
         importers
-            .register(&concerto_obj::obj_importer::ObjImporter)
-            .and_then(|()| importers.register(&concerto_gltf::gltf_importer::GltfImporter))
+            .register::<concerto_obj::obj_importer::ObjImporter>()
+            .and_then(|()| importers.register::<concerto_gltf::gltf_importer::GltfImporter>())
             .expect("the importers read different files");
         importers
     }

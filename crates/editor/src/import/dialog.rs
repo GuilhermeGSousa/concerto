@@ -696,7 +696,7 @@ mod tests {
         world.insert_resource(ImportQueue::default());
         let mut importers = Importers::default();
         importers
-            .register(&concerto_obj::obj_importer::ObjImporter)
+            .register::<concerto_obj::obj_importer::ObjImporter>()
             .expect("the first importer");
         world.insert_resource(importers);
         world.insert_resource(UnsavedGuard::default());

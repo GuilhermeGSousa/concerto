@@ -182,21 +182,38 @@ fn a_project_swapped_mid_batch_gets_none_of_its_rows_or_entries() {
     );
 }
 
-struct Extension {
+struct Reads {
     name: &'static str,
-    reads: &'static [&'static str],
+    extensions: &'static [&'static str],
 }
 
-impl Importer for Extension {
+const READS: [Reads; 2] = [
+    Reads {
+        name: "saga",
+        extensions: &["saga"],
+    },
+    Reads {
+        name: "rival",
+        extensions: &["glb"],
+    },
+];
+
+#[derive(Default)]
+struct Extension<const ROW: usize>;
+
+type Saga = Extension<0>;
+type Rival = Extension<1>;
+
+impl<const ROW: usize> Importer for Extension<ROW> {
     type Settings = NoSettings;
     type AssetSettings = NoSettings;
 
     fn name(&self) -> &'static str {
-        self.name
+        READS[ROW].name
     }
 
     fn supported_extensions(&self) -> &'static [&'static str] {
-        self.reads
+        READS[ROW].extensions
     }
 
     fn import(
@@ -218,21 +235,17 @@ impl Importer for Extension {
 
 #[test]
 fn an_extension_adds_an_importer_beside_the_engines_and_cannot_take_their_files() {
-    static SAGA: Extension = Extension {
-        name: "saga",
-        reads: &["saga"],
-    };
-    static RIVAL: Extension = Extension {
-        name: "rival",
-        reads: &["glb"],
-    };
     let sources = tempfile::tempdir().expect("tempdir");
     let source = sources.path().join("winter.saga");
     std::fs::write(&source, "").expect("write");
     let project = tempfile::tempdir().expect("tempdir");
     let mut app = editor(project.path());
-    app.register_importer(&SAGA).expect("nothing reads .saga");
-    let refused = app.register_importer(&RIVAL).err().expect("glTF reads it");
+    app.register_importer::<Saga>()
+        .expect("nothing reads .saga");
+    let refused = app
+        .register_importer::<Rival>()
+        .err()
+        .expect("glTF reads it");
     assert_eq!(
         refused.to_string(),
         "importers 'gltf' and 'rival' both read '.glb' files"
