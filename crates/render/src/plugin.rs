@@ -38,6 +38,7 @@ use crate::{
     },
     resources::RenderContext,
     sets::{BackgroundSet, PostProcessSet, PrepassSet, RenderSet},
+    skin_palette::{SkinPaletteLayout, SkinPalettes},
     sky_light::SkyRadianceMap,
     systems::{
         render::{finish_render, present_window},
@@ -88,6 +89,10 @@ fn render_main(world: &mut World) {
 /// Sets up the render world's schedules, extraction and presentation.
 ///
 /// Builds on the [`Gpu`] and the [`DrawTarget`] its host inserted before the recipe ran.
+///
+/// The renderer is built for the [`RenderCapabilities`] of the `Gpu`'s adapter, unless the render
+/// world already holds a `RenderCapabilities` when the plugin finishes: that one is kept, and
+/// everything is built for it. A host or a test inserts one to turn a capability off.
 ///
 /// # Panics
 ///
@@ -174,6 +179,14 @@ impl Plugin for RenderPlugin {
                 .before(RenderSet::Background),
         )
         .configure_render_sets(Render, RenderSet::Background.after(RenderSet::Queue))
+        .configure_render_sets(
+            Render,
+            RenderSet::Animate
+                .after(RenderSet::Queue)
+                .before(RenderSet::Shadows)
+                .before(RenderSet::Prepass)
+                .before(RenderSet::Background),
+        )
         .configure_render_sets(Render, PrepassSet::Depth.before(PrepassSet::Cutout))
         .configure_render_sets(Render, PrepassSet::Cutout.before(PrepassSet::Read))
         .configure_render_sets(
@@ -300,7 +313,11 @@ impl Plugin for RenderPlugin {
 
         let skeleton_layout = SkeletonLayout::new(&device);
 
-        let capabilities = RenderCapabilities::from_adapter(&adapter);
+        let capabilities = app
+            .render()
+            .get_resource::<RenderCapabilities>()
+            .copied()
+            .unwrap_or_else(|| RenderCapabilities::from_adapter(&adapter));
         let tonemapping =
             TonemappingPipeline::new(&device, &capabilities, &camera_layouts, config.format);
 
@@ -325,6 +342,13 @@ impl Plugin for RenderPlugin {
         let batched_instance_buffers = BatchedInstanceBuffers {
             current_input_buffer: InstanceInputUniformBuffer::new(),
         };
+        if capabilities.gpu_skinning {
+            let skin_palette_layout = SkinPaletteLayout::new(&device);
+            let skin_palettes = SkinPalettes::new(&device, &skin_palette_layout);
+            app.render_mut()
+                .insert_resource(skin_palette_layout)
+                .insert_resource(skin_palettes);
+        }
 
         app.render_mut()
             .insert_resource(DummyRenderTexture::new(&device))

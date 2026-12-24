@@ -15,6 +15,7 @@ const WEBGL2: RenderCapabilities = RenderCapabilities {
     single_layer_texture_arrays: false,
     bc_textures: false,
     float_render_targets: true,
+    gpu_skinning: false,
 };
 
 const WEBGL2_WITHOUT_FLOAT_TARGETS: RenderCapabilities = RenderCapabilities {

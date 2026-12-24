@@ -1,6 +1,6 @@
 use concerto_ecs::SystemSet;
 
-/// The ordered phases of the render world: `Lights`, `Queue`, `Shadows`, `Prepass`, `Background`, `Draw`, `Transparent`, `PostProcess`, `Tonemap` and `Overlay` in
+/// The ordered phases of the render world: `Lights`, `Queue`, `Animate`, `Shadows`, `Prepass`, `Background`, `Draw`, `Transparent`, `PostProcess`, `Tonemap` and `Overlay` in
 /// [`Render`](concerto_app::schedule_groups::Render), `Present` in
 /// [`LateRender`](concerto_app::schedule_groups::LateRender).
 #[derive(SystemSet, Clone, PartialEq, Eq, Hash, Debug)]
@@ -9,6 +9,8 @@ pub enum RenderSet {
     Lights,
     /// Culling and binning mesh instances into each view's draws.
     Queue,
+    /// Recording compute passes whose results later passes read, such as bone palettes animated on the GPU.
+    Animate,
     /// Computing and rendering shadow maps.
     Shadows,
     /// Drawing what a scene pass reads before the scene is drawn, as ambient occlusion does from a depth prepass.

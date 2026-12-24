@@ -192,6 +192,7 @@ fn the_particle_shader_translates_to_glsl_es_300() {
         single_layer_texture_arrays: false,
         bc_textures: false,
         float_render_targets: false,
+        gpu_skinning: false,
     };
     let module = compose_shader(
         "particles.wgsl",
