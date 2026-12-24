@@ -63,7 +63,6 @@ concerto-gltf = { path = "crates/gltf", version = "0.1.0" }
 concerto-import = { path = "crates/import", version = "0.1.0" }
 concerto-jolt-ffi = { path = "crates/jolt-ffi", version = "0.1.0" }
 concerto-lorewright = { path = "crates/lorewright", version = "0.1.0" }
-concerto-lorewright-editor = { path = "crates/lorewright-editor", version = "0.1.0" }
 concerto-mcp = { path = "crates/mcp", version = "0.1.0" }
 concerto-mesh = { path = "crates/mesh", version = "0.1.0" }
 concerto-motion-matching = { path = "crates/motion-matching", version = "0.1.0" }
