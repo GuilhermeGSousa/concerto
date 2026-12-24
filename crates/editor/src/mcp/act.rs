@@ -687,7 +687,7 @@ fn patched(
         )
     };
     let type_id = (value.as_ref() as &dyn std::any::Any).type_id();
-    let stored = ReflectedValue::from_json(patch, type_id, types).map_err(&refused)?;
+    let stored = ReflectedValue::from_json(patch, type_id, types).map_err(refused)?;
     let warnings = stored.apply(value.as_mut());
     if let Some(warning) = warnings.first() {
         return Err(refused(warning.to_string()));

@@ -316,7 +316,7 @@ fn skinned_radius(points: &[Vec3], start: Vec3, end: Vec3) -> Option<f32> {
         total += (*point - (start + axis * along)).length();
         count += 1;
     }
-    (count >= MIN_SKIN_POINTS).then(|| total / count as f32)
+    (count >= MIN_SKIN_POINTS).then_some(total / count as f32)
 }
 
 enum ShapeAxis {

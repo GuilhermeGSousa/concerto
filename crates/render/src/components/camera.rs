@@ -145,7 +145,7 @@ impl PixelRect {
 
     /// Width over height, or `None` for an empty rect.
     pub fn aspect(&self) -> Option<f32> {
-        (!self.is_empty()).then(|| self.width as f32 / self.height as f32)
+        (!self.is_empty()).then_some(self.width as f32 / self.height as f32)
     }
 
     /// Restricts a render pass's viewport and scissor rect to this rect.
