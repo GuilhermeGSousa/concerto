@@ -22,7 +22,7 @@ fn picked_files_open_the_dialog_validated_with_a_file_inside_the_project_staged_
     let mut staging = ImportStaging::default();
     let mut importers = Importers::default();
     importers
-        .register(&ObjImporter)
+        .register::<ObjImporter>()
         .expect("the first importer");
 
     accept_picked(

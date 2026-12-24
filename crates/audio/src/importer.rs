@@ -7,6 +7,7 @@ use kira::sound::static_sound::StaticSoundData;
 use crate::AudioClip;
 
 /// Imports an `.ogg` or `.wav` source as one `AudioClip` named `main`, failing when it does not decode.
+#[derive(Default)]
 pub struct AudioImporter;
 
 impl Importer for AudioImporter {

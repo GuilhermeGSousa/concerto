@@ -1,8 +1,9 @@
 //! The importers an import can run, held as a value that anything may add to.
 use std::path::Path;
+use std::sync::Arc;
 
 use anyhow::{bail, Context};
-use concerto_asset_import::ErasedImporter;
+use concerto_asset_import::{ErasedImporter, Importer};
 use concerto_ecs::Resource;
 use concerto_foundation::assets::registry::AssetEntry;
 
@@ -13,21 +14,22 @@ use crate::{extension_of, import_with, ImportSettings, ImportedSource, Placement
 ///
 /// It starts empty: this crate has no importer of its own. In the editor it is
 /// a resource, filled by plugins with `register_importer`. No two importers in
-/// it have the same name or read the same extension. Cloning copies only
-/// references, so an import on another thread takes a clone.
+/// it have the same name or read the same extension. A clone shares the
+/// importers, so an import on another thread takes one.
 #[derive(Resource, Clone, Default)]
 pub struct Importers {
-    importers: Vec<&'static dyn ErasedImporter>,
+    importers: Vec<Arc<dyn ErasedImporter>>,
 }
 
 impl Importers {
-    /// Adds `importer`.
+    /// Adds the importer `I`.
     ///
     /// # Errors
     ///
     /// Fails, and adds nothing, when an importer with the same name is
-    /// registered or another one reads one of `importer`'s extensions.
-    pub fn register(&mut self, importer: &'static dyn ErasedImporter) -> anyhow::Result<()> {
+    /// registered or another one reads one of `I`'s extensions.
+    pub fn register<I: Importer + Default + 'static>(&mut self) -> anyhow::Result<()> {
+        let importer: Arc<dyn ErasedImporter> = Arc::new(I::default());
         let name = importer.name();
         if self.iter().any(|other| other.name() == name) {
             bail!("an importer named '{name}' is already registered");
@@ -45,12 +47,12 @@ impl Importers {
     }
 
     /// The registered importers, in the order they were added.
-    pub fn iter(&self) -> impl Iterator<Item = &'static dyn ErasedImporter> + '_ {
-        self.importers.iter().copied()
+    pub fn iter(&self) -> impl Iterator<Item = &dyn ErasedImporter> {
+        self.importers.iter().map(Arc::as_ref)
     }
 
     /// The importer for files with `extension`, given without a dot and in any case.
-    pub fn for_extension(&self, extension: &str) -> Option<&'static dyn ErasedImporter> {
+    pub fn for_extension(&self, extension: &str) -> Option<&dyn ErasedImporter> {
         self.iter().find(|importer| {
             importer
                 .supported_extensions()
@@ -69,7 +71,7 @@ impl Importers {
         &self,
         read: &Path,
         source: &Path,
-    ) -> anyhow::Result<&'static dyn ErasedImporter> {
+    ) -> anyhow::Result<&dyn ErasedImporter> {
         let extension = extension_of(read);
         self.for_extension(&extension).with_context(|| {
             format!(

@@ -1174,6 +1174,7 @@ implements `asset_import::Importer`:
 ```rust
 use asset_import::{ImportContext, ImportError, Importer, NoSettings};
 
+#[derive(Default)]
 pub struct MyImporter;
 
 impl Importer for MyImporter {
@@ -1240,7 +1241,7 @@ does it in its `install` function:
 use concerto_editor::import::ImporterAppExt;
 
 pub fn install(app: &mut App) {
-    app.register_importer(&MyImporter)
+    app.register_importer::<MyImporter>()
         .expect("no other importer reads .myext");
 }
 ```

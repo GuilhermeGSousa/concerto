@@ -13,6 +13,7 @@ const FORMAT: &str = "lorewright-lore";
 const VERSION: u32 = 1;
 
 /// Imports the `.lore` file of `lorewright export lore` as one [`LoreDatabase`] named `lore`.
+#[derive(Default)]
 pub struct LoreImporter;
 
 #[derive(Deserialize)]

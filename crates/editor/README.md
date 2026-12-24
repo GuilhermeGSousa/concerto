@@ -70,7 +70,7 @@ refused when the `App` is built under `--mcp`, with the panic
 ``MCP tool `<name>` is added twice``, so the editor never starts with it.
 
 To make the editor import another kind of file, `install` calls
-`app.register_importer(&MyImporter)`
+`app.register_importer::<MyImporter>()`
 (`concerto_editor::import::ImporterAppExt`), and **Import…** and
 `import_source` take it like the engine's own; [Writing a new
 importer](../../docs/asset-importing.md#writing-a-new-importer) has the whole of

@@ -12,6 +12,6 @@ use concerto_lorewright::LoreImporter;
 ///
 /// Panics when `app` is not the editor's, or when another importer reads `.lore` files.
 pub fn install(app: &mut App) {
-    app.register_importer(&LoreImporter)
+    app.register_importer::<LoreImporter>()
         .expect("the editor has no other importer for .lore files");
 }

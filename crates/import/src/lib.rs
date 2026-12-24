@@ -1161,21 +1161,43 @@ mod tests {
     use super::*;
     use concerto_asset_import::{Importer, NoSettings};
 
-    struct Named {
+    struct Reads {
         name: &'static str,
         extensions: &'static [&'static str],
     }
 
-    impl Importer for Named {
+    const READS: [Reads; 3] = [
+        Reads {
+            name: "mesh",
+            extensions: &["gltf", "glb"],
+        },
+        Reads {
+            name: "mesh",
+            extensions: &["obj"],
+        },
+        Reads {
+            name: "other",
+            extensions: &["obj", "GLB"],
+        },
+    ];
+
+    #[derive(Default)]
+    struct Named<const ROW: usize>;
+
+    type Mesh = Named<0>;
+    type SameName = Named<1>;
+    type SameExtension = Named<2>;
+
+    impl<const ROW: usize> Importer for Named<ROW> {
         type Settings = NoSettings;
         type AssetSettings = NoSettings;
 
         fn name(&self) -> &'static str {
-            self.name
+            READS[ROW].name
         }
 
         fn supported_extensions(&self) -> &'static [&'static str] {
-            self.extensions
+            READS[ROW].extensions
         }
 
         fn import(
@@ -1191,24 +1213,15 @@ mod tests {
 
     #[test]
     fn an_importer_is_found_by_extension_in_any_case_and_refused_when_it_clashes() {
-        static MESH: Named = Named {
-            name: "mesh",
-            extensions: &["gltf", "glb"],
-        };
-        static SAME_NAME: Named = Named {
-            name: "mesh",
-            extensions: &["obj"],
-        };
-        static SAME_EXTENSION: Named = Named {
-            name: "other",
-            extensions: &["obj", "GLB"],
-        };
         let mut importers = Importers::default();
-        importers.register(&MESH).unwrap();
+        importers.register::<Mesh>().unwrap();
 
-        let same_name = importers.register(&SAME_NAME).unwrap_err().to_string();
+        let same_name = importers.register::<SameName>().unwrap_err().to_string();
         assert!(same_name.contains("'mesh'"), "{same_name}");
-        let same_extension = importers.register(&SAME_EXTENSION).unwrap_err().to_string();
+        let same_extension = importers
+            .register::<SameExtension>()
+            .unwrap_err()
+            .to_string();
         for part in ["'mesh'", "'other'", "'.GLB'"] {
             assert!(same_extension.contains(part), "{same_extension}");
         }
