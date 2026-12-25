@@ -1,6 +1,8 @@
-//! Tests of the GPU skeleton's public behaviour: the status each character is given.
+//! Tests of the GPU skeleton's public behaviour: the status each character is given, and the
+//! palette each playing character is drawn with.
 
 mod fixture;
+mod playing;
 
 use std::{any::TypeId, mem::discriminant};
 

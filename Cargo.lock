@@ -1417,6 +1417,8 @@ name = "concerto-lmm-gpu"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bytemuck",
+ "concerto-animation",
  "concerto-app",
  "concerto-ecs",
  "concerto-foundation",
@@ -1426,9 +1428,11 @@ dependencies = [
  "concerto-neural",
  "concerto-reflect",
  "concerto-render",
+ "concerto-window",
  "glam 0.33.12",
  "log",
  "uuid",
+ "wgpu",
 ]
 
 [[package]]

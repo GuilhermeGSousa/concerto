@@ -13,11 +13,8 @@ use concerto_motion_matching::{
 };
 use concerto_neural::Network;
 use concerto_render::assets::material::{AlphaMode, StandardMaterial};
-use glam::{Mat4, Vec3};
+use glam::{Mat4, Quat, Vec3};
 use uuid::Uuid;
-
-const FEATURES: usize = 5;
-const LATENT: usize = 2;
 
 pub struct OnnxFiles {
     decompressor: &'static [u8],
@@ -63,10 +60,24 @@ impl Assets {
     }
 
     pub fn skeleton(&self, bones: u16) -> AssetHandle<Skeleton> {
-        let above = Vec3::new(0.0, 1.0, 0.0);
+        let rest: Vec<JointPose> = (0..bones)
+            .map(|bone| JointPose {
+                translation: if bone == 0 { Vec3::ZERO } else { Vec3::Y },
+                rotation: Quat::from_rotation_z(0.25),
+                scale: if bone == 1 {
+                    Vec3::new(1.0, 1.25, 0.8)
+                } else {
+                    Vec3::ONE
+                },
+            })
+            .collect();
+        let mut bind = Mat4::IDENTITY;
         let skeleton = Skeleton::new(
-            (0..bones)
-                .map(|bone| Mat4::from_translation(-above * f32::from(bone)))
+            rest.iter()
+                .map(|pose| {
+                    bind *= pose.to_mat4();
+                    bind.inverse()
+                })
                 .collect(),
             (0..bones).map(|bone| bone.checked_sub(1)).collect(),
             (0..bones)
@@ -76,12 +87,7 @@ impl Assets {
                     _ => format!("Bone{bone}").into(),
                 })
                 .collect(),
-            (0..bones)
-                .map(|bone| JointPose {
-                    translation: if bone == 0 { Vec3::ZERO } else { above },
-                    ..JointPose::IDENTITY
-                })
-                .collect(),
+            rest,
             (0..bones)
                 .map(|bone| Uuid::from_u128(u128::from(bone) + 1))
                 .collect(),
@@ -119,8 +125,8 @@ impl Assets {
                 divisors: vec![2.0, 4.0, 1.0, 1.0, 1.0],
             },
             start: StartState {
-                features: vec![0.0; FEATURES],
-                latent: vec![0.0; LATENT],
+                features: vec![0.3, -0.2, 0.1, 0.25, -0.15],
+                latent: vec![0.2, 0.0],
             },
         })
     }

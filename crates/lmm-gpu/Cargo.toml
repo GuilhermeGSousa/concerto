@@ -8,6 +8,7 @@ license.workspace = true
 
 [dependencies]
 anyhow = "1.0.97"
+bytemuck = { version = "1.22.0", features = ["derive"] }
 concerto-app.workspace = true
 concerto-ecs.workspace = true
 concerto-foundation.workspace = true
@@ -18,8 +19,17 @@ concerto-neural.workspace = true
 concerto-reflect.workspace = true
 concerto-render.workspace = true
 log = "0.4"
+wgpu = { version = "30.0.2", default-features = false, features = [
+    "wgsl",
+    "std",
+    "metal",
+    "naga-ir",
+    "fragile-send-sync-non-atomic-wasm",
+] }
 
 [dev-dependencies]
+concerto-animation.workspace = true
+concerto-window.workspace = true
 glam.workspace = true
 uuid = "1.18.1"
 
