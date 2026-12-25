@@ -33,6 +33,8 @@ const GAME_FILES: &[(&str, &str)] = &[
 const EDITOR_MANIFEST: &str = include_str!("../templates/editor/Cargo.toml.template");
 const EDITOR_MAIN: &str = include_str!("../templates/editor/src/main.rs");
 const EDITOR_MAIN_WITH_PLUGINS: &str = include_str!("../templates/editor/src/main_with_plugins.rs");
+const MCP_CONFIG: &str = ".mcp.json";
+const MCP_CONFIG_TEMPLATE: &str = include_str!("../templates/editor/mcp.json");
 
 const RELEASE_FILES: &[(&str, &str)] = &[
     (
@@ -148,7 +150,8 @@ impl Engine {
         }
     }
 
-    /// Creates a game project in `dir`, with its editor crate, and makes both workspace members.
+    /// Creates a game project in `dir`, with its editor crate and the `.mcp.json` that registers
+    /// that editor with Claude Code, and makes both crates workspace members.
     ///
     /// On failure it removes what it wrote.
     ///
@@ -232,8 +235,10 @@ impl Engine {
     ///
     /// It also writes the release files, the CI workflows, the Windows launcher and `engine-rev`,
     /// when the game is its own workspace beside a git checkout of the engine and its `Cargo.toml`
-    /// names that checkout by its relative path; the report says why when it does not.
-    /// On failure it removes the `editor/` directory and the release files it created.
+    /// names that checkout by its relative path; the report says why when it does not. A game
+    /// without a `.mcp.json` gets one that registers the editor with Claude Code as `concerto`.
+    /// On failure it removes the `editor/` directory, the release files and the `.mcp.json` it
+    /// created.
     ///
     /// # Errors
     ///
@@ -253,7 +258,7 @@ impl Engine {
         let own_root = workspace
             .as_ref()
             .is_none_or(|workspace| workspace.root == dir);
-        let absent = game.absent_release_files();
+        let absent = game.absent_generated_files();
         let mut report = Report::default();
         let added = game
             .write_editor(checkout.as_deref(), &mut report)
@@ -264,12 +269,11 @@ impl Engine {
             });
         if let Err(error) = added {
             let editor = dir.join("editor");
-            let cleaned =
-                fs::remove_dir_all(&editor).and_then(|()| game.remove_release_files(&absent));
+            let cleaned = fs::remove_dir_all(&editor).and_then(|()| game.remove_files(&absent));
             return Err(match cleaned {
                 Ok(()) => error,
                 Err(cleanup) => error.context(format!(
-                    "and {} and the release files could not be removed: {cleanup}",
+                    "and {}, the release files and {MCP_CONFIG} could not be removed: {cleanup}",
                     editor.display()
                 )),
             });
@@ -286,7 +290,7 @@ impl Engine {
     /// release files when the game qualifies for them.
     ///
     /// The engine is `engine`, or else the one the existing `editor/Cargo.toml` names. An existing
-    /// `engine-rev` is kept; only a missing one is written.
+    /// `engine-rev` or `.mcp.json` is kept; only a missing one is written.
     ///
     /// # Errors
     ///
@@ -1221,6 +1225,10 @@ impl Game {
         ] {
             write_file(&dir.join(path), &render(template, &vars), report)?;
         }
+        let mcp_config = dir.join(MCP_CONFIG);
+        if !mcp_config.exists() {
+            write_file(&mcp_config, &render(MCP_CONFIG_TEMPLATE, &vars), report)?;
+        }
         warn_if_absolute(checkout, dir, report);
         Ok(())
     }
@@ -1312,17 +1320,17 @@ impl Game {
         ))
     }
 
-    fn absent_release_files(&self) -> Vec<PathBuf> {
+    fn absent_generated_files(&self) -> Vec<PathBuf> {
         RELEASE_FILES
             .iter()
             .map(|(path, _)| *path)
-            .chain([ENGINE_REV])
+            .chain([ENGINE_REV, MCP_CONFIG])
             .map(|path| self.dir.join(path))
             .filter(|path| !path.exists())
             .collect()
     }
 
-    fn remove_release_files(&self, created: &[PathBuf]) -> std::io::Result<()> {
+    fn remove_files(&self, created: &[PathBuf]) -> std::io::Result<()> {
         for file in created.iter().filter(|file| file.exists()) {
             fs::remove_file(file)?;
             for parent in file
@@ -1960,6 +1968,7 @@ mod tests {
             ".gitignore",
             "editor/Cargo.toml",
             "editor/src/main.rs",
+            ".mcp.json",
         ] {
             assert!(published.join(file).is_file(), "{file} was not written");
         }
@@ -1983,6 +1992,10 @@ mod tests {
         assert_eq!(
             read(published.join("editor/src/main.rs")),
             "fn main() {\n    concerto_editor::run_with(\n        my_game::game,\n        concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/..\"),\n        &[\n            concerto_animation_editor::install,\n            concerto_texture_editor::install,\n        ],\n    );\n}\n"
+        );
+        assert_eq!(
+            read(published.join(".mcp.json")),
+            "{\n  \"mcpServers\": {\n    \"concerto\": {\n      \"command\": \"cargo\",\n      \"args\": [\"run\", \"-q\", \"-p\", \"my-game-editor\", \"--\", \"--mcp\"]\n    }\n  }\n}\n"
         );
         assert!(!published_report.warnings.is_empty());
 
@@ -2280,7 +2293,7 @@ mod tests {
                 assert_eq!(read(game.join("editor/notes.txt")), "mine");
             }
             assert_eq!(read(game.join(".github/CODEOWNERS")), "* @g\n");
-            for created in [".github/workflows", "tools", "engine-rev"] {
+            for created in [".github/workflows", "tools", "engine-rev", ".mcp.json"] {
                 assert!(!game.join(created).exists(), "{}: {created}", refusal.name);
             }
         }
@@ -2338,6 +2351,7 @@ mod tests {
         write_game(&dir);
         Engine::Published.add_editor(&dir).unwrap();
         write(dir.join("editor/src/notes.rs"), "mine");
+        write(dir.join(".mcp.json"), "mine");
         write_game_with_plugins(&dir, PLUGINS);
         let files = tree(&ws);
         let others = || -> Vec<String> {
@@ -2404,7 +2418,13 @@ mod tests {
         assert_eq!(read(dir.join(WORKFLOWS[0])), workflow);
         assert_eq!(read(dir.join("tools/editor.ps1")), launcher);
         assert_eq!(read(dir.join("engine-rev")), "pinned\n");
+        assert_eq!(read(dir.join(".mcp.json")), "mine");
         assert!(report.warnings.is_empty());
+
+        fs::remove_file(dir.join(".mcp.json")).unwrap();
+        Engine::update_editor(&dir, None).unwrap();
+
+        assert!(read(dir.join(".mcp.json")).contains("\"g-editor\""));
     }
 
     #[test]

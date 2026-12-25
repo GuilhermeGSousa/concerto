@@ -8,6 +8,8 @@ pub mod mesh;
 mod primitives;
 /// Rays and their intersection with boxes and meshes.
 pub mod ray;
+/// The meshes the engine builds itself and keeps under fixed ids, for shapes a scene sizes by its transform.
+pub mod shapes;
 /// Skeletons, their poses and the component that binds one to scene entities.
 pub mod skeleton;
 /// The vertex layout shared by meshes and the renderer.

@@ -37,6 +37,7 @@ hello/
   index.html          for `trunk serve`
   Trunk.toml
   editor/             the hello-editor crate: the editor, built with your game
+  .mcp.json           registers that editor with Claude Code
 ```
 
 The heart of it is `src/lib.rs`:

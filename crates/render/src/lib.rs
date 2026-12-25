@@ -62,6 +62,8 @@ pub mod sets;
 pub mod shader;
 /// Shadow maps for directional, point and spot lights.
 pub mod shadow_pipeline;
+/// The plugin that keeps the built-in meshes, the unit cube and the unit cylinder, loaded.
+pub mod shapes;
 /// Sky lighting: irradiance as spherical harmonics and a radiance map for reflections.
 pub mod sky_light;
 /// Render-world systems that draw the frame and follow the window.
@@ -89,6 +91,7 @@ pub use components::camera::ExclusiveCamera;
 pub use components::material::MaterialComponent;
 pub use depth_of_field::{DepthOfField, DepthOfFieldPlugin};
 pub use material_plugin::{MaterialPipeline, MaterialPlugin, RenderMaterial};
+pub use shapes::{Shapes, ShapesPlugin};
 pub use sky_light::{
     CameraSkyLight, LightTint, RadianceSample, SkyRadianceMap, SphericalHarmonics,
     SKY_RADIANCE_SCALE,

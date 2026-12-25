@@ -459,13 +459,14 @@ with its `alphaCutoff` (0.5 when absent), and `BLEND`.
 
 `Mesh` builds the common shapes, with normals, tangents
 and texture coordinates: `Mesh::plane` on the XZ plane facing up, `Mesh::cuboid`,
-`Mesh::uv_sphere`, and `Mesh::capsule` along Y. Each is centred on the origin, and sizes
-must be positive. A capsule's `half_height` is half the length of its cylinder,
+`Mesh::uv_sphere`, and `Mesh::capsule` and `Mesh::cylinder` along Y. Each is centred on the
+origin, and sizes must be positive. A capsule's `half_height` is half the length of its cylinder,
 so its full height is `2.0 * (half_height + radius)`, and 0 or less gives a
 sphere. That is the same measure as
 `Collider::capsule`, but the arguments are the other way round: the mesh takes
 `radius` first. `cuboid` takes the full size, where `Collider::cuboid` takes
-half extents.
+half extents. A cylinder is `2.0 * half_height` tall, with a flat cap on each
+end.
 
 ```rust
 use concerto::mesh::Mesh;

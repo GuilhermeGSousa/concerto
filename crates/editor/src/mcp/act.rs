@@ -16,12 +16,14 @@ use concerto_foundation::{
     },
     transform::{GlobalTransform, Transform},
 };
-use concerto_import::importer_for;
+use concerto_import::Importers;
 use concerto_mcp::{
     AppMcpExt, McpServe, McpTool, Needs, PendingCall, ToolCalls, ToolError, answer_unanswered,
 };
 use concerto_reflect::{Reflect, ReflectedValue, TypeRegistry, to_json};
+use concerto_render::components::camera::Camera;
 use concerto_scene::scene::Scene;
+use concerto_window::plugin::Window;
 use glam::Vec3;
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -40,11 +42,14 @@ use crate::{
     scene::{SaveFailed, SceneOpenFailed, SceneOpened},
     tools::{
         camera::{
-            EditorCamera, FlyCamera, FrameAll, FrameSelection, SetCameraPose, ViewportCommands,
+            EditorCamera, FlyCamera, FrameAll, FrameSelection, PlanView, SetCameraPose,
+            ViewportCommands,
         },
         selection,
     },
 };
+
+use super::observe::{BoundsInputs, measured};
 
 /// Opens the project in a directory of imported content, closing every open document, and waits until its catalogue is read.
 #[derive(Deserialize, JsonSchema)]
@@ -123,14 +128,14 @@ pub struct Select {
     pub entity: Option<String>,
 }
 
-/// Moves the editor camera to show an entity and its children, selecting it, or the whole scene when no entity is given.
+/// Moves the editor camera to show an entity and its children, selecting it, or the whole scene when no entity is given, and puts the default lens back.
 #[derive(Deserialize, JsonSchema)]
 pub struct Frame {
     /// The entity to frame, such as 42v3, as scene_tree shows it.
     pub entity: Option<String>,
 }
 
-/// Places the editor camera at a position, facing a point or turned by yaw and pitch, and answers the pose it took.
+/// Places the editor camera at a position, facing a point or turned by yaw and pitch, through a lens when one is given, and answers the pose it took.
 #[derive(Deserialize, JsonSchema)]
 pub struct SetCamera {
     /// Where the camera goes, as [x, y, z] in metres.
@@ -141,6 +146,15 @@ pub struct SetCamera {
     pub yaw: Option<f32>,
     /// Radians up from level, kept within ±1.55. Give it with yaw, or look_at instead.
     pub pitch: Option<f32>,
+    /// The lens: the vertical field of view in radians, from 0.01 to 3. Without it the lens stays as it is; frame puts the default, 0.785, back.
+    pub fovy: Option<f32>,
+}
+
+/// Puts the editor camera above an entity and everything under it, or above the whole scene, looking down through a 10° lens far enough to hold it with a margin, so the viewport reads as a plan. Answers the pose and, on a second line, `1 px = 0.0340 m · up is -Z · right is +X`: the scale of the viewport's picture at full size, to three significant figures, at the height of the middle of what it shows. frame puts the default lens back.
+#[derive(Deserialize, JsonSchema)]
+pub struct PlanViewArgs {
+    /// The entity to look down on, such as 42v3, as scene_tree shows it; the whole scene without one.
+    pub entity: Option<String>,
 }
 
 #[derive(Component)]
@@ -186,8 +200,10 @@ struct CancelledPrompt(Vec<String>);
 struct SavingFirst(Vec<Entity>);
 
 #[derive(Component)]
-struct AwaitingPose {
-    framed: Option<String>,
+enum AwaitingPose {
+    Framed(String),
+    Placed,
+    Plan(Vec3),
 }
 
 pub(super) fn build(app: &mut App) {
@@ -205,11 +221,13 @@ pub(super) fn build(app: &mut App) {
         .add_tool::<Select, _>(McpTool::new("select").needs(Needs::Scene), select)
         .add_tool::<Frame, _>(McpTool::new("frame").needs(Needs::Scene), frame)
         .add_tool::<SetCamera, _>(McpTool::new("set_camera").needs(Needs::Scene), set_camera)
+        .add_tool::<PlanViewArgs, _>(McpTool::new("plan_view").needs(Needs::Scene), plan_view)
         .add_system(
             McpServe,
             answer_posed
                 .before(frame)
                 .before(set_camera)
+                .before(plan_view)
                 .before(answer_unanswered),
         )
         .add_system(
@@ -558,6 +576,7 @@ fn import_source(
     state: Res<ProjectState>,
     commands: Res<EditorCommands>,
     mut queue: ResMut<ImportQueue>,
+    importers: Res<Importers>,
     types: Res<AppTypeRegistry>,
     mut cmd: CommandQueue,
 ) {
@@ -585,8 +604,8 @@ fn import_source(
             Some(destination) => rows[0].destination = destination.clone(),
             None => keep_project_sources_in_place(&mut rows, &root),
         }
-        stage_row(&mut rows[0], &scan_content(&root));
-        validate_rows(&mut rows, &root);
+        stage_row(&mut rows[0], &scan_content(&root), &importers);
+        validate_rows(&mut rows, &root, &importers);
         if let RowState::Rejected(reason) = &rows[0].state {
             reply.err(ToolError::new(
                 "import_refused",
@@ -599,7 +618,7 @@ fn import_source(
         }
         let (Some(Ok(staged)), Some(importer)) = (
             &rows[0].staged,
-            importer_for(
+            importers.for_extension(
                 &rows[0]
                     .source
                     .extension()
@@ -668,7 +687,7 @@ fn patched(
         )
     };
     let type_id = (value.as_ref() as &dyn std::any::Any).type_id();
-    let stored = ReflectedValue::from_json(patch, type_id, types).map_err(&refused)?;
+    let stored = ReflectedValue::from_json(patch, type_id, types).map_err(refused)?;
     let warnings = stored.apply(value.as_mut());
     if let Some(warning) = warnings.first() {
         return Err(refused(warning.to_string()));
@@ -906,9 +925,7 @@ fn frame(
         };
         cmd.spawn((
             PendingCall::new(reply, "the camera to frame"),
-            AwaitingPose {
-                framed: Some(framed),
-            },
+            AwaitingPose::Framed(framed),
         ));
     }
 }
@@ -925,14 +942,23 @@ impl SetCamera {
             .chain(self.look_at.iter().flatten())
             .chain(&self.yaw)
             .chain(&self.pitch)
+            .chain(&self.fovy)
             .all(|number| number.is_finite());
         if !finite {
             return Err(invalid_pose(
-                "position, look_at, yaw and pitch must be finite numbers within f32's range, about ±3.4e38.",
+                "position, look_at, yaw, pitch and fovy must be finite numbers within f32's range, about ±3.4e38.",
             ));
         }
+        let lens = FlyCamera::MIN_FOVY..=FlyCamera::MAX_FOVY;
+        if self.fovy.is_some_and(|fovy| !lens.contains(&fovy)) {
+            return Err(invalid_pose(&format!(
+                "fovy is the vertical field of view in radians; give a number from {} to {}.",
+                FlyCamera::MIN_FOVY,
+                FlyCamera::MAX_FOVY
+            )));
+        }
         let position = Vec3::from_array(self.position);
-        match (self.look_at, self.yaw, self.pitch) {
+        let pose = match (self.look_at, self.yaw, self.pitch) {
             (Some(target), None, None) => {
                 SetCameraPose::looking_at(position, Vec3::from_array(target)).ok_or_else(|| {
                     invalid_pose("look_at is the camera's own position; give a point away from it.")
@@ -942,11 +968,16 @@ impl SetCamera {
                 position,
                 yaw,
                 pitch,
+                fovy: None,
             }),
             _ => Err(invalid_pose(
                 "Give either look_at, or yaw and pitch together, but not both.",
             )),
-        }
+        }?;
+        Ok(SetCameraPose {
+            fovy: self.fovy,
+            ..pose
+        })
     }
 }
 
@@ -966,7 +997,41 @@ fn set_camera(
                 scene.trigger(pose);
                 cmd.spawn((
                     PendingCall::new(reply, "the camera to move"),
-                    AwaitingPose { framed: None },
+                    AwaitingPose::Placed,
+                ));
+            }
+            Err(error) => reply.err(error),
+        }
+    }
+}
+
+fn plan_view(
+    mut calls: ToolCalls<PlanViewArgs>,
+    entities: EditWorld<SceneEntities>,
+    bounds: EditWorld<BoundsInputs>,
+    targets: Query<&PlayState, With<EditTarget>>,
+    mut scene: EditWorldSignals,
+    mut cmd: CommandQueue,
+) {
+    for (arguments, reply) in calls.read() {
+        if playing(&targets) {
+            reply.err(camera_refused());
+            continue;
+        }
+        let entity = match arguments.entity.as_deref().map(|id| resolve(id, &entities)) {
+            Some(Ok(entity)) => Some(entity),
+            Some(Err(error)) => {
+                reply.err(error);
+                continue;
+            }
+            None => None,
+        };
+        match measured(&bounds, entity, false) {
+            Ok(measured) => {
+                scene.trigger(PlanView { entity });
+                cmd.spawn((
+                    PendingCall::new(reply, "the camera to move"),
+                    AwaitingPose::Plan(measured.center()),
                 ));
             }
             Err(error) => reply.err(error),
@@ -983,10 +1048,17 @@ impl FlyCamera {
         let [x, y, z] = self.position.to_array().map(shown);
         let [fx, fy, fz] = self.forward().to_array().map(shown);
         format!(
-            "Camera at ({x:.3}, {y:.3}, {z:.3}), yaw {:.3}, pitch {:.3}, looking along ({fx:.3}, {fy:.3}, {fz:.3}).",
+            "Camera at ({x:.3}, {y:.3}, {z:.3}), yaw {:.3}, pitch {:.3}, fovy {:.3}, looking along ({fx:.3}, {fy:.3}, {fz:.3}).",
             shown(self.yaw),
-            shown(self.pitch)
+            shown(self.pitch),
+            shown(self.fovy)
         )
+    }
+
+    fn describe_plan(&self, centre: Vec3, picture_height: u32) -> String {
+        let scale = self.metres_per_pixel(centre, picture_height as f32);
+        let decimals = (2.0 - scale.log10().floor()).clamp(3.0, 9.0) as usize;
+        format!("1 px = {scale:.decimals$} m · up is -Z · right is +X")
     }
 }
 
@@ -994,25 +1066,34 @@ fn answer_posed(
     waiting: Query<(Entity, &PendingCall, &AwaitingPose)>,
     fly: EditWorld<Option<Res<FlyCamera>>>,
     requests: EditWorld<Option<Res<ViewportCommands>>>,
-    cameras: EditWorld<Query<(&Transform, &GlobalTransform), With<EditorCamera>>>,
+    cameras: EditWorld<Query<(&Camera, &Transform, &GlobalTransform), With<EditorCamera>>>,
+    window: EditWorld<Option<Res<Window>>>,
     mut cmd: CommandQueue,
 ) {
-    let (Some(fly), Some(requests)) = (fly.as_deref(), requests.as_deref()) else {
+    let (Some(fly), Some(requests), Some(window)) =
+        (fly.as_deref(), requests.as_deref(), window.as_deref())
+    else {
         return;
     };
     let framing = requests.frame_selection || requests.frame_all;
-    let placed = cameras.iter().next().is_some_and(|(transform, drawn)| {
-        fly.placed(transform) && drawn.matrix() == transform.compute_matrix()
-    });
+    let placed = cameras
+        .iter()
+        .next()
+        .is_some_and(|(camera, transform, drawn)| {
+            fly.placed(camera, transform) && drawn.matrix() == transform.compute_matrix()
+        });
     if framing || !placed {
         return;
     }
     for (entity, pending, awaiting) in waiting.iter() {
         let pose = fly.describe_pose();
-        match &awaiting.framed {
-            Some(framed) => pending.reply.ok(format!("Framed {framed}. {pose}")),
-            None => pending.reply.ok(pose),
-        }
+        pending.reply.ok(match awaiting {
+            AwaitingPose::Framed(framed) => format!("Framed {framed}. {pose}"),
+            AwaitingPose::Placed => pose,
+            AwaitingPose::Plan(centre) => {
+                format!("{pose}\n{}", fly.describe_plan(*centre, window.size().1))
+            }
+        });
         cmd.despawn(entity);
     }
 }

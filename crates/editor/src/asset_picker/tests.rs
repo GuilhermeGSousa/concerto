@@ -118,7 +118,7 @@ fn a_menu_with_no_row_lists_the_kind_and_runs_the_pick_it_was_given() {
 
     let items = items(&mut world);
     let names: Vec<&str> = items.iter().map(|item| item.name.as_str()).collect();
-    assert_eq!(names, ["cube", "sphere"]);
+    assert_eq!(names, ["cube", "sphere", "engine/cube", "engine/cylinder"]);
     assert_eq!(
         items[1].search, "sphere content/props",
         "a search matches the folder too"

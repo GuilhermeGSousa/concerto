@@ -18,7 +18,7 @@ use log::warn;
 use crate::{
     aabb::Aabb,
     backend::{MeshShapeCreationError, PhysicsBackend},
-    collider::{BoxCollider, Collider},
+    collider::{BoxCollider, CapsuleCollider, Collider, SphereCollider},
     ActiveBackend,
 };
 
@@ -44,6 +44,34 @@ pub enum ShapeKind {
     },
     /// A triangle mesh; its bounds are the shape's `local_aabb`.
     Mesh,
+}
+
+impl ShapeKind {
+    /// The scale a body of this shape takes from an entity whose scale is `scale`.
+    ///
+    /// A box or a mesh keeps `scale`. A sphere or a capsule cannot be scaled differently on each
+    /// axis, so it takes the largest absolute component of `scale` on every axis.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use concerto_physics::shape::ShapeKind;
+    /// use glam::Vec3;
+    ///
+    /// let scale = Vec3::new(1.0, -2.0, 0.5);
+    /// let sphere = ShapeKind::Sphere { radius: 0.5 };
+    /// let cuboid = ShapeKind::Cuboid {
+    ///     half_extents: Vec3::splat(0.5),
+    /// };
+    /// assert_eq!(sphere.body_scale(scale), Vec3::splat(2.0));
+    /// assert_eq!(cuboid.body_scale(scale), scale);
+    /// ```
+    pub fn body_scale(&self, scale: Vec3) -> Vec3 {
+        match self {
+            Self::Sphere { .. } | Self::Capsule { .. } => Vec3::splat(scale.abs().max_element()),
+            Self::Cuboid { .. } | Self::Mesh => scale,
+        }
+    }
 }
 
 /// A collision shape built by the active backend, together with what it is as plain data.
@@ -142,8 +170,9 @@ impl PhysicsMeshShapes {
 
 /// Gives the entity a triangle mesh [`Collider`] built from its [`MeshComponent`]'s mesh.
 ///
-/// A [`BoxCollider`] on the same entity takes precedence. A mesh the backend rejects is skipped
-/// with a warning and the `MeshCollider` removed. A mesh collider cannot be a sensor.
+/// A [`BoxCollider`], [`CapsuleCollider`] or [`SphereCollider`] on the same entity takes
+/// precedence. A mesh the backend rejects is skipped with a warning and the `MeshCollider`
+/// removed. A mesh collider cannot be a sensor.
 #[derive(Component, Reflect, Default)]
 #[reflect(Component, Default, SceneComponent)]
 pub struct MeshCollider;
@@ -151,7 +180,13 @@ pub struct MeshCollider;
 pub(crate) fn generate_mesh_shapes(
     meshes_to_generate: Query<
         (Entity, &MeshComponent),
-        (With<MeshCollider>, Without<Collider>, Without<BoxCollider>),
+        (
+            With<MeshCollider>,
+            Without<Collider>,
+            Without<BoxCollider>,
+            Without<CapsuleCollider>,
+            Without<SphereCollider>,
+        ),
     >,
     meshes: Res<AssetStore<Mesh>>,
     mut mesh_shapes: ResMut<PhysicsMeshShapes>,

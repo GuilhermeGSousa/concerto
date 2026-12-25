@@ -47,10 +47,11 @@ running that game from its directory.
 | [docs/agent-pipeline.md](docs/agent-pipeline.md) | Working on an issue labelled `agent`, or a PR from a `claude/issue-<n>` branch |
 
 Skills in [.agents/skills/](.agents/skills/) cover visual verification, driving
-the editor without real input, running on wasm, the issue pipeline, and acting
-on events on a pipeline PR (`steward`). Roles in
-[.agents/agents/](.agents/agents/) are the spec reviewer, the implementer, and
-the whole-branch reviewer. Both are linked into `.claude/`.
+the editor without real input, running on wasm, authoring a level with the
+editor and Meshy (`level-authoring`), the issue pipeline, and acting on events
+on a pipeline PR (`steward`). Roles in [.agents/agents/](.agents/agents/) are
+the spec reviewer, the implementer, the whole-branch reviewer, and the level
+reviewer. Both are linked into `.claude/`.
 
 ## Prerequisites
 
@@ -395,7 +396,10 @@ editor's MCP tools.
 - `content/` trees and `<source>.import.toml` files are committed. Never run a
   flow that saves, imports or converts against `examples/*` or the sibling game
   repositories `../tech-demo` and `../one-more-night`; copy the project's
-  `content/` somewhere disposable first.
+  `content/` somewhere disposable first. The one exception is a session
+  following the `level-authoring` skill, whose output is meant to be
+  committed: it works in the game's repository on a branch and writes only the
+  paths that skill lists.
 
 ## Git
 

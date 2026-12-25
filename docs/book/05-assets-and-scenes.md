@@ -196,6 +196,55 @@ root nodes become children of the entity. A `Mesh` is not placeable for now;
 it reaches a scene inside a `Scene` asset or through a `MeshComponent` added
 to an entity.
 
+### Built-in meshes
+
+Two meshes are in no file. The engine builds them and keeps them loaded under
+fixed ids, so a scene can hold a box or a cylinder with no import:
+
+| Name | Constant | Id | Mesh |
+|---|---|---|---|
+| `engine/cube` | `shapes::CUBE` | `b62d396fe4af441b84e6f12ee5ab43e7` | A cube 1 m on each side, `Mesh::cuboid(Vec3::ONE)` |
+| `engine/cylinder` | `shapes::CYLINDER` | `200a023324eb4373ad7dc8e7ae742c46` | A cylinder along Y, 1 m across and 1 m tall, `Mesh::cylinder(0.5, 0.5, 32)` |
+
+The constants are in `concerto::mesh::shapes`, with `BuiltInMesh::all()` to
+list them and `BuiltInMesh::of(id)` to look one up. Each mesh is centred on
+the origin and sized by the `Transform` of the entity that draws it: a scale
+of `(4.0, 3.0, 0.3)` on the cube is a wall 4 m long, 3 m high and 0.3 m thick.
+
+`ShapesPlugin`, part of `DefaultPlugins`, puts the two meshes in the store
+and keeps their handles in the `Shapes` resource:
+
+```rust
+use concerto::{
+    ecs::{CommandQueue, Res},
+    foundation::transform::Transform,
+    mesh::MeshComponent,
+    render::Shapes,
+};
+use glam::Vec3;
+
+fn spawn_wall(mut cmd: CommandQueue, shapes: Res<Shapes>) {
+    cmd.spawn((
+        MeshComponent {
+            handle: shapes.cube.clone(),
+        },
+        Transform::from_scale(Vec3::new(4.0, 3.0, 0.3)),
+    ));
+}
+```
+
+A scene saves these ids as it saves any handle. They are not in the registry,
+so a cook neither reads nor writes them, and `asset_id!` has no path for them.
+
+An `App` whose recipe lacks `ShapesPlugin` cannot load a scene that uses the
+two meshes: the load fails with `no content asset registered` in the log. A
+recipe that lists its plugins itself registers
+`concerto::render::ShapesPlugin` after `RenderPlugin`.
+
+A `MeshCollider` on a built-in mesh is left out of a navmesh bake, with a
+warning, since the bake reads meshes from their files; give the entity a
+`BoxCollider` instead.
+
 ## More
 
 [docs/asset-importing.md](../asset-importing.md) covers the registry, the

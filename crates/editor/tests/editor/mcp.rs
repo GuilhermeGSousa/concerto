@@ -12,6 +12,8 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use concerto_app::{
     App,
     edit_time::AtEditTime,
+    main_schedule::MainSchedulePlugin,
+    plugins::{AssetManagerPlugin, TimePlugin, TransformPlugin},
     schedule_groups::{FixedUpdate, LateUpdate, Startup, Update},
 };
 use concerto_ecs::{
@@ -51,21 +53,27 @@ use concerto_foundation::{
 };
 use concerto_import::ImportedSource as Imported;
 use concerto_mcp::{AppMcpExt, McpTool, Needs, ToolCalls, host::run_with};
-use concerto_mesh::Aabb;
+use concerto_mesh::{Aabb, shapes};
 use concerto_reflect::{Reflect, ReflectDefault, ReflectInternal};
 use concerto_render::{
+    ShapesPlugin,
     assets::texture::{Compression, MaxSize, Texture, TextureSettings},
     components::{camera::Camera, light::Light},
     gpu::Gpu,
+    plugin::RenderPlugin,
 };
 use concerto_scene::{
     link::{LinkedNode, SceneLinkSpawned},
     node_id::NodeId,
+    plugin::ScenePlugin,
     scene::{LinkChange, Scene, SceneLinkData, SceneNode},
 };
 use concerto_ui::theme::UITheme;
-use concerto_window::input::{GamepadButton, Input, KeyCode, MouseButton, PhysicalKey};
-use glam::{Vec2, Vec3};
+use concerto_window::{
+    input::{GamepadButton, Input, KeyCode, MouseButton, PhysicalKey},
+    plugin::WindowPlugin,
+};
+use glam::{Quat, Vec2, Vec3};
 use image::{ImageFormat, RgbaImage};
 use rmcp::{
     RoleClient, ServiceExt,
@@ -362,6 +370,9 @@ struct CameraAt {}
 struct DrawnCameraAt {}
 
 #[derive(Deserialize, JsonSchema)]
+struct DrawnLens {}
+
+#[derive(Deserialize, JsonSchema)]
 struct ExtensionState {}
 
 #[derive(Resource)]
@@ -487,6 +498,13 @@ fn drawn_camera_at(
     for (_, reply) in calls.read() {
         let x = cameras.iter().next().map(|global| global.translation().x);
         reply.ok(format!("{:.2}", x.unwrap_or(f32::NAN)));
+    }
+}
+
+fn drawn_lens(mut calls: ToolCalls<DrawnLens>, cameras: EditWorld<Query<&Camera>>) {
+    for (_, reply) in calls.read() {
+        let fovy = cameras.iter().next().map(|camera| camera.fovy);
+        reply.ok(format!("{:.3}", fovy.unwrap_or(f32::NAN)));
     }
 }
 
@@ -740,6 +758,10 @@ where
                 .add_tool::<DrawnCameraAt, _>(
                     McpTool::read_only("drawn_camera_at").needs(Needs::Scene),
                     drawn_camera_at,
+                )
+                .add_tool::<DrawnLens, _>(
+                    McpTool::read_only("drawn_lens").needs(Needs::Scene),
+                    drawn_lens,
                 )
                 .add_tool::<WantsProject, _>(
                     McpTool::read_only("wants_project").needs(Needs::Project),
@@ -1147,6 +1169,7 @@ fn a_plugin_given_to_the_editor_is_installed_after_it_and_adds_its_tools_under_m
 struct AssetPages {
     pages: Vec<String>,
     malformed: CallToolResult,
+    shaped: Value,
 }
 
 #[test]
@@ -1194,10 +1217,29 @@ fn list_assets_filters_pages_and_folds_an_import_under_its_scene() {
             )
             .await,
             ok_with(&client, "list_assets", json!({ "query": "TRE" })).await,
+            ok_with(&client, "list_assets", json!({ "query": "CUBE" })).await,
         ];
         let malformed = call_with(&client, "list_assets", json!({ "limit": "many" })).await;
+        let ids: Value = serde_json::from_str(&ok(&client, "ids").await).unwrap();
+        let sword = scene_id(&ids, "Sword");
+        ok_with(
+            &client,
+            "add_component",
+            json!({ "entity": sword, "component": "MeshComponent" }),
+        )
+        .await;
+        let shaped = ok_with(
+            &client,
+            "set_property",
+            json!({ "entity": sword, "component": "MeshComponent", "path": "handle", "value": shapes::CUBE.simple_hex() }),
+        )
+        .await;
         client.cancel().await.unwrap();
-        AssetPages { pages, malformed }
+        AssetPages {
+            pages,
+            malformed,
+            shaped: serde_json::from_str(&shaped).unwrap(),
+        }
     }) else {
         return;
     };
@@ -1221,7 +1263,14 @@ fn list_assets_filters_pages_and_folds_an_import_under_its_scene() {
         "StandardMaterial",
         material,
     );
-    let AssetPages { pages, malformed } = served.result;
+    let built_in = |name: &str, id: AssetId| entry(name, "Mesh", id) + " · built in";
+    let cube = built_in("engine/cube", shapes::CUBE);
+    let cylinder = built_in("engine/cylinder", shapes::CYLINDER);
+    let AssetPages {
+        pages,
+        malformed,
+        shaped,
+    } = served.result;
     assert_eq!(
         pages[0],
         format!("5 assets match; showing 1–5:\n{level}\n{rock}\n{tree}\n{face}\n{bark}")
@@ -1234,7 +1283,7 @@ fn list_assets_filters_pages_and_folds_an_import_under_its_scene() {
     );
     assert_eq!(
         pages[2],
-        format!("3 assets match; showing 1–3:\n{rock}\n{tree}\n{mesh}")
+        format!("5 assets match; showing 1–5:\n{rock}\n{tree}\n{mesh}\n{cube}\n{cylinder}")
     );
     assert_eq!(
         pages[3],
@@ -1242,6 +1291,12 @@ fn list_assets_filters_pages_and_folds_an_import_under_its_scene() {
     );
     assert_eq!(pages[4], format!("1 asset matches; showing 1–1:\n{bark}"));
     assert_eq!(pages[5], format!("1 asset matches; showing 1–1:\n{tree}"));
+    assert_eq!(pages[6], format!("1 asset matches; showing 1–1:\n{cube}"));
+    assert_eq!(
+        shaped["value"]["handle"],
+        shapes::CUBE.simple_hex(),
+        "a mesh field takes a built-in mesh's id"
+    );
     assert_eq!(malformed.is_error, Some(true), "{malformed:?}");
     let malformed: Value = serde_json::from_str(&text(&malformed)).unwrap();
     assert_eq!(malformed["code"], "invalid_arguments");
@@ -2075,8 +2130,66 @@ struct Poses {
     turned: String,
     at: String,
     facing: String,
+    narrowed: String,
+    narrow: String,
+    kept: String,
+    reframed: String,
+    wide: String,
+    plans: Plans,
     invalid: Vec<Value>,
     unmoved: String,
+}
+
+struct Plans {
+    viewport: String,
+    sword: String,
+    lens: String,
+    on_sword: [String; 2],
+    scene: String,
+    empty: Value,
+}
+
+impl Plans {
+    fn check(&self) {
+        let (width, height) = line(&self.viewport, "viewport: ").split_once('x').unwrap();
+        let picture = Vec2::new(width.parse().unwrap(), height.parse().unwrap());
+        let holds = |plan: &str, across: f32, down: f32| {
+            let scale = plan
+                .lines()
+                .nth(1)
+                .and_then(|line| line.strip_prefix("1 px = "))
+                .and_then(|line| line.strip_suffix(" m · up is -Z · right is +X"))
+                .unwrap_or_else(|| panic!("no scale line in {plan}"));
+            let covered = picture * scale.parse::<f32>().unwrap();
+            assert!(
+                covered.x >= across * 1.1 && covered.y >= down * 1.1,
+                "{covered} m of picture holds {across} × {down} m with a margin: {plan}"
+            );
+            assert!(
+                covered.x <= across * 1.3 || covered.y <= down * 1.3,
+                "{covered} m of picture is filled by {across} × {down} m: {plan}"
+            );
+        };
+        let down = "yaw 0.000, pitch -1.550, fovy 0.175, looking along (0.000, -1.000, -0.021).";
+        let pose = |plan: &str| plan.lines().next().unwrap().to_owned();
+        assert!(
+            self.sword.starts_with("Camera at (9.500, "),
+            "{}",
+            self.sword
+        );
+        assert!(pose(&self.sword).ends_with(down), "{}", self.sword);
+        holds(&self.sword, 1.0, 2.0);
+        assert_eq!(self.lens, "0.175", "the camera shows the plan's lens");
+        assert_eq!(self.on_sword, ["9.50", "9.50"]);
+        assert!(
+            self.scene.starts_with("Camera at (0.000, "),
+            "{}",
+            self.scene
+        );
+        assert!(pose(&self.scene).ends_with(down), "{}", self.scene);
+        holds(&self.scene, 20.0, 2.0);
+        assert_eq!(self.empty["code"], "nothing_to_measure", "{}", self.empty);
+    }
 }
 
 #[test]
@@ -2089,6 +2202,7 @@ fn frame_and_set_camera_answer_the_pose_once_the_camera_shows_it() {
         let closed = vec![
             error(&client, "frame").await,
             error_with(&client, "set_camera", angles.clone()).await,
+            error(&client, "plan_view").await,
         ];
         open(&client).await;
         let ids: Value = serde_json::from_str(&ok(&client, "ids").await).unwrap();
@@ -2113,11 +2227,44 @@ fn frame_and_set_camera_answer_the_pose_once_the_camera_shows_it() {
             json!({ "position": [0.0, 0.0, 0.0], "look_at": [-1.0, std::f32::consts::SQRT_2, -1.0] }),
         )
         .await;
+        let narrowed = ok_with(
+            &client,
+            "set_camera",
+            json!({ "position": [0.0, 0.0, 0.0], "look_at": [-1.0, std::f32::consts::SQRT_2, -1.0], "fovy": 0.3 }),
+        )
+        .await;
+        let narrow = ok(&client, "drawn_lens").await;
+        let kept = ok_with(
+            &client,
+            "set_camera",
+            json!({ "position": [0.0, 0.0, 0.0], "yaw": 0.0, "pitch": 0.0 }),
+        )
+        .await;
+        let reframed = ok(&client, "frame").await;
+        let wide = ok(&client, "drawn_lens").await;
+        let plans = Plans {
+            viewport: ok(&client, "status").await,
+            sword: ok_with(&client, "plan_view", json!({ "entity": sword })).await,
+            lens: ok(&client, "drawn_lens").await,
+            on_sword: [
+                ok(&client, "camera_at").await,
+                ok(&client, "drawn_camera_at").await,
+            ],
+            scene: ok(&client, "plan_view").await,
+            empty: error_with(
+                &client,
+                "plan_view",
+                json!({ "entity": scene_id(&ids, "Lamp") }),
+            )
+            .await,
+        };
         let mut invalid = Vec::new();
         for arguments in [
             json!({ "position": [0.0, 0.0, 0.0], "look_at": [0.0, 0.0, -1.0], "yaw": 0.0, "pitch": 0.0 }),
             json!({ "position": [0.0, 0.0, 0.0] }),
             json!({ "position": [1e39, 0.0, 0.0], "yaw": 0.0, "pitch": 0.0 }),
+            json!({ "position": [5.0, 0.0, 0.0], "yaw": 0.0, "pitch": 0.0, "fovy": 0.0 }),
+            json!({ "position": [5.0, 0.0, 0.0], "yaw": 0.0, "pitch": 0.0, "fovy": 3.5 }),
         ] {
             invalid.push(error_with(&client, "set_camera", arguments).await);
         }
@@ -2135,6 +2282,12 @@ fn frame_and_set_camera_answer_the_pose_once_the_camera_shows_it() {
             turned,
             at,
             facing,
+            narrowed,
+            narrow,
+            kept,
+            reframed,
+            wide,
+            plans,
             invalid,
             unmoved,
         }
@@ -2154,6 +2307,12 @@ fn frame_and_set_camera_answer_the_pose_once_the_camera_shows_it() {
         turned,
         at,
         facing,
+        narrowed,
+        narrow,
+        kept,
+        reframed,
+        wide,
+        plans,
         invalid,
         unmoved,
     } = served.result;
@@ -2161,7 +2320,7 @@ fn frame_and_set_camera_answer_the_pose_once_the_camera_shows_it() {
         assert_eq!(error["code"], "no_scene", "{error}");
     }
     assert_eq!(before, "0.00");
-    let level = "yaw 0.000, pitch -0.150, looking along (0.000, -0.149, -0.989).";
+    let level = "yaw 0.000, pitch -0.150, fovy 0.785, looking along (0.000, -0.149, -0.989).";
     assert!(
         framed.starts_with(&format!("Framed {sword} Sword. Camera at (9.500, ")),
         "{framed}"
@@ -2177,13 +2336,25 @@ fn frame_and_set_camera_answer_the_pose_once_the_camera_shows_it() {
     assert_eq!(on_all, ["0.00", "0.00"]);
     assert_eq!(
         turned,
-        "Camera at (1.000, 2.000, 3.000), yaw 0.500, pitch 0.250, looking along (-0.465, 0.247, -0.850)."
+        "Camera at (1.000, 2.000, 3.000), yaw 0.500, pitch 0.250, fovy 0.785, looking along (-0.465, 0.247, -0.850)."
     );
     assert_eq!(at, "1.00");
     assert_eq!(
         facing,
-        "Camera at (0.000, 0.000, 0.000), yaw 0.785, pitch 0.785, looking along (-0.500, 0.707, -0.500)."
+        "Camera at (0.000, 0.000, 0.000), yaw 0.785, pitch 0.785, fovy 0.785, looking along (-0.500, 0.707, -0.500)."
     );
+    assert_eq!(
+        narrowed,
+        "Camera at (0.000, 0.000, 0.000), yaw 0.785, pitch 0.785, fovy 0.300, looking along (-0.500, 0.707, -0.500)."
+    );
+    assert_eq!(narrow, "0.300", "the camera shows the lens once answered");
+    assert_eq!(
+        kept,
+        "Camera at (0.000, 0.000, 0.000), yaw 0.000, pitch 0.000, fovy 0.300, looking along (0.000, 0.000, -1.000)."
+    );
+    assert!(reframed.contains(", fovy 0.785, "), "{reframed}");
+    assert_eq!(wide, "0.785", "framing puts the default lens back");
+    plans.check();
     for error in &invalid {
         assert_eq!(error["code"], "invalid_arguments", "{error}");
     }
@@ -2219,12 +2390,18 @@ struct Shots {
     status: String,
     viewport: CallToolResult,
     small_viewport: CallToolResult,
+    written: CallToolResult,
+    nowhere: Value,
 }
 
 #[test]
 fn screenshot_answers_the_viewport_and_the_whole_editor_as_png() {
     let fixture = Fixture::new();
     let log = Log::default();
+    let shots = tempfile::tempdir().unwrap();
+    let file = shots.path().join("viewport.png");
+    let missing = shots.path().join("missing").join("editor.png");
+    let paths = [file.clone(), missing.clone()];
     let Some(served) = serve(&fixture, &log, |client| async move {
         close_the_project_scene(&client).await;
         let editor = call_with(&client, "screenshot", json!({ "target": "editor" })).await;
@@ -2244,6 +2421,19 @@ fn screenshot_answers_the_viewport_and_the_whole_editor_as_png() {
             json!({ "target": "viewport", "max_edge": 64 }),
         )
         .await;
+        let [file, missing] = paths;
+        let written = call_with(
+            &client,
+            "screenshot",
+            json!({ "target": "viewport", "max_edge": 64, "path": file }),
+        )
+        .await;
+        let nowhere = error_with(
+            &client,
+            "screenshot",
+            json!({ "target": "editor", "path": missing }),
+        )
+        .await;
         client.cancel().await.unwrap();
         Shots {
             editor,
@@ -2252,6 +2442,8 @@ fn screenshot_answers_the_viewport_and_the_whole_editor_as_png() {
             status,
             viewport,
             small_viewport,
+            written,
+            nowhere,
         }
     }) else {
         return;
@@ -2264,6 +2456,8 @@ fn screenshot_answers_the_viewport_and_the_whole_editor_as_png() {
         status,
         viewport,
         small_viewport,
+        written,
+        nowhere,
     } = served.result;
     let whole = picture_of(&editor);
     assert_eq!(whole.dimensions(), SIZE);
@@ -2292,6 +2486,26 @@ fn screenshot_answers_the_viewport_and_the_whole_editor_as_png() {
         (shown.0.min(shown.1) * 64 + longest / 2) / longest,
         "{small:?} from {shown:?}"
     );
+
+    assert_eq!(written.is_error, Some(false), "{written:?}");
+    assert!(
+        written
+            .content
+            .iter()
+            .all(|block| block.as_image().is_none()),
+        "{written:?}"
+    );
+    assert_eq!(
+        text(&written),
+        format!("wrote {} · {} × {}", file.display(), small.0, small.1)
+    );
+    let kept =
+        image::load_from_memory_with_format(&std::fs::read(&file).unwrap(), ImageFormat::Png)
+            .unwrap()
+            .to_rgba8();
+    assert_eq!(kept.dimensions(), small);
+    assert_eq!(nowhere["code"], "invalid_arguments", "{nowhere}");
+    assert!(!missing.exists());
 }
 
 fn tree_id(tree: &str, name: &str) -> String {
@@ -2923,6 +3137,401 @@ fn an_imports_scene_is_read_only_and_is_placed_in_an_authored_scene() {
     assert_eq!(guarded["code"], "save_failed", "{guarded}");
     assert!(untouched);
     assert!(reopened.contains(" triangle "), "{reopened}");
+}
+
+fn game_without_physics(app: &mut App) {
+    app.register_plugin(MainSchedulePlugin)
+        .register_plugin(AssetManagerPlugin)
+        .register_plugin(TimePlugin)
+        .register_plugin(WindowPlugin)
+        .register_plugin(TransformPlugin)
+        .register_plugin(RenderPlugin)
+        .register_plugin(ShapesPlugin)
+        .register_plugin(ScenePlugin);
+}
+
+const SHAPES: [&str; 6] = ["Box", "Floor", "Ramp", "Cylinder", "Drum", "Ghost"];
+
+struct ShapeRead {
+    id: String,
+    tree: String,
+    inspection: Value,
+}
+
+impl ShapeRead {
+    async fn of(client: &Client, tree: &str, name: &str) -> Self {
+        let id = tree_id(tree, name);
+        let inspection = ok_with(client, "inspect", json!({ "entity": id })).await;
+        Self {
+            tree: ok_with(client, "scene_tree", json!({ "root": id })).await,
+            inspection: serde_json::from_str(&inspection).unwrap(),
+            id,
+        }
+    }
+
+    fn names(&self) -> Vec<&str> {
+        self.tree
+            .lines()
+            .filter_map(|line| line.split_whitespace().nth(1))
+            .collect()
+    }
+
+    fn transform(&self) -> Transform {
+        let value = &inspected(&self.inspection, "Transform")["value"];
+        Transform::from_translation_rotation_scale(
+            vec3(&value["translation"]),
+            Quat::from_slice(&floats(&value["rotation"])),
+            vec3(&value["scale"]),
+        )
+    }
+
+    fn mesh(&self) -> &Value {
+        &inspected(&self.inspection, "MeshComponent")["value"]["handle"]
+    }
+
+    fn carries(&self, component: &str) -> bool {
+        component_names(&self.inspection).contains(&component)
+    }
+}
+
+fn floats(value: &Value) -> Vec<f32> {
+    value
+        .as_array()
+        .unwrap_or_else(|| panic!("{value} is not a list"))
+        .iter()
+        .map(|number| number.as_f64().unwrap() as f32)
+        .collect()
+}
+
+fn vec3(value: &Value) -> Vec3 {
+    Vec3::from_slice(&floats(value))
+}
+
+fn assert_close(found: Vec3, expected: Vec3, what: &str) {
+    assert!(
+        (found - expected).length() < 1e-3,
+        "{what}: {found:?} is not {expected:?}"
+    );
+}
+
+struct PlacedShapes {
+    shapes: Vec<ShapeRead>,
+    cylinder_mesh: ShapeRead,
+    cylinder_path: String,
+}
+
+impl PlacedShapes {
+    async fn read(client: &Client) -> Self {
+        let tree = ok(client, "scene_tree").await;
+        let mut shapes = Vec::new();
+        for name in SHAPES {
+            shapes.push(ShapeRead::of(client, &tree, name).await);
+        }
+        Self {
+            cylinder_mesh: ShapeRead::of(client, &shapes[3].tree, "Mesh").await,
+            cylinder_path: ok_with(client, "find_entities", json!({ "name": "Cylinder" })).await,
+            shapes,
+        }
+    }
+
+    fn check(&self, when: &str) {
+        let [boxed, floor, ramp, cylinder, drum, ghost] = self.shapes.as_slice() else {
+            panic!("{when}: {} shapes were read", self.shapes.len());
+        };
+        let cube = shapes::CUBE.simple_hex();
+        let half = |shape: &ShapeRead| {
+            vec3(&inspected(&shape.inspection, "BoxCollider")["value"]["half_extents"])
+        };
+        let unit = Vec3::splat(0.5);
+
+        let placed = boxed.transform();
+        assert_close(placed.translation, Vec3::new(2.0, 1.5, 0.0), when);
+        assert_close(placed.scale, Vec3::new(4.0, 3.0, 0.3), when);
+        assert_eq!(boxed.mesh(), cube.as_str(), "{when}");
+        assert_close(half(boxed), unit, when);
+        assert_eq!(boxed.names(), ["Box"], "{when}: a box is one entity");
+
+        let placed = floor.transform();
+        assert_close(
+            placed.translation,
+            Vec3::new(0.0, -0.05, 0.0),
+            &format!("{when}: a plane's top is at its position"),
+        );
+        assert_close(placed.scale, Vec3::new(10.0, 0.1, 8.0), when);
+        assert_eq!(floor.mesh(), cube.as_str(), "{when}");
+        assert_close(half(floor), unit, when);
+
+        let placed = ramp.transform();
+        let matrix = placed.compute_matrix();
+        assert_close(
+            matrix.transform_point3(Vec3::new(0.0, 0.5, 0.5)),
+            Vec3::new(3.0, 1.0, -2.0),
+            &format!("{when}: a ramp's top starts at its position's height"),
+        );
+        assert_close(
+            matrix.transform_point3(Vec3::new(0.0, 0.5, -0.5)),
+            Vec3::new(-1.0, 4.0, -2.0),
+            &format!("{when}: a ramp's top ends a rise higher and a run further"),
+        );
+        assert_close(
+            placed.scale,
+            Vec3::new(2.0, 0.1, 5.0),
+            &format!("{when}: a ramp is as long as its slope"),
+        );
+        assert_eq!(ramp.mesh(), cube.as_str(), "{when}");
+        assert_close(half(ramp), unit, when);
+
+        let placed = cylinder.transform();
+        assert!(
+            self.cylinder_path
+                .contains("content/level.gasset > Rig > Cylinder"),
+            "{when}: {}",
+            self.cylinder_path
+        );
+        assert_close(
+            placed.translation,
+            Vec3::new(5.0, 1.5, -5.0),
+            &format!("{when}: a position is in world space"),
+        );
+        assert_close(placed.scale, Vec3::ONE, when);
+        assert_eq!(cylinder.names(), ["Cylinder", "Mesh"], "{when}");
+        assert!(!cylinder.carries("MeshComponent"), "{when}");
+        let capsule = &inspected(&cylinder.inspection, "CapsuleCollider")["value"];
+        assert_eq!(capsule["radius"], 0.5, "{when}");
+        assert_eq!(capsule["half_height"], 1.0, "{when}");
+        let held = self.cylinder_mesh.transform();
+        assert_close(held.translation, Vec3::ZERO, when);
+        assert_close(held.scale, Vec3::new(1.0, 3.0, 1.0), when);
+        assert_eq!(
+            self.cylinder_mesh.mesh(),
+            shapes::CYLINDER.simple_hex().as_str(),
+            "{when}"
+        );
+        assert!(!self.cylinder_mesh.carries("CapsuleCollider"), "{when}");
+
+        let placed = drum.transform();
+        assert_close(placed.translation, Vec3::new(-6.0, 0.5, 0.0), when);
+        assert_close(
+            half(drum),
+            Vec3::new(2.0, 0.5, 2.0),
+            &format!("{when}: a cylinder wider than tall takes a box of half its size"),
+        );
+        assert!(!drum.carries("CapsuleCollider"), "{when}");
+
+        assert_eq!(ghost.mesh(), cube.as_str(), "{when}");
+        assert!(!ghost.carries("BoxCollider"), "{when}");
+    }
+}
+
+struct WithoutPhysics {
+    answer: String,
+    tree: String,
+}
+
+struct ShapeScenario {
+    answers: Vec<String>,
+    errors: Vec<Value>,
+    placed: PlacedShapes,
+    measured: Vec<String>,
+    unmeasured: Value,
+    lamp: String,
+    unset: Value,
+    saved: String,
+    reopened: PlacedShapes,
+}
+
+#[test]
+fn place_shape_builds_each_shape_at_its_size_with_its_collider_and_a_save_keeps_them() {
+    let fixture = Fixture::new();
+    let log = Log::default();
+    let Some(served) = serve(&fixture, &log, |client| async move {
+        open(&client).await;
+        let ids: Value = serde_json::from_str(&ok(&client, "ids").await).unwrap();
+        let rig = scene_id(&ids, "Rig");
+        ok_with(
+            &client,
+            "set_property",
+            json!({ "entity": rig, "component": "Transform", "path": "translation", "value": [0.0, 0.0, 10.0] }),
+        )
+        .await;
+        let mut answers = Vec::new();
+        for arguments in [
+            json!({ "shape": "box", "size": [4.0, 3.0, 0.3], "position": [2.0, 0.0, 0.0] }),
+            json!({ "shape": "plane", "size": [10.0, 0.0, 8.0], "position": [0.0, 0.0, 0.0], "name": "Floor" }),
+            json!({
+                "shape": "ramp",
+                "size": [2.0, 3.0, 4.0],
+                "position": [1.0, 1.0, -2.0],
+                "yaw": std::f32::consts::FRAC_PI_2,
+            }),
+            json!({ "shape": "cylinder", "size": [1.0, 3.0, 1.0], "position": [5.0, 0.0, 5.0], "parent": rig }),
+            json!({ "shape": "cylinder", "size": [4.0, 1.0, 4.0], "position": [-6.0, 0.0, 0.0], "name": "Drum" }),
+            json!({
+                "shape": "box",
+                "size": [1.0, 1.0, 1.0],
+                "position": [0.0, 2.0, 0.0],
+                "name": "Ghost",
+                "collider": false,
+            }),
+        ] {
+            answers.push(ok_with(&client, "place_shape", arguments).await);
+        }
+        let mut errors = Vec::new();
+        for arguments in [
+            json!({ "shape": "box", "size": [1.0, 0.0, 1.0], "position": [0.0, 0.0, 0.0] }),
+            json!({ "shape": "cylinder", "size": [1.0, 2.0, 3.0], "position": [0.0, 0.0, 0.0] }),
+            json!({ "shape": "box", "size": [1.0, 1.0, 1.0], "position": [0.0, 0.0, 0.0], "parent": "999999v1" }),
+        ] {
+            errors.push(error_with(&client, "place_shape", arguments).await);
+        }
+        let placed = PlacedShapes::read(&client).await;
+        let mut measured = Vec::new();
+        for shape in &placed.shapes {
+            measured.push(ok_with(&client, "measure", json!({ "entity": shape.id })).await);
+        }
+        measured.push(ok(&client, "measure").await);
+        let lamp = scene_id(&ids, "Lamp");
+        let unmeasured = error_with(&client, "measure", json!({ "entity": lamp })).await;
+        ok_with(
+            &client,
+            "add_component",
+            json!({ "entity": lamp, "component": "MeshComponent" }),
+        )
+        .await;
+        let unset = error(&client, "measure").await;
+        ok_with(
+            &client,
+            "remove_component",
+            json!({ "entity": lamp, "component": "MeshComponent" }),
+        )
+        .await;
+        until(&client, "status", |status| status.contains("unsaved")).await;
+        let document = document_id(&ok(&client, "status").await);
+        let saved = ok(&client, "save").await;
+        ok_with(&client, "close_document", json!({ "document": document })).await;
+        ok_with(
+            &client,
+            "open_asset",
+            json!({ "asset": "content/level.gasset" }),
+        )
+        .await;
+        let reopened = PlacedShapes::read(&client).await;
+        client.cancel().await.unwrap();
+        ShapeScenario {
+            answers,
+            errors,
+            placed,
+            measured,
+            unmeasured,
+            lamp,
+            unset,
+            saved,
+            reopened,
+        }
+    }) else {
+        return;
+    };
+
+    let ShapeScenario {
+        answers,
+        errors,
+        placed,
+        measured,
+        unmeasured,
+        lamp,
+        unset,
+        saved,
+        reopened,
+    } = served.result;
+    let id = |index: usize| placed.shapes[index].id.as_str();
+    assert_eq!(
+        answers,
+        [
+            format!(
+                "placed Box as entity {} · 4 × 3 × 0.3 m · BoxCollider",
+                id(0)
+            ),
+            format!(
+                "placed Floor as entity {} · 10 × 0.1 × 8 m · BoxCollider",
+                id(1)
+            ),
+            format!(
+                "placed Ramp as entity {} · 2 × 3 × 4 m · BoxCollider",
+                id(2)
+            ),
+            format!(
+                "placed Cylinder as entity {} · 1 × 3 × 1 m · CapsuleCollider",
+                id(3)
+            ),
+            format!(
+                "placed Drum as entity {} · 4 × 1 × 4 m · BoxCollider",
+                id(4)
+            ),
+            format!(
+                "placed Ghost as entity {} · 1 × 1 × 1 m · no collider",
+                id(5)
+            ),
+        ]
+    );
+    assert_eq!(errors[0]["code"], "invalid_arguments", "{}", errors[0]);
+    assert_eq!(errors[1]["code"], "invalid_arguments", "{}", errors[1]);
+    assert_eq!(errors[2]["code"], "unknown_entity", "{}", errors[2]);
+    placed.check("placed");
+    assert_eq!(
+        measured,
+        [
+            "size 4.00 × 3.00 × 0.30 m · centre [2.00, 1.50, 0.00] · bottom centre [2.00, 0.00, 0.00]",
+            "size 10.00 × 0.10 × 8.00 m · centre [0.00, -0.05, 0.00] · bottom centre [0.00, -0.10, 0.00]",
+            "size 4.06 × 3.08 × 2.00 m · centre [0.97, 2.46, -2.00] · bottom centre [0.97, 0.92, -2.00]",
+            "size 1.00 × 3.00 × 1.00 m · centre [5.00, 1.50, 5.00] · bottom centre [5.00, 0.00, 5.00]",
+            "size 4.00 × 1.00 × 4.00 m · centre [-6.00, 0.50, 0.00] · bottom centre [-6.00, 0.00, 0.00]",
+            "size 1.00 × 1.00 × 1.00 m · centre [0.00, 2.50, 0.00] · bottom centre [0.00, 2.00, 0.00]",
+            "size 20.00 × 4.10 × 16.00 m · centre [0.00, 1.95, 4.00] · bottom centre [0.00, -0.10, 4.00]",
+        ],
+        "each shape's world bounds, a ramp's by its rise and run, a cylinder's through its child, then the scene's"
+    );
+    assert_eq!(unmeasured["code"], "nothing_to_measure", "{unmeasured}");
+    assert_eq!(unset["code"], "mesh_not_loaded", "{unset}");
+    assert!(
+        unset["message"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("entity {lamp} Lamp")),
+        "a mesh that is not set stops the scene being measured, and the answer names its entity: {unset}"
+    );
+    assert_eq!(saved, "Saved content/level.gasset.");
+    reopened.check("saved and opened again");
+
+    let bare = Fixture::new();
+    let Some(served) = serve_with(
+        &bare,
+        &log,
+        game_without_physics,
+        |_| {},
+        |client| async move {
+            open(&client).await;
+            let answer = ok_with(
+                &client,
+                "place_shape",
+                json!({ "shape": "box", "size": [1.0, 1.0, 1.0], "position": [0.0, 0.0, 0.0] }),
+            )
+            .await;
+            let tree = ok(&client, "scene_tree").await;
+            client.cancel().await.unwrap();
+            WithoutPhysics { answer, tree }
+        },
+    ) else {
+        return;
+    };
+    let WithoutPhysics { answer, tree } = served.result;
+    let id = tree_id(&tree, "Box");
+    assert_eq!(
+        answer,
+        format!(
+            "placed Box as entity {id} · 1 × 1 × 1 m · no collider: the scene's App has not registered BoxCollider"
+        )
+    );
+    assert!(!components(&tree, &id).contains(&"BoxCollider"), "{tree}");
 }
 
 const PROPS: &str = "content/props.gasset";

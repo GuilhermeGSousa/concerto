@@ -67,11 +67,31 @@ lists editor plugins gets a `run_with` call instead; see Editor plugins. The
 editor crate has a `tracy` feature that turns on `concerto-editor/tracy`; see
 [profiling.md](../../docs/profiling.md).
 
+`editor` also writes `<dir>/.mcp.json` when the game has none. It registers the
+editor with Claude Code as the `concerto` MCP server, so a Claude Code session
+started in the game's directory can drive that game's editor:
+
+```json
+{
+  "mcpServers": {
+    "concerto": {
+      "command": "cargo",
+      "args": ["run", "-q", "-p", "my-game-editor", "--", "--mcp"]
+    }
+  }
+}
+```
+
+The entry compiles the editor before it starts, which can outlast the client's
+connect timeout, so build it once first with `cargo build -p <game>-editor`. An
+existing `.mcp.json` is never changed; a game that has one adds the entry
+itself.
+
 `editor` also writes the release files when the game qualifies for them; see
 Release files.
 
 If `editor` fails after writing `editor/`, it removes that directory and the
-release files it created in that run, with any directory that leaves empty,
+release files and `.mcp.json` it created in that run, with any directory that leaves empty,
 such as `.github/`, so the command can be run again once the cause is fixed. If
 `new` fails after writing, for example because the enclosing workspace's
 `members` is not an array, it removes the project directory it created, or
@@ -134,8 +154,9 @@ dependencies. Any other package must give `version` or `path`.
 Rewrites `editor/Cargo.toml` and `editor/src/main.rs` from the game's list, and
 the release files when the game qualifies for them, and nothing else, so run it
 after changing the list. Anything written by hand in those files is lost, except
-in `engine-rev`, which it writes only when it is missing; see Release files. It
-refuses a missing `editor/`.
+in `engine-rev` and `.mcp.json`, which it writes only when they are missing; see
+Release files. A game made before `.mcp.json` was generated gets one this way.
+It refuses a missing `editor/`.
 
 Its engine is the one `editor/Cargo.toml` already names, so it never swaps a
 path dependency for the published crate; `--engine` replaces it. It refuses an

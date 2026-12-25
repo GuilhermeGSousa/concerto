@@ -1,7 +1,8 @@
 use concerto_ecs::component::{Component, ComponentLifecycleCallback, ComponentLifecycleContext};
 use concerto_ecs::reflect::{ReflectComponent, ReflectSceneComponent};
+use concerto_ecs::signal::{lifecycle::Remove, On};
 use concerto_ecs::world::RestrictedWorld;
-use concerto_ecs::{Changed, CommandQueue, Entity, Query, Res, ResMut, Without};
+use concerto_ecs::{Added, Changed, CommandQueue, Entity, Or, Query, Res, ResMut, Without};
 
 use concerto_foundation::assets::handle::AssetHandle;
 use concerto_foundation::transform::GlobalTransform;
@@ -36,6 +37,8 @@ enum ColliderShape {
     Owned(PhysicsShape),
     Mesh(AssetHandle<Mesh>),
 }
+
+const UNIFORM_SCALE_TOLERANCE: f32 = 1.0e-4;
 
 impl Collider {
     /// Creates a collider that owns an already built shape.
@@ -94,6 +97,17 @@ impl Collider {
             ColliderShape::Owned(shape) => Some(shape),
             ColliderShape::Mesh(mesh) => meshes?.get(mesh),
         }
+    }
+
+    fn body_scale(&self, entity: Entity, scale: Vec3) -> Vec3 {
+        let body_scale = self.kind.body_scale(scale);
+        let largest = body_scale.abs().max_element();
+        if (body_scale.abs() - scale.abs()).max_element() > UNIFORM_SCALE_TOLERANCE * largest {
+            warn!(
+                "Entity {entity:?} has a sphere or capsule collider under a scale of {scale} that differs by axis: using {largest} on every axis"
+            );
+        }
+        body_scale
     }
 }
 
@@ -170,9 +184,46 @@ impl Default for BoxCollider {
     }
 }
 
-/// Inserts a `Collider::cuboid` for every new or edited `BoxCollider`, with each half extent at least 0.001.
+/// A sphere collider authored in a scene: `Collider::sphere` of this radius.
+#[derive(Component, Reflect, Clone, Copy, Debug)]
+#[reflect(Component, Default, SceneComponent)]
+pub struct SphereCollider {
+    /// The radius in metres; the collider uses the absolute value, raised to at least 0.001.
+    pub radius: f32,
+}
+
+impl Default for SphereCollider {
+    fn default() -> Self {
+        Self { radius: 0.5 }
+    }
+}
+
+/// A capsule collider along the local Y axis, authored in a scene: `Collider::capsule`.
+#[derive(Component, Reflect, Clone, Copy, Debug)]
+#[reflect(Component, Default, SceneComponent)]
+pub struct CapsuleCollider {
+    /// The radius of the cylinder and its caps, in metres, at least 0.001.
+    pub radius: f32,
+    /// Half the length of the cylinder between the caps, in metres, at least 0.
+    pub half_height: f32,
+}
+
+impl Default for CapsuleCollider {
+    fn default() -> Self {
+        Self {
+            radius: 0.25,
+            half_height: 0.5,
+        }
+    }
+}
+
+/// Inserts a `Collider::cuboid` for every `BoxCollider` that is new or edited, or whose entity has
+/// no [`Collider`], with each half extent at least 0.001.
+///
+/// An entity with more than one authored collider uses the first it has of `BoxCollider`,
+/// [`CapsuleCollider`], [`SphereCollider`] and [`MeshCollider`].
 pub fn build_box_colliders(
-    boxes: Query<(Entity, &BoxCollider), Changed<BoxCollider>>,
+    boxes: Query<(Entity, &BoxCollider), Or<(Changed<BoxCollider>, Without<Collider>)>>,
     mut cmd: CommandQueue,
 ) {
     for (entity, box_collider) in boxes.iter() {
@@ -184,6 +235,89 @@ pub fn build_box_colliders(
     }
 }
 
+/// Inserts a `Collider::capsule` for every `CapsuleCollider` that is new or edited, or whose
+/// entity has no [`Collider`], with a radius of at least 0.001 and a half height of at least 0.
+///
+/// It skips an entity with a [`BoxCollider`], which takes precedence.
+pub fn build_capsule_colliders(
+    capsules: Query<
+        (Entity, &CapsuleCollider),
+        (
+            Without<BoxCollider>,
+            Or<(Changed<CapsuleCollider>, Without<Collider>)>,
+        ),
+    >,
+    mut cmd: CommandQueue,
+) {
+    for (entity, capsule) in capsules.iter() {
+        cmd.insert(
+            Collider::capsule(capsule.half_height.max(0.0), capsule.radius.max(0.001)),
+            entity,
+        );
+    }
+}
+
+/// Inserts a `Collider::sphere` for every `SphereCollider` that is new or edited, or whose entity
+/// has no [`Collider`], with a radius of at least 0.001.
+///
+/// It skips an entity with a [`BoxCollider`] or a [`CapsuleCollider`], which take precedence.
+pub fn build_sphere_colliders(
+    spheres: Query<
+        (Entity, &SphereCollider),
+        (
+            Without<BoxCollider>,
+            Without<CapsuleCollider>,
+            Or<(Changed<SphereCollider>, Without<Collider>)>,
+        ),
+    >,
+    mut cmd: CommandQueue,
+) {
+    for (entity, sphere) in spheres.iter() {
+        cmd.insert(Collider::sphere(sphere.radius.abs().max(0.001)), entity);
+    }
+}
+
+pub(crate) fn remove_built_collider<T: Component>(on: On<Remove<T>>, mut cmd: CommandQueue) {
+    cmd.remove::<Collider>(on.signal().entity);
+}
+
+pub(crate) fn warn_of_extra_colliders(
+    authored: Query<
+        (
+            Entity,
+            Option<&BoxCollider>,
+            Option<&CapsuleCollider>,
+            Option<&SphereCollider>,
+            Option<&MeshCollider>,
+        ),
+        Or<(
+            Added<BoxCollider>,
+            Added<CapsuleCollider>,
+            Added<SphereCollider>,
+            Added<MeshCollider>,
+        )>,
+    >,
+) {
+    for (entity, box_collider, capsule, sphere, mesh) in authored.iter() {
+        let present: Vec<&str> = [
+            box_collider.map(|_| "BoxCollider"),
+            capsule.map(|_| "CapsuleCollider"),
+            sphere.map(|_| "SphereCollider"),
+            mesh.map(|_| "MeshCollider"),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        if present.len() > 1 {
+            warn!(
+                "Entity {entity:?} has more than one authored collider: using {}, ignoring {}",
+                present[0],
+                present[1..].join(", ")
+            );
+        }
+    }
+}
+
 /// Creates a physics body for every entity with a [`Collider`] and a [`GlobalTransform`] but no
 /// [`BodyId`], and inserts the `BodyId`.
 ///
@@ -191,6 +325,10 @@ pub fn build_box_colliders(
 /// [`CollisionLayers`] if present, reports contacts when [`Contacts`] is present, and gets a
 /// [`TransformInterpolation`] when it has a `RigidBody`. A `Sensor` on a mesh collider is ignored,
 /// and a sensor with a dynamic rigid body is made kinematic.
+///
+/// A box or a mesh takes the entity's scale as it is. A sphere or a capsule takes one scale on
+/// every axis, the largest absolute component of the entity's, with a warning when the entity's
+/// scale differs by axis.
 pub fn register_colliders(
     colliders: Query<
         (
@@ -201,7 +339,6 @@ pub fn register_colliders(
             Option<&ColliderOffset>,
             Option<&Sensor>,
             Option<&MeshCollider>,
-            Option<&BoxCollider>,
             Option<&Contacts>,
             Option<&GravityScale>,
             Option<&CollisionLayers>,
@@ -220,7 +357,6 @@ pub fn register_colliders(
         offset,
         sensor,
         mesh_collider,
-        box_collider,
         contacts,
         gravity_scale,
         layers,
@@ -229,7 +365,7 @@ pub fn register_colliders(
         let Some(shape) = collider.shape(mesh_shapes.as_deref()) else {
             continue;
         };
-        let mesh_shape = mesh_collider.is_some() && box_collider.is_none();
+        let mesh_shape = mesh_collider.is_some() && collider.kind() == ShapeKind::Mesh;
         let sensor = match (sensor, mesh_shape) {
             (Some(_), true) => {
                 warn!("Ignoring Sensor on entity {entity:?}: a mesh collider cannot be a sensor");
@@ -246,9 +382,12 @@ pub fn register_colliders(
             (None, _) => false,
         };
         let transform = global_transform.to_transform();
+        let body_transform = transform
+            .clone()
+            .with_scale(collider.body_scale(entity, transform.scale));
         let body_id = physics_state.create_body(
             shape,
-            &transform,
+            &body_transform,
             rigid_body,
             offset,
             sensor,

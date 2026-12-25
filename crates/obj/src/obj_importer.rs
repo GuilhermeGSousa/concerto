@@ -20,6 +20,7 @@ use concerto_scene::node_id::NodeId;
 use concerto_scene::scene::{Scene, SceneNode};
 
 /// The [`Importer`] of `.obj` sources, registered under the name `obj`.
+#[derive(Default)]
 pub struct ObjImporter;
 
 impl Importer for ObjImporter {

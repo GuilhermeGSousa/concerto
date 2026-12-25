@@ -10,6 +10,7 @@ use concerto_ecs::{
     Component, Entity, IntoSystemConfig, Query, Res, ResMut, Resource, Without,
     command::CommandQueue,
     events::event_reader::EventReader,
+    query::{change_detection::Mut, filter::With},
     signal::{On, Signal},
 };
 use concerto_foundation::{
@@ -24,7 +25,7 @@ use concerto_window::{
     plugin::Window,
 };
 use concerto_world_grid::plugin::WorldGridPlugin;
-use glam::{Quat, Vec2, Vec3};
+use glam::{Mat4, Quat, Vec2, Vec3};
 use std::collections::HashSet;
 
 use crate::tools::{scene::SceneRoot, selection::Selection};
@@ -65,6 +66,9 @@ pub struct FlyCamera {
     pub pitch: f32,
     /// Metres per second, adjusted by the wheel while looking around.
     pub speed: f32,
+    /// The lens: the vertical field of view in radians, kept within [`MIN_FOVY`](Self::MIN_FOVY)
+    /// and [`MAX_FOVY`](Self::MAX_FOVY). Framing puts the default back.
+    pub fovy: f32,
     looking: bool,
     panning: bool,
 }
@@ -76,6 +80,7 @@ impl Default for FlyCamera {
             yaw: 0.0,
             pitch: -0.15,
             speed: 6.0,
+            fovy: Camera::default().fovy,
             looking: false,
             panning: false,
         }
@@ -83,6 +88,11 @@ impl Default for FlyCamera {
 }
 
 impl FlyCamera {
+    /// The narrowest lens the camera takes, in radians.
+    pub const MIN_FOVY: f32 = 0.01;
+    /// The widest lens the camera takes, in radians.
+    pub const MAX_FOVY: f32 = 3.0;
+
     /// Whether the pointer is currently steering the camera.
     pub(crate) fn navigating(&self) -> bool {
         self.looking || self.panning
@@ -96,8 +106,28 @@ impl FlyCamera {
         self.rotation() * -Vec3::Z
     }
 
-    pub(crate) fn placed(&self, transform: &Transform) -> bool {
-        transform.translation == self.position && transform.rotation == self.rotation()
+    pub(crate) fn placed(&self, camera: &Camera, transform: &Transform) -> bool {
+        camera.fovy == self.fovy
+            && transform.translation == self.position
+            && transform.rotation == self.rotation()
+    }
+
+    pub(crate) fn metres_per_pixel(&self, point: Vec3, picture_height: f32) -> f32 {
+        (point - self.position).dot(self.forward()) * (self.fovy * 0.5).tan() * 2.0 / picture_height
+    }
+
+    fn look_down_on(&mut self, bounds: Aabb, aspect: f32) -> f32 {
+        self.yaw = 0.0;
+        self.pitch = -MAX_PITCH;
+        self.fovy = PLAN_FOVY;
+        let rotation = self.rotation();
+        let half = bounds.extent() * 0.5;
+        let along = |axis: Vec3| (rotation * axis).abs().dot(half);
+        let picture = along(Vec3::Y).max(along(Vec3::X) / aspect).max(0.01);
+        let distance = (along(Vec3::Z) + picture * PLAN_MARGIN / (PLAN_FOVY * 0.5).tan())
+            .clamp(0.02, 100_000.0);
+        self.position = bounds.center() - self.forward() * distance;
+        distance + bounds.extent().length()
     }
 }
 
@@ -109,6 +139,8 @@ const MAX_SPEED: f32 = 500.0;
 const BOOST: f32 = 4.0;
 const PAN_PER_PIXEL: f32 = 0.0015;
 const DOLLY_PER_NOTCH: f32 = 0.25;
+const PLAN_FOVY: f32 = 10.0_f32.to_radians();
+const PLAN_MARGIN: f32 = 1.1;
 
 /// Framing requests for the editor camera, set by the `FrameSelection` and `FrameAll` signals and
 /// cleared once the camera has read them.
@@ -139,7 +171,8 @@ pub(crate) fn build(app: &mut App) {
         .add_system(LateUpdate, zoom.at_edit_time())
         .add_listener(frame_selection.at_edit_time())
         .add_listener(frame_all.at_edit_time())
-        .add_listener(set_camera_pose.at_edit_time());
+        .add_listener(set_camera_pose.at_edit_time())
+        .add_listener(plan_view.at_edit_time());
     if app.is_plugin_added::<WorldGridPlugin>() {
         app.add_system(Startup, spawn_camera_and_grid.at_edit_time());
     } else {
@@ -169,17 +202,18 @@ pub(crate) fn fill_pointer_from_window(
     }
 }
 
-/// Moves the camera to show the selected entity and its descendants.
+/// Moves the camera to show the selected entity and its descendants, through the default lens.
 pub struct FrameSelection;
 
 impl Signal for FrameSelection {}
 
-/// Moves the camera to show the whole scene.
+/// Moves the camera to show the whole scene, through the default lens.
 pub struct FrameAll;
 
 impl Signal for FrameAll {}
 
-/// Places the camera at `position`, turned by `yaw` and `pitch` as [`FlyCamera`] holds them.
+/// Places the camera at `position`, turned by `yaw` and `pitch` as [`FlyCamera`] holds them, and
+/// changes its lens when `fovy` is given.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SetCameraPose {
     /// Where the camera goes.
@@ -188,12 +222,16 @@ pub struct SetCameraPose {
     pub yaw: f32,
     /// Radians up from level, kept within what a look can reach.
     pub pitch: f32,
+    /// The vertical field of view in radians, kept within [`FlyCamera::MIN_FOVY`] and
+    /// [`FlyCamera::MAX_FOVY`]; `None` keeps the lens as it is.
+    pub fovy: Option<f32>,
 }
 
 impl Signal for SetCameraPose {}
 
 impl SetCameraPose {
-    /// The pose at `position` that faces `target`, or `None` when they are the same point.
+    /// The pose at `position` that faces `target` through the lens as it is, or `None` when they
+    /// are the same point.
     pub fn looking_at(position: Vec3, target: Vec3) -> Option<Self> {
         let direction = (target - position).try_normalize()?;
         let yaw = if Vec2::new(direction.x, direction.z).length() > 1e-6 {
@@ -205,6 +243,7 @@ impl SetCameraPose {
             position,
             yaw,
             pitch: direction.y.clamp(-1.0, 1.0).asin(),
+            fovy: None,
         })
     }
 }
@@ -214,6 +253,49 @@ fn set_camera_pose(on: On<SetCameraPose>, mut fly: ResMut<FlyCamera>) {
     fly.position = pose.position;
     fly.yaw = pose.yaw;
     fly.pitch = pose.pitch.clamp(-MAX_PITCH, MAX_PITCH);
+    if let Some(fovy) = pose.fovy {
+        fly.fovy = fovy.clamp(FlyCamera::MIN_FOVY, FlyCamera::MAX_FOVY);
+    }
+}
+
+/// Puts the camera above `entity` and its descendants, or above the open scene, looking down
+/// through a long lens, so the picture reads as a plan with -Z up and +X to the right.
+///
+/// The camera takes yaw 0, the steepest pitch a look can reach, which is 1.2° off vertical, a 10°
+/// lens, and the distance at which the bounds fill the picture less a 10% margin; its far plane
+/// is raised to reach them. Nothing moves when nothing there has bounds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PlanView {
+    /// The entity to look down on, or `None` for everything under the scene root.
+    pub entity: Option<Entity>,
+}
+
+impl Signal for PlanView {}
+
+fn plan_view(
+    on: On<PlanView>,
+    roots: Query<Entity, With<SceneRoot>>,
+    children: Query<&Children>,
+    bounded: Query<(Entity, &Aabb, &GlobalTransform)>,
+    mut cameras: Query<(&EditorCamera, &mut Camera, &mut Transform)>,
+    mut fly: ResMut<FlyCamera>,
+) {
+    let starts: Vec<Entity> = match on.signal().entity {
+        Some(entity) => vec![entity],
+        None => roots.iter().collect(),
+    };
+    let within = subtree(starts, |entity| children.get_entity(entity));
+    let Some(bounds) = scene_bounds(&bounded, &within) else {
+        return;
+    };
+    for (_, mut camera, mut transform) in cameras.iter_mut() {
+        let far = fly.look_down_on(bounds, camera.aspect);
+        fly.apply_fly_transform(&mut transform);
+        fly.apply_lens(&mut camera);
+        if camera.zfar < far {
+            camera.zfar = far;
+        }
+    }
 }
 
 fn frame_selection(_: On<FrameSelection>, mut commands: ResMut<ViewportCommands>) {
@@ -235,6 +317,7 @@ fn spawn_editor_camera(cmd: &mut CommandQueue, fly: &FlyCamera) {
     let camera = cmd.spawn((
         Camera {
             aspect: 4.0 / 3.0,
+            fovy: fly.fovy,
             clear_color: SKY,
             ..Default::default()
         },
@@ -269,6 +352,12 @@ impl FlyCamera {
         transform.translation = self.position;
         transform.rotation = self.rotation();
     }
+
+    fn apply_lens(&self, camera: &mut Mut<Camera>) {
+        if camera.fovy != self.fovy {
+            camera.fovy = self.fovy;
+        }
+    }
 }
 
 fn navigate(
@@ -276,7 +365,7 @@ fn navigate(
     time: Res<Time>,
     mut window: ResMut<Window>,
     pointer: Res<ViewportPointer>,
-    mut cameras: Query<(&EditorCamera, &mut Transform)>,
+    mut cameras: Query<(&EditorCamera, &mut Camera, &mut Transform)>,
     mut fly: ResMut<FlyCamera>,
 ) {
     if input.is_mouse_button_just_pressed(MouseButton::Right) && pointer.over {
@@ -311,8 +400,9 @@ fn navigate(
         fly.position += movement;
     }
 
-    for (_, mut transform) in cameras.iter_mut() {
+    for (_, mut camera, mut transform) in cameras.iter_mut() {
         fly.apply_fly_transform(&mut transform);
+        fly.apply_lens(&mut camera);
     }
 }
 
@@ -345,14 +435,17 @@ fn capture_pointer(window: &mut Window, capture: bool) {
     };
 }
 
-pub(crate) fn subtree(root: Entity, children: &Query<&Children>) -> HashSet<Entity> {
+pub(crate) fn subtree<'a>(
+    roots: impl IntoIterator<Item = Entity>,
+    children: impl Fn(Entity) -> Option<&'a Children>,
+) -> HashSet<Entity> {
     let mut found = HashSet::new();
-    let mut stack = vec![root];
+    let mut stack: Vec<Entity> = roots.into_iter().collect();
     while let Some(entity) = stack.pop() {
         if !found.insert(entity) {
             continue;
         }
-        if let Some(kids) = children.get_entity(entity) {
+        if let Some(kids) = children(entity) {
             stack.extend(kids.iter().copied());
         }
     }
@@ -369,9 +462,7 @@ fn framed_scene(
     } else {
         top_level.iter().collect()
     };
-    tops.into_iter()
-        .flat_map(|top| subtree(top, children))
-        .collect()
+    subtree(tops, |entity| children.get_entity(entity))
 }
 
 fn frame_requested_bounds(
@@ -386,12 +477,13 @@ fn frame_requested_bounds(
     mut commands: ResMut<ViewportCommands>,
     mut fly: ResMut<FlyCamera>,
 ) {
+    let requested = commands.frame_all || commands.frame_selection;
     let bounds = if commands.frame_all {
         scene_bounds(&bounded, &framed_scene(&roots, &top_level, &children))
     } else if commands.frame_selection {
         selection
             .entity()
-            .map(|entity| subtree(entity, &children))
+            .map(|entity| subtree([entity], |entity| children.get_entity(entity)))
             .and_then(|set| scene_bounds(&bounded, &set))
     } else {
         None
@@ -399,16 +491,18 @@ fn frame_requested_bounds(
     commands.frame_selection = false;
     commands.frame_all = false;
 
+    if !requested {
+        return;
+    }
+    fly.fovy = FlyCamera::default().fovy;
+    for (_, mut camera, _) in cameras.iter_mut() {
+        fly.apply_lens(&mut camera);
+    }
     let Some(bounds) = bounds else {
         return;
     };
     let radius = bounds.extent().length().max(0.02) * 0.5;
-    let fovy = cameras
-        .iter_mut()
-        .next()
-        .map(|(_, camera, _)| camera.fovy)
-        .unwrap_or(0.78);
-    let distance = (radius / (fovy * 0.5).tan() * 1.25).clamp(0.02, 100_000.0);
+    let distance = (radius / (fly.fovy * 0.5).tan() * 1.25).clamp(0.02, 100_000.0);
     fly.position = bounds.center() - fly.forward() * distance;
     for (_, mut camera, mut transform) in cameras.iter_mut() {
         fly.apply_fly_transform(&mut transform);
@@ -419,16 +513,24 @@ fn frame_requested_bounds(
     }
 }
 
-fn scene_bounds(
+pub(crate) fn scene_bounds(
     nodes: &Query<(Entity, &Aabb, &GlobalTransform)>,
     within: &HashSet<Entity>,
+) -> Option<Aabb> {
+    bounds_in(nodes, within, Mat4::IDENTITY)
+}
+
+pub(crate) fn bounds_in(
+    nodes: &Query<(Entity, &Aabb, &GlobalTransform)>,
+    within: &HashSet<Entity>,
+    from_world: Mat4,
 ) -> Option<Aabb> {
     let mut result: Option<Aabb> = None;
     for (entity, bounds, transform) in nodes.iter() {
         if !within.contains(&entity) {
             continue;
         }
-        let bounds = bounds.transformed(transform.matrix());
+        let bounds = bounds.transformed(from_world * transform.matrix());
         result = Some(match result {
             Some(current) => Aabb {
                 min: current.min.min(bounds.min),

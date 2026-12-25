@@ -4,7 +4,7 @@ use concerto_foundation::transform::GlobalTransform;
 use concerto_mesh::Aabb;
 use concerto_physics::{
     body::BodyId,
-    collider::{BoxCollider, Collider, ColliderOffset},
+    collider::{BoxCollider, CapsuleCollider, Collider, ColliderOffset, SphereCollider},
     contact::Contacts,
     physics_state::PhysicsState,
     ragdoll::RagdollId,
@@ -24,10 +24,17 @@ use crate::{
 /// Draws a `BoxCollider`'s box carried by its entity's transform.
 pub struct BoxColliderGizmo;
 
+/// Draws a `SphereCollider`'s sphere at its entity's pose, under the largest component of its scale.
+pub struct SphereColliderGizmo;
+
+/// Draws a `CapsuleCollider`'s capsule at its entity's pose, under the largest component of its scale.
+pub struct CapsuleColliderGizmo;
+
 /// Draws the bounds of the mesh a `MeshCollider` entity collides as, carried by its transform.
 pub struct MeshColliderGizmo;
 
-/// Draws the shape a `Sensor` entity detects in, from its `Collider`, `BoxCollider` or mesh bounds.
+/// Draws the shape a `Sensor` entity detects in, from its `Collider`, `BoxCollider`,
+/// `CapsuleCollider`, `SphereCollider` or mesh bounds.
 pub struct SensorGizmo;
 
 /// Draws a `Collider`'s shape, coloured by how its body moves once it has a body.
@@ -134,11 +141,54 @@ impl ComponentGizmo for BoxColliderGizmo {
         offsets: &Query<'_, '_, Option<&ColliderOffset>>,
         gizmos: &mut DebugGizmos,
     ) {
-        let shape = LocalShape::Cuboid {
-            center: Vec3::ZERO,
-            half_extents: component.half_extents.abs(),
-        };
-        shape.draw_at(gizmos, transform, offset(offsets, entity), STATIC_COLOR);
+        LocalShape::of_box(component).draw_at(
+            gizmos,
+            transform,
+            offset(offsets, entity),
+            STATIC_COLOR,
+        );
+    }
+}
+
+impl ComponentGizmo for SphereColliderGizmo {
+    type Component = SphereCollider;
+    type Input = Query<'static, 'static, Option<&'static ColliderOffset>>;
+    const NAME: &'static str = "Sphere collider";
+
+    fn draw(
+        entity: Entity,
+        component: &SphereCollider,
+        transform: &GlobalTransform,
+        offsets: &Query<'_, '_, Option<&ColliderOffset>>,
+        gizmos: &mut DebugGizmos,
+    ) {
+        LocalShape::of_sphere(component).draw_at(
+            gizmos,
+            transform,
+            offset(offsets, entity),
+            STATIC_COLOR,
+        );
+    }
+}
+
+impl ComponentGizmo for CapsuleColliderGizmo {
+    type Component = CapsuleCollider;
+    type Input = Query<'static, 'static, Option<&'static ColliderOffset>>;
+    const NAME: &'static str = "Capsule collider";
+
+    fn draw(
+        entity: Entity,
+        component: &CapsuleCollider,
+        transform: &GlobalTransform,
+        offsets: &Query<'_, '_, Option<&ColliderOffset>>,
+        gizmos: &mut DebugGizmos,
+    ) {
+        LocalShape::of_capsule(component).draw_at(
+            gizmos,
+            transform,
+            offset(offsets, entity),
+            STATIC_COLOR,
+        );
     }
 }
 
@@ -170,6 +220,8 @@ impl ComponentGizmo for SensorGizmo {
         (
             Option<&'static Collider>,
             Option<&'static BoxCollider>,
+            Option<&'static CapsuleCollider>,
+            Option<&'static SphereCollider>,
             Option<&'static Aabb>,
             Option<&'static ColliderOffset>,
         ),
@@ -186,22 +238,27 @@ impl ComponentGizmo for SensorGizmo {
             (
                 Option<&Collider>,
                 Option<&BoxCollider>,
+                Option<&CapsuleCollider>,
+                Option<&SphereCollider>,
                 Option<&Aabb>,
                 Option<&ColliderOffset>,
             ),
         >,
         gizmos: &mut DebugGizmos,
     ) {
-        let Some((collider, box_collider, bounds, offset)) = shapes.get_entity(entity) else {
+        let Some((collider, box_collider, capsule, sphere, bounds, offset)) =
+            shapes.get_entity(entity)
+        else {
             return;
         };
         let shape = if let Some(collider) = collider {
             LocalShape::of(collider)
         } else if let Some(box_collider) = box_collider {
-            LocalShape::Cuboid {
-                center: Vec3::ZERO,
-                half_extents: box_collider.half_extents.abs(),
-            }
+            LocalShape::of_box(box_collider)
+        } else if let Some(capsule) = capsule {
+            LocalShape::of_capsule(capsule)
+        } else if let Some(sphere) = sphere {
+            LocalShape::of_sphere(sphere)
         } else if let Some(bounds) = bounds {
             LocalShape::bounds(bounds.min, bounds.max)
         } else {

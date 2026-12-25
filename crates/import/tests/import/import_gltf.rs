@@ -47,9 +47,9 @@ fn an_imports_returned_entries_bring_a_scanned_registry_up_to_date() {
     let mut registry =
         AssetRegistry::from_content_tree(&project_root, "content", "gasset").expect("scan");
 
-    let written =
-        concerto_import::import_source(&fixture(&project_root), &project_root, &Default::default())
-            .expect("import succeeds");
+    let written = crate::importers()
+        .import_source(&fixture(&project_root), &project_root, &Default::default())
+        .expect("import succeeds");
     for entry in &written {
         registry.insert(entry.clone());
     }
@@ -223,14 +223,15 @@ fn a_gltf_import_is_one_scene_file_with_its_textures_and_clips_beside_it() {
     let source = root.join("assets/hero.gltf");
     write_hero(&source, 2);
     let import = || {
-        concerto_import::import_source_into(
-            &source,
-            "assets/hero.gltf",
-            root,
-            &Default::default(),
-            Default::default(),
-        )
-        .expect("import succeeds")
+        crate::importers()
+            .import_source_into(
+                &source,
+                "assets/hero.gltf",
+                root,
+                &Default::default(),
+                Default::default(),
+            )
+            .expect("import succeeds")
     };
     let scene = "content/hero/scene.gasset";
     let packed = [
