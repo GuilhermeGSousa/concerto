@@ -67,7 +67,8 @@ reviewer. Both are linked into `.claude/`.
 - `cargo-deny` for the done gate: `cargo install cargo-deny --locked`.
 - Python 3 with the packages of
   `crates/lmm/training/requirements.txt`, for
-  `cargo concerto train` only: `pip install -r` that file.
+  `cargo concerto train` and the `crowd` example's `--train` only:
+  `pip install -r` that file.
 
 ## Commands
 
@@ -408,7 +409,9 @@ editor's MCP tools.
   `content/` somewhere disposable first. The one exception is a session
   following the `level-authoring` skill, whose output is meant to be
   committed: it works in the game's repository on a branch and writes only the
-  paths that skill lists.
+  paths that skill lists. The `crowd` example's `--train` is not such a flow:
+  it builds its project in the work directory it is given, and the one thing
+  it writes in the repository is `examples/crowd/model/`, which is committed.
 
 ## Git
 
