@@ -639,6 +639,19 @@ Crate: `concerto-benches`.
 - `docs/book/07-animation.md`, `docs/book/11-crate-map.md`,
   `.agents/reference/architecture.md` and `AGENTS.md`, as the spec lists.
 
+Done in `e927892`, before Tasks 8 and 10, which had not started:
+
+- The book's chapter 7 has a "GPU skeletons" section after "Learned motion
+  matching"; the crate map has an `lmm-gpu` row; the architecture reference
+  and `AGENTS.md`'s "Read when relevant" name the crate.
+- `docs/testing.md` says nothing of `gpu_crowd` yet; Task 8 adds it.
+- The crate map has no row for `motion-matching`, `bvh`,
+  `motion-matching-editor`, `texture-editor` or `benches`; none was added.
+- `docs/book/06-rendering.md`'s "Characters skinned on the GPU" names no
+  crate and does not link to the new section.
+- `crates/lmm-gpu/README.md` says an edit `App` shows the start pose and that
+  the inspector and MCP `inspect` show the status. Neither has been run.
+
 ### Task 10: the demo
 
 Waits on the spec's open question 1.
