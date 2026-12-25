@@ -55,7 +55,14 @@ with three short chains, each summing a query over 1,000 entities. The
 `learned_motion_matching` benchmark measures one frame of one character
 playing a `LearnedMotionMatchingNode` on random networks of the reference
 sizes (65 bones, 27 features, a latent of 32, hidden layers of 512), with no
-search due and with a search every frame.
+search due and with a search every frame. The `gpu_crowd` benchmark measures
+one frame of 100, 1,000 and 10,000 `GpuSkeleton`s on networks of those sizes,
+each wearing one skinned mesh of 256 triangles under one camera and one
+directional light with shadows, with no search due and with every character
+searching every frame. Its frame is one `App::update` and a wait for the GPU
+to finish it, so its numbers need a real GPU: a software driver times the CPU,
+and with no adapter it prints a `SKIPPED` line and measures nothing. Run it
+alone with `--bench gpu_crowd`.
 
 Benchmarks do not run in CI, and without the `run` feature the crate builds
 without `criterion` and skips them. Run them by hand before and after a change
