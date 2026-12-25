@@ -54,6 +54,8 @@ impl TrainedFiles {
 #[derive(Serialize, Deserialize)]
 pub struct ModelNumbers {
     pub rate: f32,
+    pub sample_dt: f32,
+    pub sample_count: usize,
     pub offset: Vec<f32>,
     pub divisors: Vec<f32>,
     pub features: Vec<f32>,
@@ -81,7 +83,10 @@ impl Trained {
             },
             skeleton,
             channels: reference_channels(),
-            trajectory: TrajectorySettings::default(),
+            trajectory: TrajectorySettings {
+                sample_dt: self.numbers.sample_dt,
+                sample_count: self.numbers.sample_count,
+            },
             rate: self.numbers.rate,
             normalisation: Normalisation {
                 offset: self.numbers.offset,

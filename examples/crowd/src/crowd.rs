@@ -42,7 +42,7 @@ use concerto::{
 use concerto_lmm::LearnedMotionModel;
 use concerto_lmm_gpu::{GpuSkeleton, GpuSkeletonStatus};
 use concerto_motion_matching::{
-    DesiredMotion, KinematicSimulation, systems::move_kinematic_characters,
+    DesiredMotion, KinematicSimulation, TrajectorySettings, systems::move_kinematic_characters,
 };
 use glam::{Quat, Vec2, Vec3};
 
@@ -59,6 +59,7 @@ const SUNLIGHT: f32 = 2.0;
 const ORBIT: f32 = 0.05;
 const NEAR: f32 = 0.5;
 const REFRESH: f32 = 1.0;
+const REFRESH_FRAMES: u32 = 60;
 const IDLE_SHARE: f32 = 0.25;
 const WALK_SHARE: f32 = 0.5;
 const EDGE: f32 = 4.0;
@@ -94,6 +95,7 @@ fn matte([red, green, blue]: [f32; 3]) -> StandardMaterial {
 #[derive(Resource)]
 pub struct Crowd {
     model: AssetHandle<LearnedMotionModel>,
+    trajectory: TrajectorySettings,
     mesh: AssetHandle<Mesh>,
     materials: [AssetHandle<StandardMaterial>; 4],
     wanted: u32,
@@ -111,8 +113,10 @@ impl Crowd {
             .expect("the engine's plugins register the asset server")
             .clone();
         let skeleton = server.add(Mannequin::skeleton());
+        let model = trained.model(&server, skeleton);
         let mut crowd = Self {
-            model: server.add(trained.model(&server, skeleton)),
+            trajectory: model.trajectory,
+            model: server.add(model),
             mesh: server.add(Mannequin::mesh()),
             materials: COLOURS.map(|colour| server.add(matte(colour))),
             wanted: 0,
@@ -154,7 +158,9 @@ impl Crowd {
     fn spawn(&self, index: u32, cmd: &mut CommandQueue) {
         let facing = Quat::from_rotation_y(TAU * unit(scramble(index)));
         let colour = scramble(index ^ COLOUR_SALT) as usize % self.materials.len();
-        let mut simulation = KinematicSimulation::new();
+        let mut simulation = KinematicSimulation::new()
+            .with_sample_dt(self.trajectory.sample_dt)
+            .with_sample_count(self.trajectory.sample_count);
         simulation.restart(Vec3::ZERO, facing);
         cmd.spawn((
             GpuSkeleton::new(self.model.clone())
@@ -176,13 +182,13 @@ struct CrowdCamera;
 struct ReadoutText;
 
 #[derive(Resource, Default)]
-pub struct Readout {
+struct Readout {
     last: Option<Instant>,
     seconds: f32,
     frames: u32,
-    pub characters: usize,
-    pub playing: usize,
-    pub frame_seconds: f32,
+    characters: usize,
+    playing: usize,
+    frame_seconds: f32,
 }
 
 impl Readout {
@@ -435,7 +441,7 @@ fn write_the_readout(
     };
     readout.seconds += (now - last).as_secs_f32();
     readout.frames += 1;
-    if readout.seconds < REFRESH {
+    if readout.seconds < REFRESH && readout.frames < REFRESH_FRAMES {
         return;
     }
     readout.frame_seconds = readout.seconds / readout.frames as f32;

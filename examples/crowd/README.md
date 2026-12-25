@@ -64,10 +64,19 @@ about the largest; start again with `--characters` to try sizes between the
 two.
 
 The frame time is the whole frame's: the kinematic simulation and the upload
-of each character on the CPU, the compute passes, and one instanced draw a
-colour in the camera and in each of the two shadow cascades. `cargo bench -p concerto-benches --features run --bench gpu_crowd`
+of each character on the CPU, the compute passes, one instanced draw a
+colour in the camera, and one draw of the whole crowd in each of the two
+shadow cascades. `cargo bench -p concerto-benches --features run --bench gpu_crowd`
 times a crowd with no window, as [docs/testing.md](../../docs/testing.md)
 says.
+
+The model's rate is 30, so a frame of up to 1/30 s steps every character
+once. A longer frame steps them twice or more, up to eight times, so past
+33 ms the frame time grows faster than the crowd.
+
+The engine's warnings are printed: a character that is refused, a crowd with
+no room left, an adapter with no GPU skinning. `RUST_LOG` changes what is
+printed, as for any program that logs through `env_logger`.
 
 ## Capturing without a window
 
@@ -98,8 +107,11 @@ example with `ffmpeg -framerate 60 -i <dir>/frame_%05d.png crowd.mp4`.
 ## The model
 
 `model/` holds the trained model: `decompressor.onnx`, `stepper.onnx` and
-`projector.onnx`, and `model.toml` with the model's rate, the normalisation of
-its features and the state a character starts from. The build embeds the four
+`projector.onnx`, and `model.toml` with the model's rate, how its trajectory
+is sampled, the normalisation of its features and the state a character
+starts from. The model's feature channels are not in the file: they are the
+engine's `reference_channels()`, so a change to that function means training
+again. The build embeds the four
 files, and the demo builds its
 [`LearnedMotionModel`](../../crates/lmm/README.md#the-model) from them when it
 starts. Without `model/` the example still builds, and running it says how to
@@ -152,7 +164,8 @@ or more patience, train longer for cleaner motion.
 - **The mannequin** (`src/mannequin.rs`): a skeleton of 19 bones, 1.78 m
   tall, facing `+Z`, and a mesh of one box a bone, each vertex weighted to its
   bone alone. It has 228 triangles. Four materials give the crowd its
-  colours, so a pass draws the crowd in four instanced draws.
+  colours, so the camera draws the crowd in four instanced draws, and a
+  shadow cascade in one.
 - **The motion** (`src/gait.rs`): ten clips, 152.5 s in all, keyed 30 times a
   second. Each is made from a list of orders, a speed and a turning rate held
   for some seconds, covering standing, steady walks and runs, a sweep of

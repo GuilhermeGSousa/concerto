@@ -16,7 +16,7 @@ use concerto::{
     window::plugin::Window,
 };
 
-use crate::crowd::Readout;
+use concerto_lmm_gpu::GpuSkeletonStatus;
 
 const FRAME: Duration = Duration::from_nanos(16_666_667);
 
@@ -89,12 +89,17 @@ impl Capture {
             }
         }
         let seconds = started.elapsed().as_secs_f32() / self.frames.max(1) as f32;
-        if let Some(readout) = app.get_resource::<Readout>() {
-            println!(
-                "{} characters, {} playing, {seconds:.3} s a frame over {} frames",
-                readout.characters, readout.playing, self.frames
-            );
-        }
+        let world = app.main_mut().world_mut();
+        let mut statuses = world.query::<&GpuSkeletonStatus, ()>();
+        let characters = statuses.iter(world).count();
+        let playing = statuses
+            .iter(world)
+            .filter(|status| matches!(status, GpuSkeletonStatus::Playing))
+            .count();
+        println!(
+            "{characters} characters, {playing} playing, {seconds:.3} s a frame over {} frames",
+            self.frames
+        );
         Ok(())
     }
 

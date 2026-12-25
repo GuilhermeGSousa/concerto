@@ -169,6 +169,8 @@ impl ModelNumbers {
     fn of(model: LearnedMotionModel) -> Self {
         Self {
             rate: model.rate,
+            sample_dt: model.trajectory.sample_dt,
+            sample_count: model.trajectory.sample_count,
             offset: model.normalisation.offset,
             divisors: model.normalisation.divisors,
             features: model.start.features,
