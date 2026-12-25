@@ -660,3 +660,29 @@ Waits on the spec's open question 1.
 
 The full done gate of `AGENTS.md`, then a `branch-reviewer` pass over the
 branch against the spec.
+
+**Where the work stood on 2026-12-25**, at `e927892`, with Tasks 1 to 7 and 9
+done and Tasks 8 and 10 not started:
+
+- **The full done gate was run once**, from a clean build directory, on
+  Mesa's software Vulkan driver. Every command passed but
+  `cargo test --locked --workspace`, which failed three play-mode tests of
+  `concerto-editor`: `mcp::play_answers_once…`, `mcp::play_runs_the_game…`
+  and `mcp::send_input_hands_input…`. Their messages are those of #1209, word
+  for word, so they are that issue and not this branch. Run without stopping
+  at the first failing binary, the workspace passed 1,095 tests and failed
+  those three.
+- **No real GPU has run anything.** The first thing to do on one is
+  `CONCERTO_REQUIRE_GPU=1 cargo test -p concerto-render palette_skinning` and
+  `CONCERTO_REQUIRE_GPU=1 cargo test -p concerto-lmm-gpu`.
+- **Still to do:** Task 8, Task 10, the gate again after them, the
+  `branch-reviewer` pass, and the issues for the spec's follow-ups. An issue
+  that needs this work merged carries a `Blocked by #1235` line, or the
+  pipeline takes it at once.
+- **The owner's games** need `palette: false` in any `PhaseBindings { .. }`
+  literal and `gpu_skinning` in any `RenderCapabilities { .. }` literal.
+- **#1235** is this work's issue. It is labelled `agent:local` and blocked
+  only by #1232, so once #1238 merges the local pipeline would start it
+  afresh unless a pull request from this branch claims it first.
+- Filed from this work: #1251, the test budget script counting a worktree
+  nested in the checkout.
