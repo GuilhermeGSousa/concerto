@@ -365,7 +365,9 @@ A character is **refused** when:
 - a network of its model is not a chain of dense layers;
 - the networks' widths do not fit the model, or the model's bone count differs
   from its skeleton's;
-- a part's mesh names a bone index the skeleton does not have;
+- a part's mesh weights a vertex to a bone index the skeleton does not have.
+  An index that carries no weight is ignored, by this check and by the vertex
+  shader, which never reads the palette for it;
 - a part's material is blended or alpha-masked.
 
 A refusal logs one warning naming the character and the reason, once until
@@ -557,10 +559,11 @@ render-asset system retries silently. The character's warning comes from
 again, while the main world validates and builds queries from the model as it
 now is. The editor reloads a retrained model's files in every `App` but a
 playing game's.
-- The extraction compares the model's start state and widths with what
-  `GpuModel` was prepared from. When they differ, the model's characters draw
-  through the fallback and one warning says the model changed and the `App`
-  must be restarted to play it.
+- The extraction compares the model with what `GpuModel` was prepared from:
+  its start state, and with it the feature and latent widths; the width of
+  its channels; and the skeleton and the three networks it names. When one
+  differs, the model's characters draw through the fallback and one warning
+  says the model changed and the `App` must be restarted to play it.
 - A game that is running keeps its old networks. The editor hosts a game in
   its own `App`, so pressing play again picks up the new ones, and reopening
   a scene does the same for its edit `App`.
@@ -819,3 +822,16 @@ review:
   is tested natively.
 - A removed `GpuSkeleton` stops drawing.
 - `SkinPalettes` exposes its buffer, not a bind group layout for writing.
+
+## Changes after the branch review, 2026-12-25
+
+The review of the branch found the code and this spec apart in two places
+where the code's choice was kept, and the text above now says what is built:
+
+- **A stray bone index refuses a character only where a vertex is weighted to
+  it.** Meshes carry leftover indices in influences of weight 0, and refusing
+  those would refuse meshes that skin correctly.
+- **A reloaded model is compared by its start state, its channel width and
+  the assets it names**, not by every width, which would need the skeleton
+  and the networks' stores in the extraction for a case the start state
+  already catches: a retrained model has another start.
