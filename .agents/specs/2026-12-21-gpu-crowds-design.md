@@ -511,8 +511,8 @@ model that has characters. They follow the CPU node step by step;
   characters, as four products of 4 × 4 matrices for each `vec4` of inputs, so
   it reads each row of weights once for the sixteen characters and each input
   once for the four outputs; a workgroup is 8 by 4 threads. The first kernel
-  had a thread compute one output of one character, and took five times as
-  long for 10,000 characters. Activations ping-pong between two scratch
+  had a thread compute one output of one character, and took four and a half
+  times as long for 10,000 characters. Activations ping-pong between two scratch
   buffers per model.
 - Root velocities are computed and dropped, since the Decompressor outputs
   them.
