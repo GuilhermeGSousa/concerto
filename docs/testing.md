@@ -61,8 +61,12 @@ each wearing one skinned mesh of 256 triangles under one camera and one
 directional light with shadows, with no search due and with every character
 searching every frame. Its frame is one `App::update` and a wait for the GPU
 to finish it, so its numbers need a real GPU: a software driver times the CPU,
-and with no adapter it prints a `SKIPPED` line and measures nothing. Run it
-alone with `--bench gpu_crowd`.
+and with no adapter it prints a `SKIPPED` line and measures nothing. A frame
+holds the compute passes, the camera's pass and the shadow cascades. It lasts
+16 ms, which is one Stepper round for a model of rate 60; a game whose frame
+runs past `1 / rate` takes two. It does not hold a `KinematicSimulation`,
+which costs a game CPU time for each character. Run it alone with
+`--bench gpu_crowd`.
 
 Benchmarks do not run in CI, and without the `run` feature the crate builds
 without `criterion` and skips them. Run them by hand before and after a change
