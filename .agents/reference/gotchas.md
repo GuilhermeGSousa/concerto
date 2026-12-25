@@ -163,7 +163,7 @@ fix the entry in the same commit as the change that made it false.
   the same distance, and are sorted across material types by distance. The sort
   has to stay stable, or the two swap.
 - **Reading a pipeline variant builds it.** `MaterialPipeline`,
-  `CutoutPipelines` and `SidedPipelines` build a variant at its first read, so
+  `CutoutPipelines` and `DepthPassPipeline` build a variant at its first read, so
   nothing is ever drawn without one, and `build_material_pipelines<M>` reads
   the variants of every prepared asset before `RenderSet::Queue`. A new
   variant, or a pass that reads one for another reason, is added there too, or

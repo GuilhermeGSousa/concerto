@@ -26,7 +26,7 @@ use crate::{
     },
     depth_pass::{
         depth_pass_vertex_module, DepthBinKey, DepthPassKind, DepthPassLayout, DepthPassPipeline,
-        DepthPassView, DepthPassViews, SidedPipelines,
+        DepthPassView, DepthPassViews,
     },
     device::RenderDevice,
     frustum::Frustum,
@@ -212,7 +212,7 @@ impl OcclusionUniform {
 
 #[derive(Resource)]
 pub(crate) struct AmbientOcclusionPipelines {
-    pub(crate) prepass: SidedPipelines,
+    pub(crate) prepass: DepthPassPipeline,
     view_proj_layout: wgpu::BindGroupLayout,
     occlusion: wgpu::RenderPipeline,
     occlusion_layout: wgpu::BindGroupLayout,
@@ -309,7 +309,7 @@ impl AmbientOcclusionPipelines {
             bind_group_layouts: &[Some(&view_proj_layout), Some(skeleton_layout)],
             immediate_size: 0,
         });
-        let prepass = SidedPipelines::new(DepthPassPipeline {
+        let prepass = DepthPassPipeline {
             device: device.clone(),
             capabilities: *capabilities,
             label: "Depth Prepass Pipeline",
@@ -318,7 +318,8 @@ impl AmbientOcclusionPipelines {
             vertex: prepass_module,
             fragment: None,
             cull_mode: Some(wgpu::Face::Back),
-        });
+            variants: Default::default(),
+        };
         prepass.get(false);
 
         let occlusion_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {

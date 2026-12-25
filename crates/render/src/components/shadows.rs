@@ -1005,12 +1005,7 @@ pub(crate) fn render_shadow_maps(
         };
 
         render_pass.set_bind_group(0, &view_proj.bind_group, &[]);
-        batches.draw(
-            &mut render_pass,
-            &pipeline.pipelines,
-            &render_meshes,
-            &skins,
-        );
+        batches.draw(&mut render_pass, &pipeline.pipeline, &render_meshes, &skins);
     }
 }
 

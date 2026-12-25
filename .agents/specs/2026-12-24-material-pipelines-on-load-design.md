@@ -108,7 +108,10 @@ device, the pipeline layout, the shader modules and the target format. Reading
 takes `&self`, so `queue_material_meshes` and `queue_shadow_meshes` keep their
 twelve parameters.
 
-`CutoutPipelines<M>` and `SidedPipelines` work the same way. The shader modules
+`CutoutPipelines<M>` and `DepthPassPipeline` work the same way. As in Bevy, a
+depth pass is one pipeline type specialized by cull mode, which a double-sided
+instance sets to none; the variants sit in fixed slots, not a map, because
+there are at most three. The shader modules
 that only masked assets use, the alpha-to-coverage fragment module and the two
 cutout modules, are composed with the first pipeline that needs them. The
 others are still composed in `finish`, once each: the vertex and fragment

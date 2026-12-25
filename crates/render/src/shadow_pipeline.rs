@@ -9,9 +9,7 @@ use crate::{
         collect_shadow_depth_views, queue_shadow_meshes, render_shadow_maps, resize_shadow_maps,
         update_shadow_view_proj, RenderShadowCasterViewProjs, ShadowViewBatches,
     },
-    depth_pass::{
-        depth_pass_vertex_module, DepthPassKind, DepthPassLayout, DepthPassPipeline, SidedPipelines,
-    },
+    depth_pass::{depth_pass_vertex_module, DepthPassKind, DepthPassLayout, DepthPassPipeline},
     device::RenderDevice,
     layouts::SkeletonLayout,
     sets::RenderSet,
@@ -19,7 +17,7 @@ use crate::{
 
 #[derive(Resource)]
 pub(crate) struct ShadowPipeline {
-    pub(crate) pipelines: SidedPipelines,
+    pub(crate) pipeline: DepthPassPipeline,
     pub(crate) bind_group_layout: wgpu::BindGroupLayout,
 }
 
@@ -81,7 +79,7 @@ impl Plugin for ShadowPipelinePlugin {
             immediate_size: 0,
         });
 
-        let pipelines = SidedPipelines::new(DepthPassPipeline {
+        let pipeline = DepthPassPipeline {
             device: device.device.clone(),
             capabilities: *capabilities,
             label: "Shadow Pipeline",
@@ -90,11 +88,12 @@ impl Plugin for ShadowPipelinePlugin {
             vertex: vs_module,
             fragment: None,
             cull_mode: Some(wgpu::Face::Back),
-        });
-        pipelines.get(false);
+            variants: Default::default(),
+        };
+        pipeline.get(false);
 
         app.render_mut().insert_resource(ShadowPipeline {
-            pipelines,
+            pipeline,
             bind_group_layout: light_view_bind_group_layout,
         });
         app.render_mut()

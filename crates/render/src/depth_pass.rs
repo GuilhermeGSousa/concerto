@@ -101,10 +101,21 @@ pub(crate) struct DepthPassPipeline {
     pub(crate) vertex: wgpu::ShaderModule,
     pub(crate) fragment: Option<wgpu::ShaderModule>,
     pub(crate) cull_mode: Option<wgpu::Face>,
+    pub(crate) variants: [OnceLock<wgpu::RenderPipeline>; 3],
 }
 
 impl DepthPassPipeline {
-    fn build(&self, cull_mode: Option<wgpu::Face>) -> wgpu::RenderPipeline {
+    pub(crate) fn get(&self, double_sided: bool) -> &wgpu::RenderPipeline {
+        let cull_mode = self.cull_mode.filter(|_| !double_sided);
+        let slot = match cull_mode {
+            None => 0,
+            Some(wgpu::Face::Front) => 1,
+            Some(wgpu::Face::Back) => 2,
+        };
+        self.variants[slot].get_or_init(|| self.specialize(cull_mode))
+    }
+
+    fn specialize(&self, cull_mode: Option<wgpu::Face>) -> wgpu::RenderPipeline {
         self.device
             .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(self.label),
@@ -136,29 +147,6 @@ impl DepthPassPipeline {
     }
 }
 
-pub(crate) struct SidedPipelines {
-    pipeline: DepthPassPipeline,
-    single: OnceLock<wgpu::RenderPipeline>,
-    double: OnceLock<wgpu::RenderPipeline>,
-}
-
-impl SidedPipelines {
-    pub(crate) fn new(pipeline: DepthPassPipeline) -> Self {
-        Self {
-            pipeline,
-            single: OnceLock::new(),
-            double: OnceLock::new(),
-        }
-    }
-
-    pub(crate) fn get(&self, double_sided: bool) -> &wgpu::RenderPipeline {
-        match self.pipeline.cull_mode {
-            Some(_) if double_sided => self.double.get_or_init(|| self.pipeline.build(None)),
-            cull_mode => self.single.get_or_init(|| self.pipeline.build(cull_mode)),
-        }
-    }
-}
-
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct DepthBinKey {
     double_sided: bool,
@@ -180,7 +168,7 @@ impl ViewBatches<DepthBinKey> {
     pub(crate) fn draw(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
-        pipelines: &SidedPipelines,
+        pipeline: &DepthPassPipeline,
         render_meshes: &RenderAssets<RenderMesh>,
         skins: &SkinUniforms,
     ) {
@@ -191,7 +179,7 @@ impl ViewBatches<DepthBinKey> {
                 continue;
             };
             if bound != Some(batch.key.double_sided) {
-                pass.set_pipeline(pipelines.get(batch.key.double_sided));
+                pass.set_pipeline(pipeline.get(batch.key.double_sided));
                 bound = Some(batch.key.double_sided);
             }
             pass.set_bind_group(1, skins.bind_group(), &[batch.skeleton_offset]);
@@ -238,8 +226,8 @@ pub(crate) struct CutoutBinKey {
 }
 
 struct CutoutPasses {
-    shadow: SidedPipelines,
-    prepass: SidedPipelines,
+    shadow: DepthPassPipeline,
+    prepass: DepthPassPipeline,
 }
 
 pub(crate) struct CutoutPipelines<M> {
@@ -288,17 +276,16 @@ impl<M: Material> CutoutPipelines<M> {
             M::shader_defs(&mut defs);
             let fragment = create_shader_module(&self.device, "Cutout FS", self.source, &defs);
             let vertex = depth_pass_vertex_module(&self.device, &self.capabilities, true);
-            let pass = |label: &'static str, kind: DepthPassKind| {
-                SidedPipelines::new(DepthPassPipeline {
-                    device: self.device.clone(),
-                    capabilities: self.capabilities,
-                    label,
-                    kind,
-                    layout: self.layout.clone(),
-                    vertex: vertex.clone(),
-                    fragment: Some(fragment.clone()),
-                    cull_mode: M::cull_mode(),
-                })
+            let pass = |label: &'static str, kind: DepthPassKind| DepthPassPipeline {
+                device: self.device.clone(),
+                capabilities: self.capabilities,
+                label,
+                kind,
+                layout: self.layout.clone(),
+                vertex: vertex.clone(),
+                fragment: Some(fragment.clone()),
+                cull_mode: M::cull_mode(),
+                variants: Default::default(),
             };
             CutoutPasses {
                 shadow: pass("Cutout Shadow Pipeline", DepthPassKind::Shadow),

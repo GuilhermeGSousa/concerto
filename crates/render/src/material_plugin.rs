@@ -632,7 +632,7 @@ pub(crate) fn build_material_pipelines<M: Material>(
         if let Some(shadow) = &shadow {
             match cutout {
                 Some(cutout) => cutout.get(DepthPassKind::Shadow, material.double_sided),
-                None => shadow.pipelines.get(material.double_sided),
+                None => shadow.pipeline.get(material.double_sided),
             };
         }
         if let Some(ambient_occlusion) = &ambient_occlusion {
