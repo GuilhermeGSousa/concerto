@@ -591,6 +591,38 @@ Crate: `concerto-lmm-gpu`.
 - Docs: `crates/lmm-gpu/README.md`, and the pointer in
   `crates/lmm/README.md`.
 
+Done in `f1230ef`, with no change to a shader. What it measured and decided:
+
+- **The scenario** runs 60 frames of 16 ms with seven characters beside CPU
+  nodes: three on their own trajectories, one of them at a play rate of 1.5
+  and so on two substeps; one on the `stepper_nan` model; one on the
+  `projector_nan` model; and two that enter at frame 31. The largest
+  difference in any palette matrix is 1.58e-5.
+- **Jumps** on the CPU side, matched on the GPU: frames 1, 25 and 37 for the
+  three, and frame 32 for both newcomers, from a search with no trajectory.
+- **A growth mid-motion**: 600 bystanders join at frame 20, the crowd grows
+  from 64 to 1,024 slots and the palettes from 1,024 to 2,048 matrices, and
+  the comparison goes on.
+- **A reused slot**: at frame 30 one bystander loses its `GpuSkeleton` and
+  another is refused; the two newcomers take their slots and palettes and
+  start from the model's start.
+- **The scenario's tolerance and halflife are not the defaults**:
+  `same_state_tolerance` 0.5 and `blend_halflife` 0.15 on both sides, since
+  with 0.1 one jump sat 0.004 from its threshold. Every decision is then at
+  least 0.14 from its threshold.
+- **The fixture's Projector answers nearly the same for every query**, so the
+  trajectories reach 3.5 to 6.75 m to pass the "nearer" test.
+- **The `projector_nan` character is compared on two frames only**: its first
+  search, and so its restart, is on frame 1, where both sides still show the
+  start pose.
+- Broken on purpose, each of these fails the scenario: no Stepper rounds, no
+  search passes, a growth that does not copy `state`, no `FRESH` on a reused
+  slot.
+- Not exercised: a `model` changed while animated, a character with no room,
+  an edit `App`, a trajectory that is too short, a play rate of 0, and the
+  inspector and MCP `inspect` on the status.
+- Only Mesa's software Vulkan driver has run any of it.
+
 ### Task 8: the benchmark
 
 Crate: `concerto-benches`.
