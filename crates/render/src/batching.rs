@@ -361,6 +361,7 @@ mod tests {
             } else {
                 RenderMeshInstanceFlags::empty()
             },
+            cull_mode: Some(wgpu::Face::Back),
             current_uniform_index: input.add(GlobalTransform::new(transform).to_raw()),
             world_aabb: (!candidate.unbounded).then(|| {
                 Aabb {

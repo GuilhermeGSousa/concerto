@@ -207,6 +207,32 @@ cmd.spawn((Camera::default(), Msaa::Off, Transform::IDENTITY));
 - A pass of your own that draws into a view target needs a pipeline for each
   sample count; `ViewPipelines` builds and picks them.
 
+### When pipelines are built
+
+Building a GPU pipeline can take long enough to drop a frame. A material's
+pipelines are built in the frame its asset is prepared, whether or not a mesh
+draws with it, and only for what loaded materials use: their `alpha_mode`,
+their `cull_mode` and the sample count of each camera. A second material of
+the same kind builds nothing.
+
+To keep that cost out of play, load one material of each kind behind the
+loading screen and hold its handle until its pipelines are built.
+
+- Pipelines are built for the cameras that exist, and for `Msaa::Sample4` when
+  there is none. A game that uses `Msaa::Off` keeps such a camera alive while
+  it loads.
+- Changing a camera's `Msaa` during play builds the pipelines of every loaded
+  material for the new count in that frame, unless they exist already.
+- A mesh without a material draws with a grey `StandardMaterial`, prepared when
+  the first such mesh appears. Loading any opaque
+  `StandardMaterial` that culls its back first builds the pipeline it needs.
+- A custom material whose shaders don't match its bindings panics when the
+  first asset of that kind is prepared, not at startup. So does one whose
+  cutout shader, or fragment shader under `ALPHA_TO_COVERAGE`, doesn't compile,
+  at its first `Mask` asset.
+- The pipelines of the sky, post effects, particles, text and the UI are built
+  at startup, so turning an effect on builds none.
+
 ### Depth of field
 
 `DepthOfField` on a camera keeps what is at one distance sharp and softens what
@@ -432,9 +458,9 @@ fn spawn_triangle(mut cmd: CommandQueue, assets: Res<AssetServer>) {
 
 `StandardMaterial` is a physically based material. `new` takes an optional base
 color texture and normal map; the `with_*` methods add a color factor,
-metallic-roughness, emissive and occlusion textures, an alpha mode and a UV
-scale. Share one mesh or material handle between many entities by cloning the
-handle.
+metallic-roughness, emissive and occlusion textures, an alpha mode, a UV
+scale, which side it culls and whether its back is lit. Share one mesh or
+material handle between many entities by cloning the handle.
 
 The alpha mode, from `concerto::render::assets::material::AlphaMode`, says what
 the base color's alpha does:
@@ -456,6 +482,31 @@ let glass = StandardMaterial::new(None, None)
 
 The glTF importer maps a material's `alphaMode` to these: `OPAQUE`, `MASK`
 with its `alphaCutoff` (0.5 when absent), and `BLEND`.
+
+A surface is drawn from its front only, the side its triangles wind
+counter-clockwise on, and lets light through from behind. Two settings change
+that:
+
+- `with_cull_mode(None)` draws both sides and casts a shadow whichever side the
+  light is on. `Some(Face::Front)` draws the back only. The default is
+  `Some(Face::Back)`. `Face` is `concerto::render::wgpu::Face`.
+- `with_double_sided(true)` lights the back with the normal turned to face it.
+  It draws nothing more by itself.
+
+Thin sheets such as leaves, cloth and paper want both. A closed mesh does not
+need them and is cheaper without.
+
+```rust
+let cloth = StandardMaterial::new(None, None)
+    .with_cull_mode(None)
+    .with_double_sided(true);
+```
+
+A `Blend` surface that culls neither side is drawn twice, its back faces and then its
+front ones, so the far side of a glass bottle shows through the near one.
+
+The glTF importer sets both from a material's `doubleSided`, and a
+source's `sides` setting [overrides it](../asset-importing.md#gltf-sides).
 
 `Mesh` builds the common shapes, with normals, tangents
 and texture coordinates: `Mesh::plane` on the XZ plane facing up, `Mesh::cuboid`,
@@ -498,7 +549,8 @@ first, measured to the centre of each mesh's `Aabb`, or to its position while
 it has none; a skinned mesh with no `Aabb` is measured from the world origin.
 They are culled like any
 other mesh, but two of them merge into one draw call only when they share a
-mesh and a material and come one after the other in that order. They
+mesh and a material and come one after the other in that order. One that culls
+neither side takes two draw calls. They
 receive shadows but cast none.
 
 ## The world grid and the sky
@@ -725,6 +777,20 @@ fn fs_cutout(@location(0) tex_coords: vec2<f32>) {
     }
 }
 ```
+
+`cull_mode` in `#[material(...)]` says what a material of your own culls:
+`"back"`, the default, `"front"` or `"none"` for every asset, or the path of a
+function that reads it from the asset, a `fn(&Self) -> Option<wgpu::Face>`:
+
+```rust
+#[material(
+    fragment_shader = include_str!("tint.wgsl"),
+    cull_mode = Tint::cull_mode,
+)]
+```
+
+The shadow maps and the depth prepass cull the same side. The fragment shader
+has to turn the normal around on the back itself, as `shader.wgsl` does.
 
 The edge of a masked asset of your own material is smoothed under MSAA when
 the material says `alpha_to_coverage = true` in `#[material(...)]`. Its `Mask`
