@@ -238,6 +238,7 @@ pub struct ReflectAssetHandle {
     kind: &'static str,
     id: fn(&dyn Reflect) -> Option<AssetId>,
     set: fn(&mut dyn Reflect, &AssetServer, AssetId) -> Result<(), SetHandleError>,
+    name_unregistered: fn(&AssetServer),
 }
 
 impl TypeData for ReflectAssetHandle {}
@@ -270,6 +271,18 @@ impl ReflectAssetHandle {
     ) -> Result<(), SetHandleError> {
         (self.set)(value, server, id)
     }
+
+    /// Lets `server` [name](AssetServer::name_asset) the handled asset's kind, unless it loads it.
+    ///
+    /// For an editor that edits references of types a game registered, whose kinds it may not
+    /// know. Afterwards [`set`](Self::set) through `server` never fails for want of the kind.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a thread panicked while holding one of the server's locks.
+    pub fn name_unregistered(&self, server: &AssetServer) {
+        (self.name_unregistered)(server);
+    }
 }
 
 impl<A: LoadableAsset> FromType<AssetHandle<A>> for ReflectAssetHandle {
@@ -294,6 +307,11 @@ impl<A: LoadableAsset> FromType<AssetHandle<A>> for ReflectAssetHandle {
                 }
                 *handle = server.load(id);
                 Ok(())
+            },
+            name_unregistered: |server| {
+                if !server.is_registered::<A>() {
+                    server.name_asset::<A>();
+                }
             },
         }
     }

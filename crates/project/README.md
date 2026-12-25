@@ -1,8 +1,9 @@
 # cargo concerto
 
 The project tool. It creates Concerto game projects, adds the editor crate to
-an existing game, and builds or runs a game with its derived data cooked. It is a Cargo
-subcommand, a binary named `cargo-concerto`.
+an existing game, builds or runs a game with its derived data cooked, and
+trains a game's learned motion model. It is a Cargo subcommand, a binary named
+`cargo-concerto`.
 
 ```sh
 cargo install --path crates/project
@@ -11,6 +12,7 @@ cargo concerto editor <dir> [--engine <path>]
 cargo concerto editor <dir> --update [--engine <path>]
 cargo concerto build [<dir>] [--cook] [--release] [--target wasm32-unknown-unknown] [--public-url <url>] [--dist <dir>]
 cargo concerto run [<dir>] [--cook] [--release] [-- <game args>]
+cargo concerto train <settings.toml> [--release] [--python <exe>]
 ```
 
 ## `new`
@@ -283,6 +285,74 @@ stages the tech demo, then opens the sanatorium. The game runs in the working
 directory the command was run from, and finds its content beside its executable
 as a plain run does. A game that exits with a failure fails the command.
 `--target`, `--public-url` and `--dist` are refused: `run` is native only.
+
+## `train`
+
+Trains the learned motion model a settings file asks for, and writes it with its
+networks into the game's `content/`. The file names the model and the database
+it is trained from; see
+[the settings file](../lmm/README.md#the-settings-file). Keep it with the game,
+outside `content/`:
+
+```sh
+cargo concerto train ../my-game/training/hero.toml --release
+```
+
+The game is the nearest directory above the file that holds a `Cargo.toml`. It
+must be built with concerto's `learned-motion-matching` feature. The training
+directory `<out>` is `<target>/training/<pkg>/<name of the settings file>`, in
+the target directory `cargo metadata` reports, so trainings of settings
+files with other names are left alone, and two files of the same name in
+different directories share one. The steps:
+
+1. Cargo: the native build of `build`, with `--release` when given.
+2. Export: runs `<exe> --export-training <out> --settings <settings.toml>`,
+   which empties `<out>` and writes what the script reads.
+3. Training: runs `<python> <out>/train.py <out>`. `<python>` is `python3`, or
+   the interpreter `--python` names, such as a virtual environment's
+   `.venv/bin/python`. The script's output shows as it runs.
+4. Import: runs `<exe> --import-training <out>`, which writes the three
+   networks and the model.
+
+It always trains, whether or not the model exists. A model or network already at
+its address is replaced and keeps its id. The game prints the lines of the
+export and the import itself. The report lists, as written, each `.gasset` under
+`content/` whose bytes the import changed.
+
+A failing step stops the command:
+
+- A failing export or import fails with an error naming the step and its
+  command line. The game has already printed its own `error:` line, such as
+  the one a game built without the feature prints.
+- A failing command prints no report, so an import that fails after it
+  rewrote some of the `.gasset` files ends its error with
+  `the import still rewrote: <path>, <path>`, naming each file whose bytes
+  changed.
+- An interpreter that cannot be started, and a script that exits with 3
+  because Python lacks one of its packages, fail with the advice to run
+  `pip install -r <out>/requirements.txt`, naming the interpreter tried.
+- Any other failure of the script fails the command, and the error names
+  `<out>`; the script's own output above says why. Nothing is imported.
+
+`--engine`, `--cook`, `--target`, `--public-url` and `--dist` are refused.
+
+### Training on another machine
+
+The game's two flags can be run by hand, so the script can run on a machine
+with a GPU:
+
+```sh
+cargo build -p <pkg> --bin <pkg>
+target/debug/<pkg> --export-training <out> --settings <settings.toml>
+pip install -r <out>/requirements.txt
+python3 <out>/train.py <out>
+target/debug/<pkg> --import-training <out>
+```
+
+The binary reads the project at the path built into it, so the export and the
+import run on the machine that built it. Copy `<out>` to the other machine,
+install the packages and run the script there, copy `<out>` back, and run the
+import.
 
 ## Engine dependencies
 

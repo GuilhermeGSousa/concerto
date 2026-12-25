@@ -823,6 +823,44 @@ graph
     .add_input(locomotion);
 ```
 
+### Learned motion matching
+
+`LearnedMotionMatchingNode`, in `concerto::lmm`, plays a
+`LearnedMotionModel`: three small networks trained from a `MotionDatabase`,
+which play its motion without the database or its clips in memory. You iterate
+with a `MotionMatchingNode` on the database, and when the motion is right you
+train a model from it and put the learned node in the graph where the classic
+one was, by hand. It reads the same trajectory and gives a pose and root
+motion, and the fields the two share mean the same.
+
+```rust
+use concerto::lmm::LearnedMotionMatchingNode;
+
+LearnedMotionMatchingNode::new(model)
+    .with_search_period(0.1)
+    .with_play_rate_param(name!("speed"))
+```
+
+- **The feature:** the crate comes with concerto's `learned-motion-matching`
+  feature, off by default so a game that doesn't use it doesn't compile
+  `tract`, the ONNX runtime the networks run on, natively and on the web.
+- **Training:** `cargo concerto train training/hero.toml` reads a settings file
+  that names the database and the model, builds the game, exports the database,
+  trains the networks with a Python script, and writes them and the model into
+  `content/`. It needs Python with PyTorch, and takes hours on a real database.
+  Nothing says that a model is older than its database: train again when the
+  database, its clips or its weights change.
+- **In the editor:** add the node in the graph tab and set its `model`. The model
+  names its networks.
+- **What it doesn't do:** it fires no clip events, and it has no `MatchMode`,
+  so a get-up matched from the drawn pose stays a `MotionMatchingNode` with
+  `FromDrawnPose`. It has no frame or clip time, and it plays each bone's scale
+  from the rest pose.
+
+The
+[learned motion matching README](../../crates/lmm/README.md)
+covers the model, the node's update, training and the report it prints.
+
 ## Parameters
 
 Parameters are how the game steers a graph. They are set on the

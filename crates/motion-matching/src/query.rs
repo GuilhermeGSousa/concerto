@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 use concerto_foundation::transform::Transform;
 use concerto_mesh::{JointPose, Skeleton};
 use glam::Vec3;
@@ -6,6 +8,7 @@ use crate::{
     bake::{model_pose, reexpress_roots},
     channel::{BodyMotion, ChannelSource, FeatureChannel, FrameContext},
     database::{BakeError, MotionDatabase},
+    definition::TrajectorySettings,
     simulation::TrajectorySample,
 };
 
@@ -26,7 +29,7 @@ pub struct PoseQuery {
     pub simulation: Transform,
 }
 
-/// The live feature channels of a database, built once and used to make query vectors.
+/// Live feature channels, built once and used to make query vectors.
 pub struct FeatureQuery {
     channels: Vec<Box<dyn FeatureChannel>>,
 }
@@ -38,13 +41,21 @@ impl FeatureQuery {
     ///
     /// Returns [`BakeError::UnloadedChannel`] when a channel is not loaded yet.
     pub fn new(database: &MotionDatabase) -> Result<Self, BakeError> {
-        Ok(Self {
-            channels: database
+        Ok(Self::from_channels(
+            database
                 .live_channels()?
                 .into_iter()
                 .map(|channel| channel.dyn_clone())
                 .collect(),
-        })
+        ))
+    }
+
+    /// A query over `channels`, in the order their values are stored, with no database.
+    ///
+    /// Without a database it can only [`write_trajectory`](Self::write_trajectory); the other
+    /// methods take the database the channels came from.
+    pub fn from_channels(channels: Vec<Box<dyn FeatureChannel>>) -> Self {
+        Self { channels }
     }
 
     /// The live channels, in the database's order.
@@ -171,6 +182,82 @@ impl FeatureQuery {
             .any(|channel| channel.source() == ChannelSource::Trajectory)
     }
 
+    fn ranges(&self) -> impl Iterator<Item = Range<usize>> + '_ {
+        self.channels.iter().scan(0, |offset, channel| {
+            let start = *offset;
+            *offset += channel.dims();
+            Some(start..*offset)
+        })
+    }
+
+    fn check_layout(&self, database: &MotionDatabase) -> Result<(), BakeError> {
+        for (index, (channel, range)) in self.channels.iter().zip(self.ranges()).enumerate() {
+            if channel.source() == ChannelSource::Trajectory
+                && database.channel_range(index) != Some(range)
+            {
+                return Err(BakeError::NotBaked);
+            }
+        }
+        Ok(())
+    }
+
+    fn check_trajectory(
+        &self,
+        settings: &TrajectorySettings,
+        trajectory: &[TrajectorySample],
+    ) -> Result<(), BakeError> {
+        let needed = settings.sample_count;
+        if self.reads_trajectory() && trajectory.len() < needed {
+            return Err(BakeError::TrajectoryTooShort {
+                needed,
+                actual: trajectory.len(),
+            });
+        }
+        Ok(())
+    }
+
+    /// Writes the raw values of every [`ChannelSource::Trajectory`] channel into its range of `raw` and leaves the rest.
+    ///
+    /// `raw` is one feature vector in channel order: each channel's range follows the one
+    /// before it and is its [`dims`](FeatureChannel::dims) long. The values are extracted from
+    /// `trajectory` expressed in `simulation`, in the units
+    /// [`FrameContext::preview_features`] reads, before normalisation. `settings` is the
+    /// trajectory sampling the channels were set up for.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BakeError::TrajectoryTooShort`] when there is a trajectory channel and
+    /// `trajectory` holds fewer than `settings.sample_count` samples; `raw` is then untouched.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `raw` is too short to hold a trajectory channel's range.
+    pub fn write_trajectory(
+        &self,
+        skeleton: &Skeleton,
+        settings: &TrajectorySettings,
+        simulation: &Transform,
+        trajectory: &[TrajectorySample],
+        raw: &mut [f32],
+    ) -> Result<(), BakeError> {
+        self.check_trajectory(settings, trajectory)?;
+        let context = FrameContext {
+            skeleton,
+            local_pose: &[],
+            model_pose: &[],
+            model_velocities: &[],
+            simulation: simulation.clone(),
+            body: BodyMotion::default(),
+            trajectory,
+        };
+        for (channel, range) in self.channels.iter().zip(self.ranges()) {
+            if channel.source() == ChannelSource::Trajectory {
+                channel.extract(&context, &mut raw[range]);
+            }
+        }
+        Ok(())
+    }
+
     /// The vector [`build`](Self::build) normalises, in the units [`FrameContext::preview_features`](crate::channel::FrameContext::preview_features) reads.
     ///
     /// Pose channels hold their values as baked for `pose_frame`, and
@@ -179,13 +266,14 @@ impl FeatureQuery {
     ///
     /// # Errors
     ///
-    /// Returns [`BakeError::NotBaked`] before the database is derived,
-    /// [`BakeError::BoneCountMismatch`] when `skeleton` does not match the bake,
-    /// [`BakeError::ChannelCountMismatch`] when the database's channels changed
-    /// since this query was built, [`BakeError::FrameOutOfRange`] for a
-    /// `pose_frame` outside the baked frames, and
-    /// [`BakeError::TrajectoryTooShort`] when a trajectory channel needs more
-    /// samples than `trajectory` holds.
+    /// Returns [`BakeError::NotBaked`] before the database is derived, or when
+    /// its bake did not lay a trajectory channel out where this query's
+    /// channels put it, [`BakeError::BoneCountMismatch`] when `skeleton` does
+    /// not match the bake, [`BakeError::ChannelCountMismatch`] when the
+    /// database's channels changed since this query was built,
+    /// [`BakeError::FrameOutOfRange`] for a `pose_frame` outside the baked
+    /// frames, and [`BakeError::TrajectoryTooShort`] when a trajectory channel
+    /// needs more samples than `trajectory` holds.
     pub fn raw(
         &self,
         database: &MotionDatabase,
@@ -202,33 +290,19 @@ impl FeatureQuery {
                 frame_count,
             });
         }
-        let needed = database.trajectory.sample_count;
-        if self.reads_trajectory() && trajectory.len() < needed {
-            return Err(BakeError::TrajectoryTooShort {
-                needed,
-                actual: trajectory.len(),
-            });
-        }
-
-        let context = FrameContext {
-            skeleton,
-            local_pose: &[],
-            model_pose: &[],
-            model_velocities: &[],
-            simulation: simulation.clone(),
-            body: BodyMotion::default(),
-            trajectory,
-        };
+        self.check_trajectory(&database.trajectory, trajectory)?;
         let mut features = database
             .features(pose_frame)
             .ok_or(BakeError::NotBaked)?
             .to_vec();
-        for (index, channel) in self.channels.iter().enumerate() {
-            if channel.source() == ChannelSource::Trajectory {
-                let range = database.channel_range(index).ok_or(BakeError::NotBaked)?;
-                channel.extract(&context, &mut features[range]);
-            }
-        }
+        self.check_layout(database)?;
+        self.write_trajectory(
+            skeleton,
+            &database.trajectory,
+            simulation,
+            trajectory,
+            &mut features,
+        )?;
         Ok(features)
     }
 }

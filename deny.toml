@@ -3,6 +3,8 @@ multiple-versions = "deny"
 wildcards = "allow"
 skip = [
     { crate = "base64@0.23.1", reason = "rmcp and hyper-util use base64 0.23; reqwest and the engine use 0.22" },
+    { crate = "bit-set@0.11.1", reason = "tract-core, under tract-onnx, uses bit-set 0.11; naga and wgpu-core 30 use 0.10" },
+    { crate = "bit-vec@0.10.1", reason = "bit-set 0.11, under tract-onnx, uses bit-vec 0.10; bit-set 0.10, under naga and wgpu-core 30, uses 0.9" },
     { crate = "codespan-reporting@0.12.0", reason = "naga_oil 0.23 uses codespan-reporting 0.12; naga 30 uses 0.13" },
     { crate = "core-foundation@0.9.4", reason = "system-configuration, under reqwest on macOS, uses core-foundation 0.9" },
     { crate = "downcast-rs@1.2.1", reason = "wayland-backend uses downcast-rs 1; parry3d uses 2" },
@@ -13,6 +15,7 @@ skip = [
     { crate = "glam@0.34.3", reason = "kira 0.12 uses glam 0.34; the engine, rapier and the navigation crates use 0.33" },
     { crate = "hashbrown@0.15.5", reason = "petgraph 0.8 uses hashbrown 0.15" },
     { crate = "hashbrown@0.16.1", reason = "gpu-allocator and spade use hashbrown 0.16" },
+    { crate = "itertools@0.14.0", reason = "prost-derive, under tract-onnx, uses itertools 0.14; tract-data, under tract-onnx, uses 0.15" },
     { crate = "jni-sys@0.3.1", reason = "ndk 0.9 uses jni-sys 0.3; jni uses 0.4" },
     { crate = "libloading@0.9.0", reason = "x11rb 0.14, under winit, uses libloading 0.9; wgpu-hal uses 0.8" },
     { crate = "miniz_oxide@0.8.9", reason = "png uses miniz_oxide 0.8; flate2 uses 0.9" },
@@ -22,6 +25,7 @@ skip = [
     { crate = "syn@2.0.119", reason = "proc-macro crates are moving from syn 2 to syn 3, and the engine's macros still use 2" },
     { crate = "thiserror@1.0.69", reason = "ndk 0.9 uses thiserror 1" },
     { crate = "thiserror-impl@1.0.69", reason = "ndk 0.9 uses thiserror 1" },
+    { crate = "walkdir@3.1.1", reason = "tract-linalg and tract-nnef, under tract-onnx, use walkdir 3; jni, under winit and cpal, uses 2" },
     { crate = "x11rb@0.13.2", reason = "arboard uses x11rb 0.13; winit uses 0.14" },
     { crate = "x11rb-protocol@0.13.2", reason = "arboard uses x11rb 0.13; winit uses 0.14" },
 ]

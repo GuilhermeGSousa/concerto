@@ -21,6 +21,8 @@ pub mod node;
 pub mod plugin;
 /// Building the feature query a search matches against.
 pub mod query;
+/// When a motion matching node searches: its timer and the search a settled trajectory forces.
+pub mod schedule;
 /// Searching a database for the frame nearest a query.
 pub mod search;
 /// The character simulation and the motion it is asked for.
@@ -52,8 +54,9 @@ pub use features::{
     reference_channels, BoneDirections, BonePositions, BoneVelocities, TrajectoryDirections,
     TrajectoryPositions,
 };
-pub use node::{MatchMode, MotionMatchingNode};
+pub use node::{MatchMode, MotionMatchingNode, MotionMatchingTrajectory};
 pub use plugin::MotionMatchingPlugin;
 pub use query::{FeatureQuery, PoseQuery, PoseSample};
+pub use schedule::{SearchSchedule, SearchSettings};
 pub use simulation::{CharacterSimulation, DesiredMotion, TrajectorySample};
 pub use state::{DrawnMatch, LastQuery, MotionMatchingState};

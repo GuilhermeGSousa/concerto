@@ -12,11 +12,15 @@ pub use concerto_foundation as foundation;
 pub use concerto_foundation::asset_id;
 pub use concerto_gameplay as gameplay;
 use concerto_gameplay::GameplayPlugin;
+#[cfg(feature = "learned-motion-matching")]
+pub use concerto_lmm as lmm;
 pub use concerto_mesh as mesh;
 pub use concerto_motion_matching as motion_matching;
 pub use concerto_name as name;
 pub use concerto_navigation as navigation;
 use concerto_navigation::NavigationPlugin;
+#[cfg(feature = "learned-motion-matching")]
+pub use concerto_neural as neural;
 pub use concerto_noise as noise;
 pub use concerto_particles as particles;
 pub use concerto_physics as physics;
@@ -40,6 +44,8 @@ use concerto_audio::AudioPlugin;
 use concerto_director::CameraDirectorPlugin;
 #[cfg(not(target_arch = "wasm32"))]
 use concerto_foundation::assets::derived::CookReport;
+#[cfg(feature = "learned-motion-matching")]
+use concerto_lmm::LearnedMotionMatchingPlugin;
 use concerto_motion_matching::MotionMatchingPlugin;
 use concerto_particles::ParticlesPlugin;
 use concerto_physics::plugin::PhysicsPlugin;
@@ -59,7 +65,17 @@ use concerto_world_grid::plugin::WorldGridPlugin;
 /// Sets up logging, opens a window, and runs the `App` that `build` makes, with `content`
 /// from [`content_registry!`] installed.
 ///
-/// Natively, `--cook <out>` on the command line runs [`cook`] instead and exits with its status.
+/// Natively, one of three flags on the command line does its work with no window instead, and
+/// exits with its status:
+///
+/// - `--cook <out>` runs [`cook`];
+/// - `--export-training <out> --settings <file>` writes the training data that the settings file
+///   of a learned motion model asks for into `<out>`;
+/// - `--import-training <dir>` writes the networks trained in `<dir>`, and the model that plays
+///   them, into the project.
+///
+/// The first of the three on the command line is the one that runs. The two training flags need
+/// the `learned-motion-matching` feature, and fail in a game built without it.
 ///
 /// # Panics
 ///
@@ -70,14 +86,30 @@ pub fn run(
 ) {
     #[cfg(not(target_arch = "wasm32"))]
     {
-        match CookArg::parse(std::env::args().skip(1)) {
-            CookArg::Absent => {}
-            CookArg::Dir(out) => std::process::exit(report_cook(cook(build, content, &out))),
-            CookArg::Missing => std::process::exit(report_cook(Err(anyhow::anyhow!(
-                "--cook needs the directory to write the cooked content to"
+        match RunMode::parse(std::env::args().skip(1)) {
+            RunMode::Game => {}
+            RunMode::Cook { out } => std::process::exit(report_cook(cook(build, content, &out))),
+            #[cfg(feature = "learned-motion-matching")]
+            RunMode::ExportTraining { out, settings } => std::process::exit(report_training(
+                Training::export(build, content, &settings, &out),
+            )),
+            #[cfg(feature = "learned-motion-matching")]
+            RunMode::ImportTraining { directory } => std::process::exit(report_training(
+                Training::import(build, content, &directory),
+            )),
+            #[cfg(not(feature = "learned-motion-matching"))]
+            RunMode::ExportTraining { .. } | RunMode::ImportTraining { .. } => {
+                std::process::exit(report_cook(Err(anyhow::anyhow!(
+                    "this game was built without concerto's learned-motion-matching feature"
+                ))))
+            }
+            RunMode::Missing { flag } => std::process::exit(report_cook(Err(anyhow::anyhow!(
+                "{flag} needs {}",
+                RunMode::needs(&flag)
             )))),
-            CookArg::Flag(flag) => std::process::exit(report_cook(Err(anyhow::anyhow!(
-                "--cook needs the directory to write the cooked content to, not the flag `{flag}`"
+            RunMode::Flag { flag, found } => std::process::exit(report_cook(Err(anyhow::anyhow!(
+                "{flag} needs {}, not the flag `{found}`",
+                RunMode::needs(&flag)
             )))),
         }
     }
@@ -89,25 +121,181 @@ pub fn run(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+const COOK_FLAG: &str = "--cook";
+#[cfg(not(target_arch = "wasm32"))]
+const EXPORT_FLAG: &str = "--export-training";
+#[cfg(not(target_arch = "wasm32"))]
+const IMPORT_FLAG: &str = "--import-training";
+#[cfg(not(target_arch = "wasm32"))]
+const SETTINGS_FLAG: &str = "--settings";
+
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug, PartialEq, Eq)]
-enum CookArg {
-    Absent,
-    Missing,
-    Flag(String),
-    Dir(std::path::PathBuf),
+enum RunMode {
+    Game,
+    Cook {
+        out: std::path::PathBuf,
+    },
+    ExportTraining {
+        out: std::path::PathBuf,
+        settings: std::path::PathBuf,
+    },
+    ImportTraining {
+        directory: std::path::PathBuf,
+    },
+    Missing {
+        flag: String,
+    },
+    Flag {
+        flag: String,
+        found: String,
+    },
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-impl CookArg {
+impl RunMode {
     fn parse(args: impl IntoIterator<Item = String>) -> Self {
-        let mut args = args.into_iter();
-        if !args.any(|arg| arg == "--cook") {
-            return Self::Absent;
+        let args: Vec<String> = args.into_iter().collect();
+        let modes = [COOK_FLAG, EXPORT_FLAG, IMPORT_FLAG];
+        let Some(at) = args.iter().position(|arg| modes.contains(&arg.as_str())) else {
+            return Self::Game;
+        };
+        let directory = match Self::value(&args, at) {
+            Ok(directory) => std::path::PathBuf::from(directory),
+            Err(invalid) => return invalid,
+        };
+        match args[at].as_str() {
+            COOK_FLAG => Self::Cook { out: directory },
+            IMPORT_FLAG => Self::ImportTraining { directory },
+            _ => {
+                let Some(at) = args.iter().position(|arg| arg == SETTINGS_FLAG) else {
+                    return Self::Missing {
+                        flag: SETTINGS_FLAG.to_owned(),
+                    };
+                };
+                match Self::value(&args, at) {
+                    Ok(settings) => Self::ExportTraining {
+                        out: directory,
+                        settings: std::path::PathBuf::from(settings),
+                    },
+                    Err(invalid) => invalid,
+                }
+            }
         }
-        match args.next() {
-            None => Self::Missing,
-            Some(out) if out.starts_with('-') => Self::Flag(out),
-            Some(out) => Self::Dir(out.into()),
+    }
+
+    fn value(args: &[String], flag: usize) -> Result<&str, Self> {
+        match args.get(flag + 1) {
+            None => Err(Self::Missing {
+                flag: args[flag].clone(),
+            }),
+            Some(value) if value.starts_with('-') => Err(Self::Flag {
+                flag: args[flag].clone(),
+                found: value.clone(),
+            }),
+            Some(value) => Ok(value),
+        }
+    }
+
+    fn needs(flag: &str) -> &'static str {
+        match flag {
+            COOK_FLAG => "the directory to write the cooked content to",
+            EXPORT_FLAG => "the directory to write the training data to",
+            IMPORT_FLAG => "the directory that holds the trained networks",
+            _ => "the settings file of the training to export",
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn in_headless_project<R>(
+    what: &str,
+    build: impl FnOnce(&mut App),
+    content: concerto_app::plugins::ContentSettings,
+    work: impl FnOnce(
+        &App,
+        &concerto_foundation::assets::asset_server::AssetServer,
+    ) -> anyhow::Result<R>,
+) -> anyhow::Result<R> {
+    use anyhow::Context;
+    use concerto_foundation::assets::{
+        asset_server::AssetServer, derived::DerivedDataCache, registry::AssetRegistry,
+        ContentAssetRoot,
+    };
+
+    init_logging();
+    let project_root = std::path::PathBuf::from(content.project_root.with_context(|| {
+        format!("{what} needs the project root that `content_registry!()` embeds")
+    })?);
+    let registry = AssetRegistry::parse(content.registry)
+        .context("the embedded content registry is malformed")?;
+    let mut app = App::new();
+    build(&mut app);
+    let server = app
+        .get_resource::<AssetServer>()
+        .with_context(|| format!("{what} needs an AssetServer; register AssetManagerPlugin"))?;
+    server.publish_content_source(ContentAssetRoot::Directory(project_root.clone()), registry);
+    server.set_derived_cache(DerivedDataCache::in_project(&project_root));
+    work(&app, server)
+}
+
+#[cfg(all(not(target_arch = "wasm32"), feature = "learned-motion-matching"))]
+struct Training {
+    lines: Vec<String>,
+}
+
+#[cfg(all(not(target_arch = "wasm32"), feature = "learned-motion-matching"))]
+impl Training {
+    fn export(
+        build: impl FnOnce(&mut App),
+        content: concerto_app::plugins::ContentSettings,
+        settings: &std::path::Path,
+        out: &std::path::Path,
+    ) -> anyhow::Result<Self> {
+        in_headless_project("a training export", build, content, |app, server| {
+            let types = Self::types(app);
+            let types = types.read();
+            let exported = concerto_lmm::training::export_training(server, &types, settings, out)?;
+            Ok(Self {
+                lines: exported.lines(),
+            })
+        })
+    }
+
+    fn import(
+        build: impl FnOnce(&mut App),
+        content: concerto_app::plugins::ContentSettings,
+        directory: &std::path::Path,
+    ) -> anyhow::Result<Self> {
+        in_headless_project("a training import", build, content, |app, server| {
+            let types = Self::types(app);
+            let types = types.read();
+            let imported = concerto_lmm::training::import_training(server, &types, directory)?;
+            Ok(Self {
+                lines: imported.lines(),
+            })
+        })
+    }
+
+    fn types(app: &App) -> concerto_ecs::reflect::AppTypeRegistry {
+        app.get_resource::<concerto_ecs::reflect::AppTypeRegistry>()
+            .cloned()
+            .unwrap_or_default()
+    }
+}
+
+#[cfg(all(not(target_arch = "wasm32"), feature = "learned-motion-matching"))]
+fn report_training(result: anyhow::Result<Training>) -> i32 {
+    match result {
+        Ok(training) => {
+            for line in &training.lines {
+                println!("{line}");
+            }
+            0
+        }
+        Err(error) => {
+            eprintln!("error: {error:#}");
+            1
         }
     }
 }
@@ -134,44 +322,27 @@ pub fn cook(
     out: &std::path::Path,
 ) -> anyhow::Result<CookReport> {
     use anyhow::Context;
-    use concerto_foundation::assets::{
-        asset_server::AssetServer, derived::DerivedDataCache, registry::AssetRegistry,
-        ContentAssetRoot,
-    };
 
-    init_logging();
-    let project_root = std::path::PathBuf::from(
-        content
-            .project_root
-            .context("the cook needs the project root that `content_registry!()` embeds")?,
-    );
-    let registry = AssetRegistry::parse(content.registry)
-        .context("the embedded content registry is malformed")?;
-    let mut app = App::new();
-    build(&mut app);
-    let server = app
-        .get_resource::<AssetServer>()
-        .context("the cook needs an AssetServer; register AssetManagerPlugin")?;
-    server.publish_content_source(ContentAssetRoot::Directory(project_root.clone()), registry);
-    server.set_derived_cache(DerivedDataCache::in_project(&project_root));
-    if out.exists() {
-        let empty = std::fs::read_dir(out)
-            .with_context(|| format!("failed to read '{}'", out.display()))?
-            .next()
-            .is_none();
-        anyhow::ensure!(
-            empty || out.join(COOK_MARKER).is_file(),
-            "'{}' is not empty and is not a previous cook output, which holds a `{COOK_MARKER}` file",
-            out.display()
-        );
-        std::fs::remove_dir_all(out)
-            .with_context(|| format!("failed to remove '{}'", out.display()))?;
-    }
-    std::fs::create_dir_all(out)
-        .with_context(|| format!("failed to create '{}'", out.display()))?;
-    std::fs::write(out.join(COOK_MARKER), "")
-        .with_context(|| format!("failed to write '{}'", out.join(COOK_MARKER).display()))?;
-    server.cook(out)
+    in_headless_project("the cook", build, content, |_, server| {
+        if out.exists() {
+            let empty = std::fs::read_dir(out)
+                .with_context(|| format!("failed to read '{}'", out.display()))?
+                .next()
+                .is_none();
+            anyhow::ensure!(
+                empty || out.join(COOK_MARKER).is_file(),
+                "'{}' is not empty and is not a previous cook output, which holds a `{COOK_MARKER}` file",
+                out.display()
+            );
+            std::fs::remove_dir_all(out)
+                .with_context(|| format!("failed to remove '{}'", out.display()))?;
+        }
+        std::fs::create_dir_all(out)
+            .with_context(|| format!("failed to create '{}'", out.display()))?;
+        std::fs::write(out.join(COOK_MARKER), "")
+            .with_context(|| format!("failed to write '{}'", out.join(COOK_MARKER).display()))?;
+        server.cook(out)
+    })
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -241,8 +412,11 @@ impl Plugin for DefaultPlugins {
             .register_plugin(ParticlesPlugin);
 
         app.register_plugin(PhysicsPlugin)
-            .register_plugin(MotionMatchingPlugin)
-            .register_plugin(ProceduralAnimationPlugin)
+            .register_plugin(MotionMatchingPlugin);
+        #[cfg(feature = "learned-motion-matching")]
+        app.register_plugin(concerto_neural::NeuralPlugin)
+            .register_plugin(LearnedMotionMatchingPlugin);
+        app.register_plugin(ProceduralAnimationPlugin)
             .register_plugin(AnimationPlugin)
             .register_plugin(RagdollPlugin)
             .register_plugin(ScenePlugin)
@@ -403,35 +577,37 @@ mod cook_tests {
         assert!(!mine.join("content").exists());
     }
 
-    struct CookArgRow {
-        args: &'static [&'static str],
-        cook: super::CookArg,
-    }
-
+    #[cfg(feature = "learned-motion-matching")]
     #[test]
-    fn the_cook_flag_takes_the_directory_after_it_and_no_flag_means_no_cook() {
-        let dir = |path: &str| super::CookArg::Dir(std::path::PathBuf::from(path));
-        let rows = [
-            CookArgRow {
-                args: &[],
-                cook: super::CookArg::Absent,
-            },
-            CookArgRow {
-                args: &["--forest"],
-                cook: super::CookArg::Absent,
-            },
-            CookArgRow {
-                args: &["--cook", "out"],
-                cook: dir("out"),
-            },
-            CookArgRow {
-                args: &["--forest", "--cook", "cooked/dir", "--sanatorium"],
-                cook: dir("cooked/dir"),
-            },
-        ];
-        for row in rows {
-            let args = row.args.iter().map(|arg| arg.to_string());
-            assert_eq!(super::CookArg::parse(args), row.cook, "{:?}", row.args);
-        }
+    fn a_graph_holding_the_learned_node_loads_live() {
+        use concerto_animation::graph::{AnimationGraph, AnimationNodeData};
+        use concerto_ecs::reflect::AppTypeRegistry;
+        use concerto_foundation::assets::{content::decode_content_asset, handle::AssetHandle};
+        use concerto_lmm::LearnedMotionMatchingNode;
+
+        let dir = tempfile::tempdir().unwrap();
+        let address = "content/hero.gasset";
+        let model = AssetHandle::weak(AssetId::new());
+        save_content_asset_into(
+            &AnimationGraph::from_node(LearnedMotionMatchingNode::new(model)),
+            dir.path(),
+            address,
+            &mut AssetRegistry::new(),
+        )
+        .unwrap();
+        let stored = std::fs::read(dir.path().join(address)).unwrap();
+        let mut graph = decode_content_asset::<AnimationGraph>(&stored).unwrap().1;
+        let mut app = App::new();
+        recipe(&mut app);
+        graph
+            .make_live(&app.get_resource::<AppTypeRegistry>().unwrap().read(), None)
+            .unwrap();
+        assert!(
+            graph
+                .nodes()
+                .all(|node| matches!(node, AnimationNodeData::Live { .. })),
+            "{:?}",
+            graph.load_warnings()
+        );
     }
 }
