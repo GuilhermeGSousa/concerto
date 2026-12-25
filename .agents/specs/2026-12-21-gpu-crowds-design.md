@@ -49,7 +49,12 @@ sections are redone if the answer differs.
    character and no trained model, and a cloud session cannot see `tech-demo`.
    Which repository holds the demo, and which model, mesh and material does it
    use? Default: the engine work is built and tested first, and the demo scene
-   last. Built on it: nothing yet; [The demo](#the-demo) waits.
+   last. No answer came, so the demo was built on the default the session
+   announced: a self-contained example in the engine repository,
+   `examples/crowd`, whose character, motion and model are all made in code.
+   Built on it: [The demo](#the-demo). A demo in a game, on its own character,
+   is still the owner's to ask for; the example stays as the one that needs no
+   content.
 2. **Where the weights live**, which the restructure of `concerto-lmm`
    reopened. Default: `concerto-neural` reads a network's dense layers from its
    ONNX when it loads, so no file changes and no model is trained again. Built
@@ -610,9 +615,12 @@ The demo starts its crowd over the frames of one search period, so the
 characters' searches do not all fall on the same frames; see
 [open question 5](#open-questions).
 
-Where it lives and what it plays is [open question 1](#open-questions). The
-engine repository has no character, no motion data and no trained model, so a
-demo inside it would need content the owner supplies.
+Where it lives and what it plays was [open question 1](#open-questions). It
+was built as `examples/crowd`. The engine repository has no character, no
+motion data and no trained model, so the example makes all three in code: a
+mannequin of boxes, its gaits, and a model trained from them with the
+engine's own training. `examples/crowd/README.md` says what is on screen and
+how each part is made.
 
 ## Tests
 
