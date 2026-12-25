@@ -634,6 +634,35 @@ Crate: `concerto-benches`.
   wears one small skinned mesh, under one camera and one directional light.
 - Docs: `docs/testing.md`.
 
+Done in `12b4244`:
+
+- **To run it:** `cargo bench -p concerto-benches --features run --bench
+  gpu_crowd`, and `-- '/100$'` for one size alone, since a plain `100` also
+  matches 1000 and 10000. A line reads
+  `gpu_crowd_256_triangles/<no_search|every_character_searches>/<count>` and
+  is the time of one frame, the wait for the GPU included.
+- **An `App` is built only for a selected benchmark**, the first time
+  criterion calls it, so a filter for 100 never spawns 10,000 characters.
+- **Its setup panics** unless every character's status is `Playing`, its
+  render entity has a palette, and the camera recorded a draw.
+- **The model** has the reference sizes with seeded weights, written as
+  `train.py` writes them. The Stepper's output deviation is 0.01, so states
+  stay bounded over the thousands of frames criterion runs. `no_search` uses
+  a period of `f32::MAX`; its one search, on the frame after the start, falls
+  in the four warm-up frames.
+- **The `run` feature now turns on the root crate's
+  `learned-motion-matching`**, for every benchmark.
+- **On the software driver**, where the numbers mean nothing, a frame of
+  100, 1,000 and 10,000 characters took 38 ms, 186 ms and 1.38 s with no
+  search, and 53 ms, 303 ms and 2.39 s with every character searching. At
+  10,000 the palettes grew to 1,048,576 matrices with 650,000 in use, and no
+  character was refused.
+- With no adapter it prints the `SKIPPED` line and exits 0.
+- `CARGO_BUILD_WARNINGS=deny cargo clippy -p concerto-benches --all-targets
+  --features run` fails on cargo's unused-dependency warning for `concerto`
+  and `criterion`. That is #1109, on `master` too, and no line of the done
+  gate turns `run` on.
+
 ### Task 9: the remaining documentation
 
 - `docs/book/07-animation.md`, `docs/book/11-crate-map.md`,
@@ -661,8 +690,9 @@ Waits on the spec's open question 1.
 The full done gate of `AGENTS.md`, then a `branch-reviewer` pass over the
 branch against the spec.
 
-**Where the work stood on 2026-12-25**, at `e927892`, with Tasks 1 to 7 and 9
-done and Tasks 8 and 10 not started:
+**Where the work stood on 2026-12-25**, with Tasks 1 to 9 done and Task 10
+not started. The gate below ran at `e927892`, before Task 8, which changed
+only `crates/benches` and `docs/testing.md`:
 
 - **The full done gate was run once**, from a clean build directory, on
   Mesa's software Vulkan driver. Every command passed but
@@ -679,8 +709,8 @@ done and Tasks 8 and 10 not started:
 - **No real GPU has run anything.** The first thing to do on one is
   `CONCERTO_REQUIRE_GPU=1 cargo test -p concerto-render palette_skinning` and
   `CONCERTO_REQUIRE_GPU=1 cargo test -p concerto-lmm-gpu`.
-- **Still to do:** Task 8, Task 10, the gate again after them, the
-  `branch-reviewer` pass, and the issues for the spec's follow-ups. An issue
+- **Still to do:** Task 10, the gate again after it, the `branch-reviewer`
+  pass's findings, and the issues for the spec's follow-ups. An issue
   that needs this work merged carries a `Blocked by #1235` line, or the
   pipeline takes it at once.
 - **The owner's games** need `palette: false` in any `PhaseBindings { .. }`
