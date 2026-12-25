@@ -537,6 +537,44 @@ Crate: `concerto-lmm-gpu`.
   palette.
 - `test-budget.toml`: `crates/lmm-gpu` goes from 1 to 2.
 
+Done in `ce33ce3`, with the five shaders as they were drafted. What Task 7
+uses from it, and what it decided where the spec was silent:
+
+- **Where a network's result lands.** `GpuModel::result(Role)` names the
+  scratch buffer: layer `i` writes A when even and B when odd, so on the
+  fixture the Decompressor ends in B and the Stepper and the Projector in A.
+  `GpuModel::layers_of(Role)` indexes the layers and the crowd's dense bind
+  groups, which exist for all three networks already.
+- **The one `character` bind group binds `scratch_a` as `values`.** Task 7
+  builds one for the Stepper's result and one for the Projector's.
+- **Uploads.** `GpuCrowds::begin_frame` clears every slot's flags, `write`
+  stores a character's input, `upload` writes a crowd's inputs, and
+  `Crowd::write_frame` writes the `Frame` uniform. `substeps` and
+  `substep_seconds` are filled; `search` is always -1. The searches, the
+  queries and the most substeps are not staged yet, though their buffers
+  exist and are bound.
+- **Start frames.** A node starts on the second `update()` after its player
+  is spawned and a GPU character on the first. The scenario spawns its
+  players paused, updates once, then spawns the GPU characters and releases
+  the players in the same step, so both start on the next `update()`. The
+  delta is fixed at 16 ms.
+- **The fixture changed**: the skeleton's rest pose is turned 0.25 rad about
+  z a bone, the child has a rest scale of (1, 1.25, 0.8), and the model
+  starts at features `[0.3, -0.2, 0.1, 0.25, -0.15]` and latent `[0.2, 0.0]`,
+  since buffers begin zeroed and a start of zeros hid a missing start. The
+  trained stepper stays bounded from it for 60 frames.
+- **A second clamp on capacity.** A pass dispatches one workgroup row a slot,
+  so a crowd is also held to `max_compute_workgroups_per_dimension`, 65,535
+  by default. With 65 bones the byte limit bites first.
+- `GpuModel`, `GpuCrowds` and the two systems are crate-private.
+- A crowd's buffers are never shrunk. "No room" is one warning for the `App`.
+- The scenario also asserts that a removed `GpuSkeleton` leaves no
+  `PaletteSkinnedInstances`, that a model replaced by one with another start
+  drops its characters to no palette, and that an `App` narrowed to no
+  `gpu_skinning` draws a character with no palette.
+- Not exercised: a character whose `model` changes while animated, a
+  character with no room, a growth with live state, and an edit `App`.
+
 ### Task 7: stepping and searching on the GPU
 
 Crate: `concerto-lmm-gpu`.
