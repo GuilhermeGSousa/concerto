@@ -11,6 +11,13 @@ use crate::{crowd::GpuCrowds, model::GpuModel};
 
 const COMMON: &str = include_str!("shaders/common.wgsl");
 const TILE: u32 = 64;
+const DENSE_OUTPUTS: u32 = 32;
+const DENSE_ROWS: u32 = 64;
+
+struct Workgroup {
+    across: u32,
+    rows: u32,
+}
 
 #[derive(Clone, Copy)]
 enum Binding {
@@ -120,6 +127,19 @@ impl Pass {
         }
     }
 
+    fn workgroup(self) -> Workgroup {
+        match self {
+            Self::Dense => Workgroup {
+                across: DENSE_OUTPUTS,
+                rows: DENSE_ROWS,
+            },
+            _ => Workgroup {
+                across: TILE,
+                rows: 1,
+            },
+        }
+    }
+
     fn entry_point(self) -> &'static str {
         match self {
             Self::Start => "start",
@@ -203,7 +223,12 @@ impl GpuSkeletonPipelines {
     ) {
         pass.set_pipeline(&self.pipelines[which as usize]);
         pass.set_bind_group(0, bound, &[]);
-        pass.dispatch_workgroups(across.div_ceil(TILE), rows, 1);
+        let workgroup = which.workgroup();
+        pass.dispatch_workgroups(
+            across.div_ceil(workgroup.across),
+            rows.div_ceil(workgroup.rows),
+            1,
+        );
     }
 }
 

@@ -507,8 +507,13 @@ model that has characters. They follow the CPU node step by step;
    inverse bind matrix in place, so the walk needs no buffer of its own.
 
 **Implementation notes:**
-- A dense layer is one dispatch, with one workgroup per character and tile of
-  outputs. Activations ping-pong between two scratch buffers per model.
+- A dense layer is one dispatch. A thread computes four outputs of sixteen
+  characters, as four products of 4 × 4 matrices for each `vec4` of inputs, so
+  it reads each row of weights once for the sixteen characters and each input
+  once for the four outputs; a workgroup is 8 by 4 threads. The first kernel
+  had a thread compute one output of one character, and took five times as
+  long for 10,000 characters. Activations ping-pong between two scratch
+  buffers per model.
 - Root velocities are computed and dropped, since the Decompressor outputs
   them.
 

@@ -56,6 +56,7 @@ const SEARCH_PERIOD: f32 = 0.05;
 const SAME_STATE_TOLERANCE: f32 = 0.5;
 const BLEND_HALFLIFE: f32 = 0.15;
 const BYSTANDERS: usize = 600;
+const UNTOUCHED: usize = 3;
 const CROWDED_AT: usize = 20;
 const LEFT_AT: usize = 30;
 const RECAST_AT: usize = 42;
@@ -515,6 +516,29 @@ impl Scene {
         matrices
     }
 
+    fn assert_alike(&self, palettes: &[Mat4], characters: &[Entity], frame: usize) {
+        let shown = |character: Entity| {
+            let range = self.palette_of(character).unwrap_or_else(|| {
+                panic!("frame {frame}: every bystander plays, so it has a palette")
+            });
+            &palettes[range.start as usize..range.end as usize]
+        };
+        let Some(first) = characters.first().map(|first| shown(*first)) else {
+            return;
+        };
+        for (index, character) in characters.iter().enumerate() {
+            let other = shown(*character);
+            assert!(
+                first
+                    .iter()
+                    .zip(other)
+                    .all(|(first, other)| first.abs_diff_eq(*other, NEAR)),
+                "frame {frame}: bystander {index} entered with the first, in its place and with \
+                 its model, and the GPU wrote it {other:?} where it wrote the first {first:?}"
+            );
+        }
+    }
+
     fn compare(
         &self,
         palettes: &[Mat4],
@@ -692,6 +716,9 @@ fn gpu_skeletons_are_drawn_in_the_pose_a_learned_motion_matching_node_gives_wher
                     playing.last_projection().is_some_and(|last| last.jumped)
                 })
                 .unwrap_or(false);
+        }
+        if frame >= CROWDED_AT {
+            scene.assert_alike(&palettes, &bystanders[UNTOUCHED..], frame);
         }
         if frame == 0 {
             assert!(

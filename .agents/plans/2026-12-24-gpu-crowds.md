@@ -142,8 +142,9 @@ are cleared at the start of each frame.
 ### The frame of one model
 
 One compute pass, in this order. A dense layer is
-`dispatch_workgroups(ceil(4 * outputs4 / 64), rows, 1)` with a workgroup of
-64 by 1; a pass over slots is `ceil(C / 64)` groups of 64; a pass over bones
+`dispatch_workgroups(ceil(outputs4 / 8), ceil(rows / 64), 1)` with a workgroup
+of 8 by 4 threads, each computing four outputs of sixteen rows; a pass over
+slots is `ceil(C / 64)` groups of 64; a pass over bones
 is `(ceil(B / 64), C, 1)`.
 
 1. `start`: over slots. Clears `JUMPED` and `RESTARTED`. A `FRESH` slot, or an
@@ -833,3 +834,12 @@ only `crates/benches` and `docs/testing.md`:
   branch closes it.
 - Filed from this work: #1251, the test budget script counting a worktree
   nested in the checkout.
+- **The dense kernel was rewritten on 2026-12-25** (#1261), after the first
+  run on a real GPU showed that 98 % of the compute pass was `dense.wgsl`. A
+  thread computed one output of one character; it now computes four outputs of
+  sixteen. The `gpu_crowd` benchmark on an RTX 3060 Laptop GPU, in ms a frame
+  with no search and with every character searching: 100 characters went from
+  1.26 and 1.81 to 1.01 and 1.37, 1,000 from 6.24 and 11.68 to 1.92 and 2.76,
+  and 10,000 from 57.0 and 109.5 to 12.5 and 24.3. A layer's last tile of
+  rows reads and writes the buffer's last row again where the buffer ends
+  inside it, so no thread writes past the characters the buffers hold.

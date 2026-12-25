@@ -260,12 +260,16 @@ through the fallback:
 
 Below those, the count is whatever the machine animates and draws in a frame.
 On the CPU a character costs its 112 bytes of upload and, with a
-`KinematicSimulation`, its springs. On the GPU it costs the three networks: a
-frame where a character searches runs the Projector as well, so a crowd whose
-characters all search on the same frames has frames about twice as dear as
-the rest. Characters that start on the same frame search on the same frames
-from then on, so start a crowd over the time of one search period: a count
-of frames is that time only at one frame rate.
+`KinematicSimulation`, its springs. On the GPU it costs the three networks,
+which are nearly all of the compute pass. A layer is one dispatch, whose
+threads each compute four outputs of sixteen characters. A frame where a
+character searches runs the Projector as well, so a crowd whose characters
+all search on the same frames has frames about twice as dear as the rest:
+the `gpu_crowd` benchmark's frame of 10,000 characters takes 12.5 ms on an
+RTX 3060 Laptop GPU, and 24.3 ms when every character searches. Characters
+that start on the same frame search on the same frames from then on, so
+start a crowd over the time of one search period: a count of frames is that
+time only at one frame rate.
 
 ## A crowd
 
