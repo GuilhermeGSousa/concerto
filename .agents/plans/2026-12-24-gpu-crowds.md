@@ -683,7 +683,50 @@ Done in `e927892`, before Tasks 8 and 10, which had not started:
 
 ### Task 10: the demo
 
-Waits on the spec's open question 1.
+Waited on the spec's open question 1. The owner gave no answer, so it was
+built on the default the session announced: a self-contained example,
+`examples/crowd`.
+
+Done in `1ddc7b8`, `f053b93` and `c7614c5`, the last holding only the trained
+files so the owner can drop them:
+
+- **To run it:** `cargo run -p crowd --release -- --characters 5000`. The
+  panel shows the count, how many are `Playing`, and the frame time. The up
+  arrow doubles the crowd; a smaller crowd needs a restart (#1252).
+- **Everything in it is made in code:** a 19-bone mannequin of 228 triangles,
+  ten gait routines giving 152.5 s of clips at 30 keys a second, and a model
+  trained from them here with `export_training`, `train.py` and
+  `import_training`. `--train <work dir>` makes the model again.
+- **The trained files** are 5.35 MB: `decompressor.onnx`, `stepper.onnx`,
+  `projector.onnx` and `model.toml` under `examples/crowd/model/`. A
+  `build.rs` sets `cfg(trained)` when they are there, so the example builds
+  without them and then only says how to train.
+- **Training ran 13,000 iterations in nine minutes** on the CPU. Pose error:
+  mean 0.5 cm, 99th centile 1.6 cm, largest 3.1 cm. The losses were still
+  falling, so a longer run would do better.
+- **`--capture <dir>`** draws the demo to numbered pictures with no window,
+  at a fixed 1/60 s. It is how the demo was looked at here: 200 mannequins in
+  four colours on a lit ground under a sky, upright, mid-stride, with
+  shadows, and moving between pictures.
+- **It does not turn on the root crate's `learned-motion-matching`.** It
+  depends on the four crates directly and registers their plugins after
+  `DefaultPlugins`, unless `is_plugin_added` says they are there, so the
+  `--workspace` gate lines compile the root crate as before.
+- **On the software driver** a frame took 0.085 s at 200 characters, 0.37 s
+  at 2,000, 2.4 s at 20,000 and 7.4 s at 65,535, the most one model
+  animates. All of them reported `Playing`.
+- **Never run:** the window, the up arrow, a real GPU, a browser.
+- **It found an engine bug:** `Transform::look_at` and `look_to` give the
+  inverse of the rotation they document (#1256). The demo aims its camera
+  with its own yaw and pitch, and the `gpu_crowd` benchmark, whose camera had
+  faced the sky, was fixed the same way in `cd28b1c`; its frames at 100
+  characters went from 34 ms to 69 ms on the software driver once they held
+  the crowd's rasterisation.
+- **It also filed:** #1257, nothing tells the main world whether a `Playing`
+  character is really animated; #1258, `StandardMaterial` has no roughness
+  builder and `Time` no elapsed total.
+- Spawning waits until `AssetServer::is_loading()` is false, or every
+  character's first search falls on the frame the model lands.
 
 ## After the last task
 
@@ -746,8 +789,8 @@ only `crates/benches` and `docs/testing.md`:
   edit `App`; the bind pose and its one warning in a browser; `set_property`,
   `list_push`, `list_remove`, `inspect` and the asset pickers on a
   `GpuSkeleton`.
-- **Still to do:** Task 10, the full gate again after it, and the issues for
-  the spec's follow-ups once the owner approves the spec. An issue
+- **Still to do:** the issues for the spec's follow-ups, once the owner
+  approves the spec. An issue
   that needs this work merged carries a `Blocked by #1235` line, or the
   pipeline takes it at once.
 - **The owner's games** need `palette: false` in any `PhaseBindings { .. }`
