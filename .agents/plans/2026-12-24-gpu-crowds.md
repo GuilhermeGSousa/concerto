@@ -709,8 +709,45 @@ only `crates/benches` and `docs/testing.md`:
 - **No real GPU has run anything.** The first thing to do on one is
   `CONCERTO_REQUIRE_GPU=1 cargo test -p concerto-render palette_skinning` and
   `CONCERTO_REQUIRE_GPU=1 cargo test -p concerto-lmm-gpu`.
-- **Still to do:** Task 10, the gate again after it, the `branch-reviewer`
-  pass's findings, and the issues for the spec's follow-ups. An issue
+- **The `branch-reviewer` pass** read the branch at `b7a7436` and ran
+  nothing. Its verdict was ready after fixes, with nothing blocking. It found
+  every uploaded struct, bind group and dispatch right against the shaders,
+  no two invocations of a dispatch writing one element, and the size clamps
+  in place.
+- **Twelve of its findings are fixed**, in `0eecda0` and `cfd0158`:
+  - the scenario now films one character with a 64 by 64 camera and checks,
+    on the frame it starts, that the picture is covered where the character
+    stands and nowhere else, so the palette a frame draws is the one that
+    frame's compute pass wrote;
+  - `Relu` is decided on the sum's bits, and the least halflife is applied
+    before the upload, so neither leans on how a driver treats a value that
+    is not a number;
+  - a status written by hand is put right at the next update;
+  - an influence whose weight is not above 0 reads no palette matrix;
+  - a palette growth is learned through change detection on `SkinPalettes`;
+  - `GpuModel::matches` also compares the skeleton and the networks named;
+  - a changed `model` restarts the character's search schedule, which the
+    scenario now covers at frame 42, with the re-seat it causes;
+  - a model whose weights do not fit one binding stays unprepared with one
+    warning, checked only with the limit forced down;
+  - `CharacterInput` lost its unused `search` word, and its `palette` moved
+    from byte 96 to 92, in both twins;
+  - the README's sentences on changing parts and on editing, a registry
+    assertion in the statuses table, and a doc comment on a private field.
+- **Four findings became issues**, each blocked by #1235: #1252, a crowd's
+  passes run over its highest slot count ever and its Stepper rounds over
+  every slot; #1253, a part with no material casts a shadow with no body;
+  #1254, pipelines, weights, revalidation and growth paid for when unused;
+  #1255, the motion matching tests that read private spring fields.
+- **The review could not check**, and the owner's machine can: any real GPU,
+  Metal and native GL above all; a `GpuSkeleton` under a camera and a light,
+  its shadows in cascades and in point and spot maps, ambient occlusion,
+  lighting on turned characters, a jump with no pop; the start pose in an
+  edit `App`; the bind pose and its one warning in a browser; `set_property`,
+  `list_push`, `list_remove`, `inspect` and the asset pickers on a
+  `GpuSkeleton`.
+- **Still to do:** Task 10, the full gate again after it, and the issues for
+  the spec's follow-ups once the owner approves the spec. An issue
   that needs this work merged carries a `Blocked by #1235` line, or the
   pipeline takes it at once.
 - **The owner's games** need `palette: false` in any `PhaseBindings { .. }`
