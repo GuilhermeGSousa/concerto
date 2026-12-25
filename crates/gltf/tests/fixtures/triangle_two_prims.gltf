@@ -19,7 +19,8 @@
       "name": "Leaves",
       "pbrMetallicRoughness": { "baseColorFactor": [0.0, 1.0, 0.0, 1.0] },
       "alphaMode": "MASK",
-      "alphaCutoff": 0.3
+      "alphaCutoff": 0.3,
+      "doubleSided": true
     }
   ],
   "accessors": [

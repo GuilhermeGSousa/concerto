@@ -8,7 +8,7 @@ use concerto_ecs::{
     world::FromWorld,
 };
 use concerto_render::{
-    MaterialPipeline, device::RenderDevice, queue::RenderQueue,
+    MaterialPipeline, MaterialPipelineKey, device::RenderDevice, queue::RenderQueue,
     render_asset::render_window::RenderWindow,
 };
 use glyphon::{Resolution, TextArea, TextBounds};
@@ -143,7 +143,7 @@ fn batches_below(layers: &[i32], next: usize, layer: i32) -> usize {
 }
 
 pub(crate) fn ui_renderpass(
-    pipeline: Res<MaterialPipeline<UIMaterial>>,
+    mut pipeline: ResMut<MaterialPipeline<UIMaterial>>,
     mut device: ResMut<RenderDevice>,
     render_window: Res<RenderWindow>,
     ui_nodes: Query<(&RenderUINode, Option<&RenderUIMaterial>)>,
@@ -193,7 +193,7 @@ pub(crate) fn ui_renderpass(
             let Some(material) = render_material else {
                 continue;
             };
-            render_pass.set_pipeline(pipeline.pipeline(1));
+            render_pass.set_pipeline(&pipeline.specialize(MaterialPipelineKey::new(1)));
             render_pass.set_bind_group(0, &material.material_bind_group, &[]);
 
             render_pass.draw_indexed(0..QUAD_INDICES.len() as u32, 0, 0..1);

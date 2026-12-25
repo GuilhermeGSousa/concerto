@@ -128,6 +128,7 @@ impl From<&AlphaMode> for AlphaMode {
     fragment_shader = include_str!("../shaders/shader.wgsl"),
     cutout_shader = include_str!("../shaders/standard_cutout.wgsl"),
     alpha_to_coverage = true,
+    cull_mode = StandardMaterial::cull_mode,
     lighting = true,
     skeleton = true,
 )]
@@ -346,6 +347,60 @@ impl StandardMaterial {
         AlphaMode::from(&self.uniform)
     }
 
+    /// Sets which side of the surface is neither drawn nor casts a shadow. Defaults to
+    /// `Some(Face::Back)`, which draws only the side whose triangles wind counter-clockwise.
+    ///
+    /// `None` draws both sides, for thin sheets such as leaves, cloth and paper; set
+    /// [`Self::set_double_sided`] with it to light the back too. A closed mesh does not need it
+    /// and is cheaper without.
+    pub fn set_cull_mode(&mut self, cull_mode: Option<wgpu::Face>) {
+        let flags = &mut self.uniform.flags;
+        flags.set(MaterialFlags::CULL_NONE, cull_mode.is_none());
+        flags.set(
+            MaterialFlags::CULL_FRONT,
+            cull_mode == Some(wgpu::Face::Front),
+        );
+    }
+
+    /// Returns the material with its cull mode set; see [`Self::set_cull_mode`].
+    pub fn with_cull_mode(mut self, cull_mode: Option<wgpu::Face>) -> Self {
+        self.set_cull_mode(cull_mode);
+        self
+    }
+
+    /// Returns which side of the surface is culled, if any.
+    pub fn cull_mode(&self) -> Option<wgpu::Face> {
+        if self.uniform.flags.contains(MaterialFlags::CULL_NONE) {
+            None
+        } else if self.uniform.flags.contains(MaterialFlags::CULL_FRONT) {
+            Some(wgpu::Face::Front)
+        } else {
+            Some(wgpu::Face::Back)
+        }
+    }
+
+    /// Sets whether the back of the surface is lit with its normal turned around. Defaults to
+    /// `false`, which lights it as the front.
+    ///
+    /// This does not change what is culled: a back shows only when [`Self::set_cull_mode`] lets
+    /// it.
+    pub fn set_double_sided(&mut self, double_sided: bool) {
+        self.uniform
+            .flags
+            .set(MaterialFlags::DOUBLE_SIDED, double_sided);
+    }
+
+    /// Returns the material lit from both sides or not; see [`Self::set_double_sided`].
+    pub fn with_double_sided(mut self, double_sided: bool) -> Self {
+        self.set_double_sided(double_sided);
+        self
+    }
+
+    /// Returns whether the back of the surface is lit with its normal turned around.
+    pub fn double_sided(&self) -> bool {
+        self.uniform.flags.contains(MaterialFlags::DOUBLE_SIDED)
+    }
+
     /// Scale UV coordinates for all texture samples.  Defaults to `[1.0, 1.0]`
     /// (no scaling).  Values greater than 1 tile the texture more densely.
     pub fn set_uv_scale(&mut self, scale: [f32; 2]) {
@@ -410,8 +465,8 @@ impl LoadableAsset for StandardMaterial {
     }
 }
 
-/// The bits of [`StandardMaterial`]'s uniform that say which textures it has and how it treats
-/// alpha; the shader reads them.
+/// The bits of [`StandardMaterial`]'s uniform that say which textures it has, how it treats
+/// alpha, and which sides it draws and lights. The culling goes into the pipeline, not the shader.
 #[repr(transparent)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable, serde::Serialize, serde::Deserialize)]
 pub struct MaterialFlags(u32);
@@ -432,6 +487,12 @@ bitflags! {
         const ALPHA_CUTOUT = 1 << 5;
         /// The alpha mode is [`AlphaMode::Blend`].
         const ALPHA_BLEND = 1 << 6;
+        /// The back is lit with the normal turned around.
+        const DOUBLE_SIDED = 1 << 7;
+        /// Neither side is culled.
+        const CULL_NONE = 1 << 8;
+        /// The front is culled. Without this and [`Self::CULL_NONE`], the back is.
+        const CULL_FRONT = 1 << 9;
     }
 }
 
@@ -577,16 +638,14 @@ pub trait Material: AsBindGroup + LoadableAsset + Send + Sync + 'static {
         false
     }
 
-    /// The cull mode to use when rendering this material.
+    /// The side of this asset's surface that is neither drawn nor casts a shadow.
     ///
     /// Defaults to `Some(wgpu::Face::Back)` (back-face culling, suitable for
     /// all standard outward-facing meshes).  Override with
     /// `Some(wgpu::Face::Front)` for materials that must cull front faces
-    /// (e.g. skybox cube interiors), or `None` to disable culling.
-    fn cull_mode() -> Option<wgpu::Face>
-    where
-        Self: Sized,
-    {
+    /// (e.g. skybox cube interiors), or `None` to draw both sides. The
+    /// material's own fragment shader has to light the back.
+    fn cull_mode(&self) -> Option<wgpu::Face> {
         Some(wgpu::Face::Back)
     }
 
