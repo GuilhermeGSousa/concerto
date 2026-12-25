@@ -52,7 +52,6 @@ struct MaterialAttr {
     skeleton: Option<bool>,
     /// `alpha_to_coverage()` override.  Defaults to `false` in the trait.
     alpha_to_coverage: Option<bool>,
-    /// `supports_palette_skinning()` override.  Defaults to `false` in the trait.
     palette_skinning: Option<bool>,
     /// `cull_mode()` override: `"back"`, `"front"`, or `"none"`.
     cull_mode: Option<String>,

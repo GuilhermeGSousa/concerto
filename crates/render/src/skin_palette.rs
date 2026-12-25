@@ -239,7 +239,8 @@ impl SkinPalettes {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PaletteSkinnedPart {
     /// The mesh. Its vertices name their bones by index into the character's palette, and a
-    /// vertex with no bone weight follows the palette's first bone.
+    /// vertex with no bone weight follows the palette's first bone. An influence whose weight
+    /// is 0 reads no matrix, so the bone it names need not be in the palette.
     pub mesh: AssetId,
     /// The material, an asset of a type whose
     /// [`supports_palette_skinning`](crate::Material::supports_palette_skinning) is true. No

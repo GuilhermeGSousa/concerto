@@ -129,7 +129,9 @@ fn vs_main(
     if total_weight > 0 {
         pose_transform = mat4x4<f32>();
         for (var i: i32 = 0; i < 4; i = i + 1) {
-            pose_transform += palette[instance.palette + model.bone_indices[i]] * model.bone_weights[i];
+            if model.bone_weights[i] > 0 {
+                pose_transform += palette[instance.palette + model.bone_indices[i]] * model.bone_weights[i];
+            }
         }
     }
     let world_position = pose_transform * vec4<f32>(model.position, 1.0);

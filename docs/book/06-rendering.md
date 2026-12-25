@@ -524,7 +524,8 @@ whose [GPU skeletons](07-animation.md#gpu-skeletons) a game spawns.
   which an extract system puts on a render entity. It holds the character's
   palette, its world matrix, and its `parts`: each a mesh, a material and
   whether it casts shadows. A mesh's bone indices count from the start of the
-  palette, and a vertex with no bone weight follows the first bone.
+  palette, and a vertex with no bone weight follows the first bone. An
+  influence whose weight is 0 reads no matrix, whatever bone it names.
 
 ```rust
 use concerto::render::{
@@ -860,9 +861,10 @@ var<storage, read> palette: array<mat4x4<f32>>;
 ```
 
 A vertex then takes the weighted sum of
-`palette[instance.palette + bone_index]`, or `palette[instance.palette]` when
-its weights sum to 0, as `shader.wgsl` does. A part without a palette goes
-through the material's ordinary pipeline.
+`palette[instance.palette + bone_index]` over its influences whose weight is
+above 0, or `palette[instance.palette]` when its weights sum to 0, as
+`shader.wgsl` does. A part without a palette goes through the material's
+ordinary pipeline.
 
 ### Drawing without a material plugin
 
