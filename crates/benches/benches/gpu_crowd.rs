@@ -519,10 +519,12 @@ impl Crowd {
             .unwrap()
             .insert(target, Texture::render_target(TARGET_WIDTH, TARGET_HEIGHT));
         let centre = Vec3::new(extent, 0.0, extent) * 0.5;
-        let mut view = Transform::from_translation(
-            centre + Vec3::new(0.0, extent * 0.6 + 2.0, extent * 0.9 + 3.0),
+        let height = extent * 0.6 + 2.0;
+        let distance = extent * 0.9 + 3.0;
+        let view = Transform::from_translation_rotation(
+            centre + Vec3::new(0.0, height, distance),
+            Quat::from_rotation_x(-height.atan2(distance)),
         );
-        view.look_at(centre, Vec3::Y);
         world.spawn((
             Camera {
                 aspect: TARGET_WIDTH as f32 / TARGET_HEIGHT as f32,
