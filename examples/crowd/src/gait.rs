@@ -12,15 +12,17 @@ use concerto::{
 };
 use glam::{Quat, Vec3};
 
-use crate::mannequin::{
-    ANKLE_HEIGHT, CHEST, HEEL, HIP, HIPS, HIPS_HEIGHT, Mannequin, NECK, SHIN, SPINE, Side, THIGH,
-    TOE,
+use crate::{
+    crowd::{TURN, WALK},
+    mannequin::{
+        ANKLE_HEIGHT, CHEST, HEEL, HIP, HIPS, HIPS_HEIGHT, LEFT_ARM, LEFT_LEG, Mannequin, NECK,
+        RIGHT_ARM, RIGHT_LEG, SHIN, SPINE, THIGH, TOE,
+    },
 };
 
 pub const KEYS_PER_SECOND: f32 = 30.0;
-pub const WALK: f32 = 1.4;
-pub const RUN: f32 = 3.4;
-pub const TURN: f32 = 1.0;
+
+const RUN: f32 = 3.4;
 
 const SUBSTEPS: usize = 4;
 const STEP: f32 = 1.0 / (KEYS_PER_SECOND * SUBSTEPS as f32);
@@ -58,6 +60,53 @@ fn mix(from: f32, to: f32, amount: f32) -> f32 {
 fn smoothstep(from: f32, to: f32, value: f32) -> f32 {
     let through = ((value - from) / (to - from)).clamp(0.0, 1.0);
     through * through * (3.0 - 2.0 * through)
+}
+
+#[derive(Clone, Copy)]
+enum Side {
+    Left,
+    Right,
+}
+
+impl Side {
+    const BOTH: [Side; 2] = [Side::Left, Side::Right];
+
+    fn sign(self) -> f32 {
+        match self {
+            Side::Left => 1.0,
+            Side::Right => -1.0,
+        }
+    }
+
+    fn upper_arm(self) -> usize {
+        match self {
+            Side::Left => LEFT_ARM,
+            Side::Right => RIGHT_ARM,
+        }
+    }
+
+    fn lower_arm(self) -> usize {
+        self.upper_arm() + 1
+    }
+
+    fn upper_leg(self) -> usize {
+        match self {
+            Side::Left => LEFT_LEG,
+            Side::Right => RIGHT_LEG,
+        }
+    }
+
+    fn lower_leg(self) -> usize {
+        self.upper_leg() + 1
+    }
+
+    fn foot(self) -> usize {
+        self.upper_leg() + 2
+    }
+
+    fn toe(self) -> usize {
+        self.upper_leg() + 3
+    }
 }
 
 #[derive(Clone, Copy)]

@@ -268,6 +268,10 @@ from then on, so start a crowd over the frames of one search period.
 
 ## A crowd
 
+The [`crowd` example](../../examples/crowd/README.md) is this section made
+whole: `cargo run -p crowd --release` shows a crowd playing a model trained
+from motion the example generates.
+
 A `GpuSkeleton` and a `KinematicSimulation` on each entity, spawned over six
 frames, which is one search period of 0.1 s at 60 frames a second, and a
 system that tells each where to go:

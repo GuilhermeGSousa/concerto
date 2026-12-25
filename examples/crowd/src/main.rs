@@ -5,6 +5,7 @@
 #[cfg(not(target_arch = "wasm32"))]
 mod capture;
 mod crowd;
+#[cfg(not(target_arch = "wasm32"))]
 mod gait;
 mod mannequin;
 mod trained;
@@ -95,23 +96,11 @@ impl Arguments {
         let Some(directory) = self.text("--capture") else {
             return Ok(None);
         };
-        let size = match self.text("--size") {
-            Some(text) => {
-                let (width, height) = text
-                    .split_once('x')
-                    .and_then(|(width, height)| Some((width.parse().ok()?, height.parse().ok()?)))
-                    .with_context(|| {
-                        format!("--size takes a width, an x and a height, not '{text}'")
-                    })?;
-                capture::Size { width, height }
-            }
-            None => capture::Capture::SIZE,
-        };
         Ok(Some(capture::Capture {
             directory: directory.into(),
             frames: self.value("--frames")?.unwrap_or(capture::Capture::FRAMES),
             every: self.value("--every")?,
-            size,
+            size: self.value("--size")?.unwrap_or(capture::Capture::SIZE),
         }))
     }
 }

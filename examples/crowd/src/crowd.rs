@@ -46,17 +46,16 @@ use concerto_motion_matching::{
 };
 use glam::{Quat, Vec2, Vec3};
 
-use crate::{
-    gait::{TURN, WALK},
-    mannequin::Mannequin,
-    trained::Trained,
-};
+use crate::{mannequin::Mannequin, trained::Trained};
+
+pub const WALK: f32 = 1.4;
+pub const TURN: f32 = 1.0;
 
 const SPACING: f32 = 2.0;
 const GOLDEN_ANGLE: f32 = 2.399_963_2;
 const SPAWN_FRAMES: u32 = 6;
 const GROUND: f32 = 4_000.0;
-const SUNLIGHT: f32 = 3.0;
+const SUNLIGHT: f32 = 2.0;
 const ORBIT: f32 = 0.05;
 const NEAR: f32 = 0.5;
 const REFRESH: f32 = 1.0;
@@ -64,6 +63,14 @@ const IDLE_SHARE: f32 = 0.25;
 const WALK_SHARE: f32 = 0.5;
 const EDGE: f32 = 4.0;
 const AIM: f32 = 1.0;
+const COLOURS: [[f32; 3]; 4] = [
+    [0.78, 0.22, 0.18],
+    [0.12, 0.5, 0.58],
+    [0.88, 0.66, 0.16],
+    [0.82, 0.82, 0.78],
+];
+const GROUND_COLOUR: [f32; 3] = [0.3, 0.36, 0.28];
+const COLOUR_SALT: u32 = 0x5bd1_e995;
 
 fn scramble(mut bits: u32) -> u32 {
     bits ^= bits >> 16;
@@ -75,6 +82,13 @@ fn scramble(mut bits: u32) -> u32 {
 
 fn unit(bits: u32) -> f32 {
     (bits >> 8) as f32 / 16_777_216.0
+}
+
+fn matte([red, green, blue]: [f32; 3]) -> StandardMaterial {
+    let mut material = StandardMaterial::new(None, None)
+        .with_base_color_factor(Color::rgba(red, green, blue, 1.0));
+    material.set_roughness_factor(1.0);
+    material
 }
 
 #[derive(Resource)]
@@ -100,7 +114,7 @@ impl Crowd {
         let mut crowd = Self {
             model: server.add(trained.model(&server, skeleton)),
             mesh: server.add(Mannequin::mesh()),
-            materials: Mannequin::materials().map(|material| server.add(material)),
+            materials: COLOURS.map(|colour| server.add(matte(colour))),
             wanted: 0,
             spawned: 0,
             share: 0,
@@ -139,11 +153,12 @@ impl Crowd {
 
     fn spawn(&self, index: u32, cmd: &mut CommandQueue) {
         let facing = Quat::from_rotation_y(TAU * unit(scramble(index)));
-        let material = &self.materials[index as usize % self.materials.len()];
+        let colour = scramble(index ^ COLOUR_SALT) as usize % self.materials.len();
         let mut simulation = KinematicSimulation::new();
         simulation.restart(Vec3::ZERO, facing);
         cmd.spawn((
-            GpuSkeleton::new(self.model.clone()).with_part(self.mesh.clone(), material.clone()),
+            GpuSkeleton::new(self.model.clone())
+                .with_part(self.mesh.clone(), self.materials[colour].clone()),
             simulation,
             DesiredMotion {
                 velocity: Vec3::ZERO,
@@ -311,10 +326,7 @@ fn set_the_stage(
             handle: server.add(Mesh::plane(Vec2::splat(GROUND))),
         },
         MaterialComponent {
-            handle: server.add(
-                StandardMaterial::new(None, None)
-                    .with_base_color_factor(Color::rgba(0.3, 0.36, 0.28, 1.0)),
-            ),
+            handle: server.add(matte(GROUND_COLOUR)),
         },
         Transform::default(),
     ));

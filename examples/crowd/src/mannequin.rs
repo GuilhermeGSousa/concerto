@@ -1,8 +1,4 @@
-use concerto::{
-    color::Color,
-    mesh::{JointPose, Mesh, Skeleton},
-    render::assets::material::StandardMaterial,
-};
+use concerto::mesh::{JointPose, Mesh, Skeleton};
 use glam::{Mat4, Vec3};
 use uuid::Uuid;
 
@@ -18,16 +14,14 @@ pub const HIPS: usize = 0;
 pub const SPINE: usize = 1;
 pub const CHEST: usize = 2;
 pub const NECK: usize = 3;
+pub const LEFT_ARM: usize = 5;
+pub const RIGHT_ARM: usize = 8;
+pub const LEFT_LEG: usize = 11;
+pub const RIGHT_LEG: usize = 15;
 
 const SHOULDER: Vec3 = Vec3::new(0.215, 0.19, 0.0);
 const UPPER_ARM: f32 = 0.28;
 const LOWER_ARM: f32 = 0.25;
-const COLOURS: [[f32; 3]; 4] = [
-    [0.78, 0.22, 0.18],
-    [0.12, 0.5, 0.58],
-    [0.88, 0.66, 0.16],
-    [0.82, 0.82, 0.78],
-];
 
 struct Bone {
     name: &'static str,
@@ -115,67 +109,20 @@ const BONES: [Bone; Mannequin::BONES] = [
     Bone::new("Head", Some(NECK as u16), Vec3::new(0.0, 0.08, 0.0))
         .boxed(Vec3::new(0.17, 0.23, 0.2), Vec3::new(0.0, 0.115, 0.01)),
     Bone::upper_arm("LeftUpperArm", 1.0),
-    Bone::lower_arm("LeftLowerArm", 5),
-    Bone::hand("LeftHand", 6),
+    Bone::lower_arm("LeftLowerArm", LEFT_ARM as u16),
+    Bone::hand("LeftHand", LEFT_ARM as u16 + 1),
     Bone::upper_arm("RightUpperArm", -1.0),
-    Bone::lower_arm("RightLowerArm", 8),
-    Bone::hand("RightHand", 9),
+    Bone::lower_arm("RightLowerArm", RIGHT_ARM as u16),
+    Bone::hand("RightHand", RIGHT_ARM as u16 + 1),
     Bone::upper_leg("LeftUpperLeg", 1.0),
-    Bone::lower_leg("LeftLowerLeg", 11),
-    Bone::foot("LeftFoot", 12),
-    Bone::toe("LeftToe", 13),
+    Bone::lower_leg("LeftLowerLeg", LEFT_LEG as u16),
+    Bone::foot("LeftFoot", LEFT_LEG as u16 + 1),
+    Bone::toe("LeftToe", LEFT_LEG as u16 + 2),
     Bone::upper_leg("RightUpperLeg", -1.0),
-    Bone::lower_leg("RightLowerLeg", 15),
-    Bone::foot("RightFoot", 16),
-    Bone::toe("RightToe", 17),
+    Bone::lower_leg("RightLowerLeg", RIGHT_LEG as u16),
+    Bone::foot("RightFoot", RIGHT_LEG as u16 + 1),
+    Bone::toe("RightToe", RIGHT_LEG as u16 + 2),
 ];
-
-#[derive(Clone, Copy)]
-pub enum Side {
-    Left,
-    Right,
-}
-
-impl Side {
-    pub const BOTH: [Side; 2] = [Side::Left, Side::Right];
-
-    pub fn sign(self) -> f32 {
-        match self {
-            Side::Left => 1.0,
-            Side::Right => -1.0,
-        }
-    }
-
-    pub fn upper_arm(self) -> usize {
-        match self {
-            Side::Left => 5,
-            Side::Right => 8,
-        }
-    }
-
-    pub fn lower_arm(self) -> usize {
-        self.upper_arm() + 1
-    }
-
-    pub fn upper_leg(self) -> usize {
-        match self {
-            Side::Left => 11,
-            Side::Right => 15,
-        }
-    }
-
-    pub fn lower_leg(self) -> usize {
-        self.upper_leg() + 1
-    }
-
-    pub fn foot(self) -> usize {
-        self.upper_leg() + 2
-    }
-
-    pub fn toe(self) -> usize {
-        self.upper_leg() + 3
-    }
-}
 
 pub struct Mannequin;
 
@@ -226,13 +173,6 @@ impl Mannequin {
                 }));
         }
         mesh
-    }
-
-    pub fn materials() -> [StandardMaterial; 4] {
-        COLOURS.map(|[red, green, blue]| {
-            StandardMaterial::new(None, None)
-                .with_base_color_factor(Color::rgba(red, green, blue, 1.0))
-        })
     }
 
     fn joints() -> [Vec3; Self::BONES] {

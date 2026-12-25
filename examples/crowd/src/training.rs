@@ -46,7 +46,7 @@ pub struct Training {
 }
 
 impl Training {
-    pub const ITERATIONS: u32 = 40_000;
+    pub const ITERATIONS: u32 = 13_000;
     pub const PYTHON: &'static str = "python3";
 
     pub fn run(&self) -> anyhow::Result<()> {

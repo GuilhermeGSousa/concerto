@@ -1,5 +1,6 @@
 use std::{
     path::PathBuf,
+    str::FromStr,
     time::{Duration, Instant},
 };
 
@@ -22,6 +23,20 @@ const FRAME: Duration = Duration::from_nanos(16_666_667);
 pub struct Size {
     pub width: u32,
     pub height: u32,
+}
+
+impl FromStr for Size {
+    type Err = anyhow::Error;
+
+    fn from_str(text: &str) -> anyhow::Result<Self> {
+        let (width, height) = text
+            .split_once('x')
+            .context("a size is a width, an x and a height")?;
+        Ok(Self {
+            width: width.parse()?,
+            height: height.parse()?,
+        })
+    }
 }
 
 pub struct Capture {
@@ -84,6 +99,6 @@ impl Capture {
     }
 
     fn writes(&self, frame: u32) -> bool {
-        frame == self.frames || self.every.is_some_and(|every| frame % every.max(1) == 0)
+        frame == self.frames || self.every.is_some_and(|every| frame.is_multiple_of(every))
     }
 }
