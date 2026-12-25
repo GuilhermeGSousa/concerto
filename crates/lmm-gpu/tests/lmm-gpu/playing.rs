@@ -11,18 +11,20 @@ use concerto_app::{
     plugins::{AssetManagerPlugin, TimePlugin, TransformPlugin},
     App,
 };
-use concerto_ecs::{component::scene::SceneEntityRef, reflect::AppTypeRegistry, Entity};
+use concerto_ecs::{component::scene::SceneEntityRef, reflect::AppTypeRegistry, Entity, World};
 use concerto_foundation::{
     assets::{asset_server::AssetServer, asset_store::AssetStore, handle::AssetHandle, AssetId},
     time::Time,
     transform::{GlobalTransform, Transform},
 };
 use concerto_lmm::{
-    LearnedMotionMatchingNode, LearnedMotionMatchingPlugin, LearnedMotionModel, StartState,
+    LearnedMotionMatchingNode, LearnedMotionMatchingPlugin, LearnedMotionModel, Playing, StartState,
 };
 use concerto_lmm_gpu::{GpuSkeleton, GpuSkeletonPlugin};
-use concerto_mesh::{skeleton::SkeletonComponent, JointPose, Skeleton};
-use concerto_motion_matching::MotionMatchingPlugin;
+use concerto_mesh::{skeleton::SkeletonComponent, JointPose, Mesh, Skeleton};
+use concerto_motion_matching::{
+    MotionMatchingPlugin, MotionMatchingTrajectory, PredictedTrajectory, TrajectorySample,
+};
 use concerto_neural::NeuralPlugin;
 use concerto_render::{
     assets::material::{AlphaMode, StandardMaterial},
@@ -43,12 +45,92 @@ use crate::fixture::{Assets, OnnxFiles};
 const BONES: u16 = 2;
 const CHILD: usize = 1;
 const FRAME: Duration = Duration::from_millis(16);
-const MATRIX_BYTES: u64 = size_of::<Mat4>() as u64;
+const FRAMES: usize = 60;
+const SEARCH_PERIOD: f32 = 0.05;
+const SAME_STATE_TOLERANCE: f32 = 0.5;
+const BLEND_HALFLIFE: f32 = 0.15;
+const BYSTANDERS: usize = 600;
+const CROWDED_AT: usize = 20;
+const LEFT_AT: usize = 30;
 const NEAR: f32 = 1e-3;
+const HAS_PALETTES: &str = "an adapter that skins on the GPU has skin palettes";
+
+struct Course {
+    first_stride: Vec3,
+    last_stride: Vec3,
+    turn: f32,
+}
+
+impl Course {
+    fn at(&self, frame: usize, from: Vec3) -> MotionMatchingTrajectory {
+        let run = frame as f32 / FRAMES as f32;
+        let rotation = Quat::from_rotation_y(self.turn * frame as f32 * FRAME.as_secs_f32());
+        let stride = self.first_stride.lerp(self.last_stride, run);
+        MotionMatchingTrajectory {
+            translation: from,
+            rotation,
+            samples: [1.0, 2.0, 3.0]
+                .map(|step| TrajectorySample {
+                    position: from + rotation * (stride * step),
+                    velocity: rotation * (stride * 3.0),
+                    rotation,
+                })
+                .to_vec(),
+        }
+    }
+}
+
+struct Cast {
+    name: &'static str,
+    model: AssetHandle<LearnedMotionModel>,
+    placement: Transform,
+    play_rate: f32,
+    course: Option<Course>,
+    enters: usize,
+    stops_at_restart: bool,
+}
+
+impl Cast {
+    fn new(name: &'static str, model: &AssetHandle<LearnedMotionModel>) -> Self {
+        Self {
+            name,
+            model: model.clone(),
+            placement: Transform::IDENTITY,
+            play_rate: 1.0,
+            course: None,
+            enters: 0,
+            stops_at_restart: false,
+        }
+    }
+
+    fn placed(mut self, placement: Transform) -> Self {
+        self.placement = placement;
+        self
+    }
+
+    fn on(mut self, course: Course) -> Self {
+        self.course = Some(course);
+        self
+    }
+}
+
+struct Wardrobe {
+    mesh: AssetHandle<Mesh>,
+    opaque: AssetHandle<StandardMaterial>,
+    blended: AssetHandle<StandardMaterial>,
+}
 
 struct Player {
     entity: Entity,
     bones: Vec<Entity>,
+}
+
+struct Pair {
+    cast: Cast,
+    player: Player,
+    character: Option<Entity>,
+    stopped: bool,
+    jumped: bool,
 }
 
 struct Scene {
@@ -89,6 +171,10 @@ impl Scene {
         }
     }
 
+    fn world(&mut self) -> &mut World {
+        self.app.main_mut().world_mut()
+    }
+
     fn update(&mut self) {
         self.app.update();
     }
@@ -110,25 +196,19 @@ impl Scene {
             .get(model)
     }
 
-    fn spawn(&mut self, character: GpuSkeleton, transform: Transform) -> Entity {
-        self.app
-            .main_mut()
-            .world_mut()
-            .spawn((character, transform))
-    }
-
-    fn play(
-        &mut self,
-        model: &AssetHandle<LearnedMotionModel>,
-        skeleton: &AssetHandle<Skeleton>,
-    ) -> Player {
+    fn play(&mut self, cast: &Cast, skeleton: &AssetHandle<Skeleton>) -> Player {
         let server = self.app.get_resource::<AssetServer>().unwrap().clone();
-        let mut graph = AnimationGraph::from_node(LearnedMotionMatchingNode::new(model.clone()));
+        let node = LearnedMotionMatchingNode::new(cast.model.clone())
+            .with_search_period(SEARCH_PERIOD)
+            .with_same_state_tolerance(SAME_STATE_TOLERANCE)
+            .with_blend_halflife(BLEND_HALFLIFE)
+            .with_play_rate(cast.play_rate);
+        let mut graph = AnimationGraph::from_node(node);
         {
             let registry = self.app.get_resource::<AppTypeRegistry>().unwrap().read();
             graph.make_live(&registry, Some(&server)).unwrap();
         }
-        let world = self.app.main_mut().world_mut();
+        let world = self.world();
         let graph_handle = AssetHandle::<AnimationGraph>::weak(AssetId::new());
         world
             .get_resource_mut::<AssetStore<AnimationGraph>>()
@@ -153,25 +233,54 @@ impl Scene {
     }
 
     fn release(&mut self, player: &Player) {
-        self.app
-            .main_mut()
-            .world_mut()
+        self.world()
             .get_component_for_entity_mut::<AnimationPlayer>(player.entity)
             .unwrap()
             .set_paused(false);
     }
 
-    fn features(&self, player: &Player) -> Option<Vec<f32>> {
+    fn enter(&mut self, cast: &Cast, wardrobe: &Wardrobe) -> Entity {
+        let character = GpuSkeleton::new(cast.model.clone())
+            .with_part(wardrobe.mesh.clone(), wardrobe.opaque.clone())
+            .with_search_period(SEARCH_PERIOD)
+            .with_same_state_tolerance(SAME_STATE_TOLERANCE)
+            .with_blend_halflife(BLEND_HALFLIFE)
+            .with_play_rate(cast.play_rate);
+        let world = self.world();
+        let entity = world.spawn((character, cast.placement.clone()));
+        if cast.course.is_some() {
+            world.insert(PredictedTrajectory::default(), entity);
+        }
+        entity
+    }
+
+    fn steer(&mut self, pair: &Pair, frame: usize) {
+        let (Some(course), Some(character)) = (&pair.cast.course, pair.character) else {
+            return;
+        };
+        let trajectory = course.at(frame, pair.cast.placement.translation);
+        let world = self.world();
+        world
+            .get_component_for_entity_mut::<PredictedTrajectory>(character)
+            .unwrap()
+            .trajectory = trajectory.clone();
+        world
+            .get_component_for_entity_mut::<AnimationPlayer>(pair.player.entity)
+            .unwrap()
+            .set_param(MotionMatchingTrajectory::key(), trajectory);
+    }
+
+    fn playing<R>(&self, player: &Player, mut read: impl FnMut(&Playing) -> R) -> Option<R> {
         let world = self.app.main().world();
         let graphs = world.get_resource::<AssetStore<AnimationGraph>>().unwrap();
-        let mut features = None;
+        let mut result = None;
         world
             .get_component_for_entity::<AnimationPlayer>(player.entity)
             .unwrap()
             .for_each_state::<LearnedMotionMatchingNode>(graphs, |_, state, _| {
-                features = state.playing().map(|playing| playing.features().to_vec());
+                result = state.playing().map(&mut read);
             });
-        features
+        result
     }
 
     fn pose(&self, player: &Player) -> Vec<JointPose> {
@@ -228,13 +337,26 @@ impl Scene {
             .get_component_for_entity::<PaletteSkinnedInstances>(mirror)
     }
 
-    fn palette(&self, range: &Range<u32>) -> Vec<Mat4> {
+    fn palette_of(&self, character: Entity) -> Option<Range<u32>> {
+        self.drawn(character)
+            .and_then(|drawn| drawn.palette.clone())
+    }
+
+    fn palette_capacity(&self) -> u32 {
+        self.app
+            .render()
+            .get_resource::<SkinPalettes>()
+            .expect(HAS_PALETTES)
+            .capacity()
+    }
+
+    fn palettes(&self) -> Vec<Mat4> {
         let palettes = self
             .app
             .render()
             .get_resource::<SkinPalettes>()
-            .expect("an adapter that skins on the GPU has skin palettes");
-        let size = range.len() as u64 * MATRIX_BYTES;
+            .expect(HAS_PALETTES);
+        let size = palettes.buffer().size();
         let readback = self.gpu.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Skin Palette Readback Buffer"),
             size,
@@ -245,13 +367,7 @@ impl Scene {
             .gpu
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        encoder.copy_buffer_to_buffer(
-            palettes.buffer(),
-            u64::from(range.start) * MATRIX_BYTES,
-            &readback,
-            0,
-            size,
-        );
+        encoder.copy_buffer_to_buffer(palettes.buffer(), 0, &readback, 0, size);
         self.gpu.queue.submit([encoder.finish()]);
 
         let slice = readback.slice(..);
@@ -275,6 +391,29 @@ impl Scene {
         readback.unmap();
         matrices
     }
+
+    fn compare(
+        &self,
+        palettes: &[Mat4],
+        pair: &Pair,
+        character: Entity,
+        skeleton: &AssetHandle<Skeleton>,
+        frame: usize,
+    ) {
+        let name = pair.cast.name;
+        let range = self
+            .palette_of(character)
+            .unwrap_or_else(|| panic!("frame {frame}: {name} plays, so it has a palette"));
+        let shown = &palettes[range.start as usize..range.end as usize];
+        let expected = self.expected_palette(character, &pair.player, skeleton);
+        assert_eq!(shown.len(), expected.len(), "{name} has a matrix a bone");
+        for (bone, (shown, expected)) in shown.iter().zip(&expected).enumerate() {
+            assert!(
+                shown.abs_diff_eq(*expected, NEAR),
+                "frame {frame}, {name}, bone {bone}: the GPU wrote {shown:?} where the node's pose gives {expected:?}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -286,80 +425,200 @@ fn gpu_skeletons_are_drawn_in_the_pose_a_learned_motion_matching_node_gives_wher
     let assets = Assets::of(&scene.app);
     let skeleton = assets.skeleton(BONES);
     let model = assets.model(OnnxFiles::trained(), &skeleton);
-    let mesh = assets.mesh([0, 1, 0, 0], [0.25, 0.75, 0.0, 0.0]);
-    let opaque = assets.material(AlphaMode::Opaque);
-    let wearing = |material: &AssetHandle<StandardMaterial>| {
-        GpuSkeleton::new(model.clone()).with_part(mesh.clone(), material.clone())
+    let unsteppable = assets.model(OnnxFiles::with_a_stepper_that_gives_no_number(), &skeleton);
+    let unsearchable = assets.model(
+        OnnxFiles::with_a_projector_that_gives_no_number(),
+        &skeleton,
+    );
+    let wardrobe = Wardrobe {
+        mesh: assets.mesh([0, 1, 0, 0], [0.25, 0.75, 0.0, 0.0]),
+        opaque: assets.material(AlphaMode::Opaque),
+        blended: assets.material(AlphaMode::Blend),
     };
     scene.settle(&model);
     let start = scene.model(&model).unwrap().start.clone();
 
-    let placements = [
-        Transform::from_translation(Vec3::new(3.0, 0.5, -2.0)),
-        Transform::from_translation_rotation(Vec3::new(-1.0, 0.0, 4.0), Quat::from_rotation_y(1.1)),
-        Transform::from_translation_rotation_scale(
-            Vec3::new(0.5, 2.0, 1.0),
-            Quat::from_rotation_x(0.4),
-            Vec3::new(1.5, 0.75, 2.0),
-        ),
+    let casts = [
+        Cast::new("the walker", &model)
+            .placed(Transform::from_translation(Vec3::new(3.0, 0.5, -2.0)))
+            .on(Course {
+                first_stride: Vec3::new(0.5, 0.0, 2.0),
+                last_stride: Vec3::new(3.5, 0.0, 5.0),
+                turn: 1.5,
+            }),
+        Cast::new("the turner", &model)
+            .placed(Transform::from_translation_rotation(
+                Vec3::new(-1.0, 0.0, 4.0),
+                Quat::from_rotation_y(1.1),
+            ))
+            .on(Course {
+                first_stride: Vec3::new(3.0, 0.0, 5.0),
+                last_stride: Vec3::new(-2.0, 0.0, 1.0),
+                turn: -2.0,
+            }),
+        Cast {
+            play_rate: 1.5,
+            ..Cast::new("the runner", &model)
+                .placed(Transform::from_translation_rotation_scale(
+                    Vec3::new(0.5, 2.0, 1.0),
+                    Quat::from_rotation_x(0.4),
+                    Vec3::new(1.5, 0.75, 2.0),
+                ))
+                .on(Course {
+                    first_stride: Vec3::new(0.75, 0.0, 4.5),
+                    last_stride: Vec3::new(6.75, 0.0, 9.0),
+                    turn: 0.5,
+                })
+        },
+        Cast::new("the one whose Stepper gives no number", &unsteppable)
+            .placed(Transform::from_translation(Vec3::new(0.0, 0.0, 8.0))),
+        Cast {
+            stops_at_restart: true,
+            ..Cast::new("the one whose Projector gives no number", &unsearchable)
+                .placed(Transform::from_translation(Vec3::new(6.0, 0.0, 0.0)))
+        },
+        Cast {
+            enters: LEFT_AT + 1,
+            ..Cast::new("the first newcomer", &model)
+                .placed(Transform::from_translation(Vec3::new(-4.0, 0.0, -4.0)))
+        },
+        Cast {
+            enters: LEFT_AT + 1,
+            ..Cast::new("the second newcomer", &model)
+                .placed(Transform::from_translation(Vec3::new(-6.0, 1.0, 2.0)))
+        },
     ];
-    let players = [(); 3].map(|()| scene.play(&model, &skeleton));
+    let mut pairs: Vec<Pair> = casts
+        .into_iter()
+        .map(|cast| Pair {
+            player: scene.play(&cast, &skeleton),
+            cast,
+            character: None,
+            stopped: false,
+            jumped: false,
+        })
+        .collect();
     scene.update();
 
-    let characters = placements.map(|placement| scene.spawn(wearing(&opaque), placement));
-    let refused = scene.spawn(
-        wearing(&assets.material(AlphaMode::Blend)),
-        Transform::IDENTITY,
-    );
-    for player in &players {
-        scene.release(player);
-    }
-    scene.update();
+    let refused =
+        GpuSkeleton::new(model.clone()).with_part(wardrobe.mesh.clone(), wardrobe.blended.clone());
+    let refused = scene.world().spawn((refused, Transform::IDENTITY));
+    let bystander = Cast::new("a bystander", &model);
+    let mut bystanders = Vec::new();
+    let mut left = Vec::new();
+    let capacity = scene.palette_capacity();
 
-    for (index, (character, player)) in characters.iter().zip(&players).enumerate() {
-        assert_eq!(
-            scene.features(player).as_deref(),
-            Some(start.features.as_slice()),
-            "node {index} starts from its model's start in the frame its character does"
-        );
-        assert!(
-            scene.pose(player)[CHILD]
-                .rotation
-                .angle_between(Quat::IDENTITY)
-                > 0.1,
-            "the start pose turns the child, so the order of a palette's matrices shows"
-        );
-        let range = scene
-            .drawn(*character)
-            .and_then(|drawn| drawn.palette.clone())
-            .unwrap_or_else(|| panic!("character {index} plays, so it has a palette"));
-        assert_eq!(range.len(), usize::from(BONES));
-        let shown = scene.palette(&range);
-        let expected = scene.expected_palette(*character, player, &skeleton);
-        for (bone, (shown, expected)) in shown.iter().zip(&expected).enumerate() {
+    for frame in 0..FRAMES {
+        if frame == CROWDED_AT {
+            bystanders = (0..BYSTANDERS)
+                .map(|_| scene.enter(&bystander, &wardrobe))
+                .collect();
+        }
+        if frame == LEFT_AT {
+            left = bystanders[..2]
+                .iter()
+                .filter_map(|leaving| scene.palette_of(*leaving))
+                .collect();
+            scene.world().remove_component::<GpuSkeleton>(bystanders[0]);
+            scene
+                .world()
+                .get_component_for_entity_mut::<GpuSkeleton>(bystanders[1])
+                .unwrap()
+                .parts[0]
+                .material = wardrobe.blended.clone();
+        }
+        for pair in &mut pairs {
+            if pair.cast.enters == frame {
+                pair.character = Some(scene.enter(&pair.cast, &wardrobe));
+                scene.release(&pair.player);
+            }
+            scene.steer(pair, frame);
+        }
+
+        scene.update();
+
+        let palettes = scene.palettes();
+        for pair in &mut pairs {
+            let Some(character) = pair.character.filter(|_| !pair.stopped) else {
+                continue;
+            };
+            let name = pair.cast.name;
+            let features = scene.playing(&pair.player, |playing| playing.features().to_vec());
+            let at_start = features.as_deref() == Some(start.features.as_slice());
+            if frame == pair.cast.enters {
+                assert!(
+                    at_start,
+                    "{name}'s node starts from its model's start in the frame its character does: {features:?}"
+                );
+            }
+            scene.compare(&palettes, pair, character, &skeleton, frame);
+            pair.stopped = pair.cast.stops_at_restart && frame > pair.cast.enters && at_start;
+            pair.jumped |= scene
+                .playing(&pair.player, |playing| {
+                    playing.last_projection().is_some_and(|last| last.jumped)
+                })
+                .unwrap_or(false);
+        }
+        if frame == 0 {
             assert!(
-                shown.abs_diff_eq(*expected, NEAR),
-                "character {index}, bone {bone}: the GPU wrote {shown:?} where the node's pose gives {expected:?}"
+                scene.pose(&pairs[0].player)[CHILD]
+                    .rotation
+                    .angle_between(Quat::IDENTITY)
+                    > 0.1,
+                "the start pose turns the child, so the order of a palette's matrices shows"
+            );
+        }
+        if frame == CROWDED_AT {
+            assert!(
+                scene.palette_capacity() > capacity,
+                "the bystanders outgrow the palettes, so the frames after it follow a growth"
+            );
+        }
+        if frame == LEFT_AT {
+            assert!(
+                scene.drawn(bystanders[0]).is_none(),
+                "a character whose GpuSkeleton is removed is no longer drawn"
+            );
+            assert!(
+                scene
+                    .drawn(bystanders[1])
+                    .is_some_and(|drawn| drawn.palette.is_none()),
+                "a character that comes to be refused falls back to its bind pose"
+            );
+        }
+        if frame == LEFT_AT + 1 {
+            let mut taken: Vec<Range<u32>> = pairs
+                .iter()
+                .filter(|pair| pair.cast.enters == frame)
+                .filter_map(|pair| scene.palette_of(pair.character?))
+                .collect();
+            taken.sort_by_key(|range| range.start);
+            left.sort_by_key(|range| range.start);
+            assert_eq!(
+                taken, left,
+                "the characters that enter take the palettes of the ones that left"
             );
         }
     }
+
+    assert!(
+        pairs
+            .iter()
+            .any(|pair| pair.cast.course.is_some() && pair.jumped),
+        "no node on a trajectory jumped, so the run shows no transition"
+    );
+    assert!(
+        pairs
+            .iter()
+            .all(|pair| pair.stopped == pair.cast.stops_at_restart),
+        "the node whose Projector gives no number restarts at its first search"
+    );
     let fallback = scene
         .drawn(refused)
         .expect("a refused character is still drawn");
     assert!(
         fallback.palette.is_none() && fallback.parts.len() == 1,
         "a refused character wears its part with no palette: {fallback:?}"
-    );
-
-    scene
-        .app
-        .main_mut()
-        .world_mut()
-        .remove_component::<GpuSkeleton>(characters[0]);
-    scene.update();
-    assert!(
-        scene.drawn(characters[0]).is_none(),
-        "a character whose GpuSkeleton is removed is no longer drawn"
     );
 
     let retrained = LearnedMotionModel {
@@ -376,9 +635,10 @@ fn gpu_skeletons_are_drawn_in_the_pose_a_learned_motion_matching_node_gives_wher
         .insert_loaded(model.id(), retrained);
     scene.update();
     scene.update();
-    for character in &characters[1..] {
-        let drawn = scene
-            .drawn(*character)
+    for pair in pairs.iter().filter(|pair| pair.cast.course.is_some()) {
+        let drawn = pair
+            .character
+            .and_then(|character| scene.drawn(character))
             .expect("the character is still drawn");
         assert!(
             drawn.palette.is_none(),
@@ -400,7 +660,7 @@ fn gpu_skeletons_are_drawn_in_the_pose_a_learned_motion_matching_node_gives_wher
         assets.material(AlphaMode::Opaque),
     );
     unskinned.settle(&model);
-    let character = unskinned.spawn(character, Transform::IDENTITY);
+    let character = unskinned.world().spawn((character, Transform::IDENTITY));
     unskinned.update();
     unskinned.update();
     let drawn = unskinned

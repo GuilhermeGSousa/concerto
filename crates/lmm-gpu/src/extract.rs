@@ -21,8 +21,8 @@ use concerto_render::{
 };
 
 use crate::{
-    crowd::{CharacterInput, GpuCharacter, GpuCrowds, Room, ACTIVE, FRESH},
-    input::GpuSkeletonInput,
+    crowd::{CharacterInput, GpuCharacter, GpuCrowds, Room, ACTIVE, FRESH, NO_SEARCH},
+    input::{GpuSearch, GpuSkeletonInput},
     model::GpuModel,
     skeleton::GpuSkeleton,
     status::GpuSkeletonStatus,
@@ -86,7 +86,7 @@ impl Shown<'_> {
         }));
     }
 
-    fn uploaded(&self, rate: f32, seated: &Seated) -> CharacterInput {
+    fn uploaded(&self, rate: f32, seated: &Seated, search: i32) -> CharacterInput {
         let played = self.input.dt * self.input.play_rate;
         let substeps = if played > 0.0 {
             ((played * rate).ceil() as u32).clamp(1, MAX_SUBSTEPS)
@@ -106,7 +106,7 @@ impl Shown<'_> {
             blend_halflife: self.character.blend_halflife,
             same_state_tolerance: self.character.same_state_tolerance,
             flags: seated.flags,
-            search: -1,
+            search,
             palette: seated.palette,
             ..CharacterInput::zeroed()
         }
@@ -177,6 +177,18 @@ impl Seating<'_, '_, '_, '_, '_> {
         Some(seated)
     }
 
+    fn search(&mut self, shown: &Shown, seated: &Seated) -> i32 {
+        let trajectory = match shown.input.search {
+            GpuSearch::Trajectory => Some(shown.input.query.as_slice()),
+            GpuSearch::Current => None,
+            GpuSearch::None => return NO_SEARCH,
+        };
+        if seated.flags & FRESH != 0 {
+            return NO_SEARCH;
+        }
+        self.crowds.search(seated.crowd, seated.slot, trajectory)
+    }
+
     fn show(
         &mut self,
         mirror: Entity,
@@ -216,10 +228,11 @@ impl Seating<'_, '_, '_, '_, '_> {
             }
         };
         if let (Some(seated), Some(model)) = (seated, model) {
+            let search = self.search(shown, &seated);
             self.crowds.write(
                 seated.crowd,
                 seated.slot,
-                shown.uploaded(model.rate, &seated),
+                shown.uploaded(model.rate, &seated, search),
             );
         }
     }

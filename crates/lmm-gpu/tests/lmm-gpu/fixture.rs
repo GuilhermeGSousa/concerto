@@ -46,6 +46,28 @@ impl OnnxFiles {
             ..Self::trained()
         }
     }
+
+    pub fn with_a_stepper_that_gives_no_number() -> Self {
+        Self {
+            stepper: include_bytes!("../../../lmm/tests/fixtures/stepper_nan.onnx"),
+            ..Self::bare()
+        }
+    }
+
+    pub fn with_a_projector_that_gives_no_number() -> Self {
+        Self {
+            projector: include_bytes!("../../../lmm/tests/fixtures/projector_nan.onnx"),
+            ..Self::bare()
+        }
+    }
+
+    fn bare() -> Self {
+        Self {
+            decompressor: include_bytes!("../../../lmm/tests/fixtures/decompressor.onnx"),
+            stepper: include_bytes!("../../../lmm/tests/fixtures/stepper.onnx"),
+            projector: include_bytes!("../../../lmm/tests/fixtures/projector.onnx"),
+        }
+    }
 }
 
 pub struct Assets {

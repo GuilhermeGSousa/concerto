@@ -16,8 +16,6 @@ use wgpu::util::DeviceExt;
 
 use crate::passes::GpuSkeletonPipelines;
 
-pub(crate) const TILE: u32 = 64;
-
 const POSE_VALUES_PER_BONE: usize = 15;
 const ROOT_VALUES: usize = 6;
 const NO_SCALING: u32 = u32::MAX;
@@ -172,7 +170,7 @@ pub(crate) struct GpuLayer {
     pub(crate) uniform: wgpu::Buffer,
     pub(crate) source: LayerSource,
     pub(crate) sink: Scratch,
-    pub(crate) tiles: u32,
+    pub(crate) width: u32,
 }
 
 pub(crate) struct GpuModel {
@@ -312,7 +310,7 @@ impl GpuModel {
                     }),
                     source,
                     sink,
-                    tiles: (uniform.outputs4 * 4).div_ceil(TILE),
+                    width: uniform.outputs4 * 4,
                 });
                 scaling_at = NO_SCALING;
                 source = LayerSource::Scratch(sink);

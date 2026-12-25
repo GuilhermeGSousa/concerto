@@ -10,6 +10,7 @@ use concerto_render::{
 use crate::{crowd::GpuCrowds, model::GpuModel};
 
 const COMMON: &str = include_str!("shaders/common.wgsl");
+const TILE: u32 = 64;
 
 #[derive(Clone, Copy)]
 enum Binding {
@@ -192,8 +193,17 @@ impl GpuSkeletonPipelines {
         })
     }
 
-    pub(crate) fn pipeline(&self, pass: Pass) -> &wgpu::ComputePipeline {
-        &self.pipelines[pass as usize]
+    pub(crate) fn dispatch(
+        &self,
+        pass: &mut wgpu::ComputePass<'_>,
+        which: Pass,
+        bound: &wgpu::BindGroup,
+        across: u32,
+        rows: u32,
+    ) {
+        pass.set_pipeline(&self.pipelines[which as usize]);
+        pass.set_bind_group(0, bound, &[]);
+        pass.dispatch_workgroups(across.div_ceil(TILE), rows, 1);
     }
 }
 

@@ -13,12 +13,13 @@ use concerto_render::skin_palette::SkinPalettes;
 use log::warn;
 
 use crate::{
-    model::{GpuModel, LayerSource, Role, Scratch, TILE},
+    model::{GpuModel, LayerSource, Role, Scratch},
     passes::{GpuSkeletonPipelines, Pass, Stage},
 };
 
 pub(crate) const ACTIVE: u32 = 1;
 pub(crate) const FRESH: u32 = 2;
+pub(crate) const NO_SEARCH: i32 = -1;
 
 const INITIAL_CAPACITY: u32 = 64;
 const VEC4_BYTES: u64 = 16;
@@ -228,10 +229,27 @@ impl Buffers {
 
 struct BindGroups {
     palette_buffer: wgpu::Buffer,
-    character: wgpu::BindGroup,
+    stepped: wgpu::BindGroup,
+    projected: wgpu::BindGroup,
     dense: Vec<wgpu::BindGroup>,
     pose: wgpu::BindGroup,
     palette: wgpu::BindGroup,
+}
+
+impl BindGroups {
+    fn run(
+        &self,
+        pass: &mut wgpu::ComputePass<'_>,
+        pipelines: &GpuSkeletonPipelines,
+        model: &GpuModel,
+        role: Role,
+        rows: u32,
+    ) {
+        for index in model.layers_of(role) {
+            let width = model.layers[index].width;
+            pipelines.dispatch(pass, Pass::Dense, &self.dense[index], width, rows);
+        }
+    }
 }
 
 pub(crate) struct Crowd {
@@ -240,6 +258,10 @@ pub(crate) struct Crowd {
     capacity: u32,
     free: Vec<u32>,
     inputs: Vec<CharacterInput>,
+    searches: Vec<Search>,
+    queries: Vec<f32>,
+    query_width: usize,
+    most_substeps: u32,
     active: u32,
     buffers: Buffers,
     frame: wgpu::Buffer,
@@ -256,6 +278,10 @@ impl Crowd {
             capacity,
             free: Vec::new(),
             inputs: Vec::new(),
+            searches: Vec::new(),
+            queries: Vec::new(),
+            query_width: model.features4 as usize * 4,
+            most_substeps: 0,
             active: 0,
             buffers: Buffers::new(device, bytes, capacity),
             frame: device.create_buffer(&wgpu::BufferDescriptor {
@@ -302,6 +328,9 @@ impl Crowd {
 
     fn begin_frame(&mut self) {
         self.active = 0;
+        self.most_substeps = 0;
+        self.searches.clear();
+        self.queries.clear();
         for input in &mut self.inputs {
             input.flags = 0;
         }
@@ -311,12 +340,46 @@ impl Crowd {
         if let Some(staged) = self.inputs.get_mut(slot as usize) {
             *staged = input;
             self.active += 1;
+            if input.flags & FRESH == 0 {
+                self.most_substeps = self.most_substeps.max(input.substeps);
+            }
         }
     }
 
+    fn search(&mut self, slot: u32, trajectory: Option<&[f32]>) -> i32 {
+        let index = self.searches.len() as i32;
+        self.searches.push(Search {
+            slot,
+            has_trajectory: u32::from(trajectory.is_some()),
+            padding: [0; 2],
+        });
+        let row = self.queries.len();
+        self.queries.resize(row + self.query_width, 0.0);
+        let uploaded = trajectory.unwrap_or_default();
+        for (lane, value) in self.queries[row..].iter_mut().zip(uploaded) {
+            *lane = *value;
+        }
+        index
+    }
+
     fn upload(&self, queue: &wgpu::Queue) {
-        if self.active > 0 {
-            queue.write_buffer(&self.buffers.inputs, 0, bytemuck::cast_slice(&self.inputs));
+        if self.active == 0 {
+            return;
+        }
+        queue.write_buffer(&self.buffers.inputs, 0, bytemuck::cast_slice(&self.inputs));
+        if !self.searches.is_empty() {
+            queue.write_buffer(
+                &self.buffers.searches,
+                0,
+                bytemuck::cast_slice(&self.searches),
+            );
+        }
+        if !self.queries.is_empty() {
+            queue.write_buffer(
+                &self.buffers.queries,
+                0,
+                bytemuck::cast_slice(&self.queries),
+            );
         }
     }
 
@@ -335,9 +398,8 @@ impl Crowd {
             return;
         }
         let buffers = &self.buffers;
-        self.bind_groups = Some(BindGroups {
-            palette_buffer: palette.clone(),
-            character: pipelines.bind(
+        let character = |values: Scratch| {
+            pipelines.bind(
                 device,
                 Stage::Character,
                 &[
@@ -347,11 +409,16 @@ impl Crowd {
                     &buffers.inputs,
                     &buffers.characters,
                     &buffers.state,
-                    &buffers.scratch_a,
+                    buffers.scratch(values),
                     &buffers.searches,
                     &buffers.queries,
                 ],
-            ),
+            )
+        };
+        self.bind_groups = Some(BindGroups {
+            palette_buffer: palette.clone(),
+            stepped: character(model.result(Role::Stepper)),
+            projected: character(model.result(Role::Projector)),
             dense: model
                 .layers
                 .iter()
@@ -399,7 +466,7 @@ impl Crowd {
     pub(crate) fn write_frame(&self, queue: &wgpu::Queue) {
         let frame = Frame {
             slots: self.slots(),
-            searches: 0,
+            searches: self.searches.len() as u32,
             padding: [0; 2],
         };
         queue.write_buffer(&self.frame, 0, bytemuck::bytes_of(&frame));
@@ -415,29 +482,22 @@ impl Crowd {
             return;
         };
         let slots = self.slots();
-        let by_slot = slots.div_ceil(TILE);
-        let by_bone = model.bones.div_ceil(TILE);
+        let searches = self.searches.len() as u32;
 
-        pass.set_pipeline(pipelines.pipeline(Pass::Start));
-        pass.set_bind_group(0, &bound.character, &[]);
-        pass.dispatch_workgroups(by_slot, 1, 1);
-
-        pass.set_pipeline(pipelines.pipeline(Pass::Dense));
-        for index in model.layers_of(Role::Decompressor) {
-            pass.set_bind_group(0, &bound.dense[index], &[]);
-            pass.dispatch_workgroups(model.layers[index].tiles, slots, 1);
+        pipelines.dispatch(pass, Pass::Start, &bound.stepped, slots, 1);
+        for _ in 0..self.most_substeps {
+            bound.run(pass, pipelines, model, Role::Stepper, slots);
+            pipelines.dispatch(pass, Pass::Integrate, &bound.stepped, slots, 1);
         }
-
-        pass.set_pipeline(pipelines.pipeline(Pass::Pose));
-        pass.set_bind_group(0, &bound.pose, &[]);
-        pass.dispatch_workgroups(by_bone, slots, 1);
-
-        pass.set_pipeline(pipelines.pipeline(Pass::PaletteWalk));
-        pass.set_bind_group(0, &bound.palette, &[]);
-        pass.dispatch_workgroups(by_slot, 1, 1);
-        pass.set_pipeline(pipelines.pipeline(Pass::PaletteBind));
-        pass.set_bind_group(0, &bound.palette, &[]);
-        pass.dispatch_workgroups(by_bone, slots, 1);
+        if searches > 0 {
+            pipelines.dispatch(pass, Pass::Query, &bound.stepped, searches, 1);
+            bound.run(pass, pipelines, model, Role::Projector, searches);
+            pipelines.dispatch(pass, Pass::Jump, &bound.projected, searches, 1);
+        }
+        bound.run(pass, pipelines, model, Role::Decompressor, slots);
+        pipelines.dispatch(pass, Pass::Pose, &bound.pose, model.bones, slots);
+        pipelines.dispatch(pass, Pass::PaletteWalk, &bound.palette, slots, 1);
+        pipelines.dispatch(pass, Pass::PaletteBind, &bound.palette, model.bones, slots);
     }
 }
 
@@ -549,6 +609,12 @@ impl GpuCrowds {
         if let Some(crowd) = self.crowds.get_mut(crowd) {
             crowd.write(slot, input);
         }
+    }
+
+    pub(crate) fn search(&mut self, crowd: usize, slot: u32, trajectory: Option<&[f32]>) -> i32 {
+        self.crowds
+            .get_mut(crowd)
+            .map_or(NO_SEARCH, |crowd| crowd.search(slot, trajectory))
     }
 
     pub(crate) fn upload(&self, queue: &wgpu::Queue) {
