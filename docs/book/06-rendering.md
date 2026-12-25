@@ -508,7 +508,8 @@ is too much for a crowd. The renderer has a second way to skin, for a crate
 that animates its characters on the GPU: the bones of every such character sit
 in one storage buffer, and the characters are drawn instanced. The renderer
 does not know what animates them. A game uses none of this directly; it is
-what such a crate builds on.
+what such a crate builds on, and the one that does is `concerto-lmm-gpu`,
+whose [GPU skeletons](07-animation.md#gpu-skeletons) a game spawns.
 
 - `SkinPalettes`, a render-world resource in `concerto::render::skin_palette`,
   owns the buffer, one `mat4x4<f32>` per bone. `allocate` hands out a range of
