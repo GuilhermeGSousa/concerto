@@ -264,7 +264,8 @@ On the CPU a character costs its 112 bytes of upload and, with a
 frame where a character searches runs the Projector as well, so a crowd whose
 characters all search on the same frames has frames about twice as dear as
 the rest. Characters that start on the same frame search on the same frames
-from then on, so start a crowd over the frames of one search period.
+from then on, so start a crowd over the time of one search period: a count
+of frames is that time only at one frame rate.
 
 ## A crowd
 

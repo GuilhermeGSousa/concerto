@@ -730,7 +730,10 @@ calls:
   previous call and is below it now, and no search was forced in the last
   `search_period`. A `dt` of 0 keeps the previous measure;
 - `timer_due(&settings)`: true when the timer has run out, which restarts it
-  at `search_period`.
+  one `search_period` after the moment it ran out, not after the call. A
+  search that runs late does not delay the ones after it, and two characters
+  whose timers run out during one long frame are due apart again afterwards.
+  A frame that spans several periods is one search.
 
 `SearchSchedule::new(search_period)` makes the first timed search due after one
 period, and `restart()` makes one due at once, ends the cooldown and forgets
