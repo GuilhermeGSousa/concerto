@@ -44,6 +44,7 @@ running that game from its directory.
 | [docs/shipping-the-editor.md](docs/shipping-the-editor.md) | Giving a game's editor to an artist, or changing the release workflows or the launcher |
 | [crates/editor/README.md](crates/editor/README.md) | Anything in the editor |
 | [crates/lmm/README.md](crates/lmm/README.md) | Anything in learned motion matching: the model, the node, training |
+| [crates/lmm-gpu/README.md](crates/lmm-gpu/README.md) | Anything in GPU skeletons: the component and its status, the compute passes, the fallback |
 | [docs/agent-pipeline.md](docs/agent-pipeline.md) | Working on an issue labelled `agent`, or a PR from a `claude/issue-<n>` branch |
 
 Skills in [.agents/skills/](.agents/skills/) cover visual verification, driving
