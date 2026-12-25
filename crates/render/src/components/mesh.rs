@@ -27,6 +27,7 @@ use crate::{
 pub(crate) struct RenderMeshInstance {
     pub(crate) mesh_asset_id: AssetId,
     pub(crate) flags: RenderMeshInstanceFlags,
+    pub(crate) cull_mode: Option<wgpu::Face>,
     pub(crate) current_uniform_index: u32,
     pub(crate) world_aabb: Option<Aabb>,
     pub(crate) layers: RenderLayers,
@@ -40,7 +41,6 @@ bitflags! {
         const SHADOW_CASTER = 1 << 2;
         const BLENDED = 1 << 3;
         const CUTOUT = 1 << 4;
-        const DOUBLE_SIDED = 1 << 5;
     }
 }
 
@@ -128,6 +128,7 @@ fn extract_mesh(
         RenderMeshInstance {
             mesh_asset_id: mesh.handle.id(),
             flags,
+            cull_mode: Some(wgpu::Face::Back),
             current_uniform_index,
             world_aabb,
             layers,
@@ -428,6 +429,7 @@ mod tests {
         RenderMeshInstance {
             mesh_asset_id: AssetId::new(),
             flags,
+            cull_mode: Some(wgpu::Face::Back),
             current_uniform_index: 0,
             world_aabb,
             layers: RenderLayers::default(),

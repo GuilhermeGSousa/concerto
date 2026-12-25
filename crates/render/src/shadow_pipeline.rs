@@ -79,7 +79,7 @@ impl Plugin for ShadowPipelinePlugin {
             immediate_size: 0,
         });
 
-        let pipeline = DepthPassPipeline {
+        let mut pipeline = DepthPassPipeline {
             device: device.device.clone(),
             capabilities: *capabilities,
             label: "Shadow Pipeline",
@@ -87,10 +87,9 @@ impl Plugin for ShadowPipelinePlugin {
             layout: pipeline_layout,
             vertex: vs_module,
             fragment: None,
-            cull_mode: Some(wgpu::Face::Back),
             variants: Default::default(),
         };
-        pipeline.get(false);
+        pipeline.specialize(Some(wgpu::Face::Back));
 
         app.render_mut().insert_resource(ShadowPipeline {
             pipeline,

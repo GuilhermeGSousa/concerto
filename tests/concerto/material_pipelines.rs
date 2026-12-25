@@ -40,15 +40,15 @@ impl Scene {
 #[derive(Clone, Copy, Debug)]
 struct Kind {
     alpha_mode: AlphaMode,
-    double_sided: bool,
+    cull_mode: Option<wgpu::Face>,
     builds: isize,
 }
 
 impl Kind {
-    fn new(alpha_mode: AlphaMode, double_sided: bool, builds: isize) -> Self {
+    fn new(alpha_mode: AlphaMode, cull_mode: Option<wgpu::Face>, builds: isize) -> Self {
         Self {
             alpha_mode,
-            double_sided,
+            cull_mode,
             builds,
         }
     }
@@ -57,7 +57,7 @@ impl Kind {
         app.get_resource::<AssetServer>().unwrap().add(
             StandardMaterial::default()
                 .with_alpha_mode(self.alpha_mode)
-                .with_double_sided(self.double_sided),
+                .with_cull_mode(self.cull_mode),
         )
     }
 }
@@ -85,13 +85,14 @@ fn loading_a_material_builds_its_pipelines_and_showing_anything_later_builds_non
     });
 
     let mask = AlphaMode::Mask { cutoff: 0.5 };
+    let back = Some(wgpu::Face::Back);
     let kinds = [
-        Kind::new(AlphaMode::Opaque, false, 1),
-        Kind::new(AlphaMode::Opaque, true, 3),
-        Kind::new(mask, false, 3),
-        Kind::new(mask, true, 3),
-        Kind::new(AlphaMode::Blend, false, 1),
-        Kind::new(AlphaMode::Blend, true, 1),
+        Kind::new(AlphaMode::Opaque, back, 1),
+        Kind::new(AlphaMode::Opaque, None, 3),
+        Kind::new(mask, back, 3),
+        Kind::new(mask, None, 3),
+        Kind::new(AlphaMode::Blend, back, 1),
+        Kind::new(AlphaMode::Blend, None, 1),
     ];
     let mut materials = Vec::new();
     for kind in kinds {
@@ -106,7 +107,7 @@ fn loading_a_material_builds_its_pipelines_and_showing_anything_later_builds_non
     });
     assert_eq!(
         built, 4,
-        "opaque and blended, each with its double-sided one, for the new sample count"
+        "opaque and blended, each culling its back and not, for the new sample count"
     );
 
     let shown = scene.built_by(|app| {

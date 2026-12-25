@@ -44,6 +44,7 @@ struct Sheet {
     case: &'static str,
     mesh: Mesh,
     transform: Transform,
+    cull_mode: Option<wgpu::Face>,
     double_sided: bool,
     mode: AlphaMode,
     drawn: bool,
@@ -94,6 +95,7 @@ fn sheets() -> Vec<Sheet> {
         case,
         mesh,
         transform,
+        cull_mode: None,
         double_sided: true,
         mode,
         drawn: true,
@@ -103,6 +105,7 @@ fn sheets() -> Vec<Sheet> {
             case: "single-sided from the front",
             mesh: sheet_mesh(),
             transform: up(),
+            cull_mode: Some(wgpu::Face::Back),
             double_sided: false,
             mode: AlphaMode::Opaque,
             drawn: true,
@@ -111,9 +114,37 @@ fn sheets() -> Vec<Sheet> {
             case: "single-sided from behind",
             mesh: sheet_mesh(),
             transform: down(),
+            cull_mode: Some(wgpu::Face::Back),
             double_sided: false,
             mode: AlphaMode::Opaque,
             drawn: false,
+        },
+        Sheet {
+            case: "double-sided but culling its back, from behind",
+            mesh: sheet_mesh(),
+            transform: down(),
+            cull_mode: Some(wgpu::Face::Back),
+            double_sided: true,
+            mode: AlphaMode::Opaque,
+            drawn: false,
+        },
+        Sheet {
+            case: "culling its front, from the front",
+            mesh: sheet_mesh(),
+            transform: up(),
+            cull_mode: Some(wgpu::Face::Front),
+            double_sided: true,
+            mode: AlphaMode::Opaque,
+            drawn: false,
+        },
+        Sheet {
+            case: "culling its front, from behind",
+            mesh: sheet_mesh(),
+            transform: down(),
+            cull_mode: Some(wgpu::Face::Front),
+            double_sided: true,
+            mode: AlphaMode::Opaque,
+            drawn: true,
         },
         double("from behind", sheet_mesh(), down(), AlphaMode::Opaque),
         double("cut out, from behind", sheet_mesh(), down(), CUTOUT),
@@ -168,6 +199,7 @@ fn place(app: &mut App, sheets: Vec<Sheet>) -> Vec<Placed> {
                     handle: server.add(
                         matte(Color::rgba(1.0, 0.0, 0.0, 1.0))
                             .with_alpha_mode(sheet.mode)
+                            .with_cull_mode(sheet.cull_mode)
                             .with_double_sided(sheet.double_sided),
                     ),
                 },
@@ -193,6 +225,7 @@ fn place_glass(app: &mut App, at: Vec3) {
             vec![255, 0, 0, 255, 0, 255, 0, 255],
         )))
         .with_alpha_mode(AlphaMode::Blend)
+        .with_cull_mode(None)
         .with_double_sided(true);
     glass.set_emissive_factor(Vec3::ONE);
     app.main_mut().world_mut().spawn((

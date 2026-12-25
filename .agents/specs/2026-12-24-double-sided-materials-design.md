@@ -1,6 +1,10 @@
 # Double-sided materials
 
-Status: approved by the owner on 2026-12-24.
+Status: approved by the owner on 2026-12-24. The material API was changed on
+2026-12-25: `cull_mode` and `double_sided` are separate, as in Bevy. That and
+the pipelines are described in
+`2026-12-24-material-pipelines-on-load-design.md`, which replaces what this
+says about them.
 
 A material that glTF marks `doubleSided` is drawn from one side only. The
 importer never reads the flag (`standard_material`,

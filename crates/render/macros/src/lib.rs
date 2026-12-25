@@ -5,7 +5,7 @@ extern crate proc_macro;
 use proc_macro::TokenStream;
 use proc_macro2::TokenStream as TokenStream2;
 use quote::quote;
-use syn::{parse_macro_input, DeriveInput, Expr, Field, Ident, Lit, Meta, Type};
+use syn::{parse_macro_input, DeriveInput, Expr, ExprLit, Field, Ident, Lit, Meta, Type};
 
 /// Texture dimension for the `#[texture(N)]` attribute.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,8 +44,6 @@ struct MaterialAttr {
     fragment_shader: Option<Expr>,
     /// `cutout_shader()` override: WGSL source that discards what a masked asset cuts away.
     cutout_shader: Option<Expr>,
-    /// `double_sided()` override: a `fn(&Self) -> bool`.
-    double_sided: Option<Expr>,
     /// `needs_camera()` override.  Defaults to `true` in the trait.
     camera: Option<bool>,
     /// `needs_lighting()` override.  Defaults to `false` in the trait.
@@ -54,8 +52,8 @@ struct MaterialAttr {
     skeleton: Option<bool>,
     /// `alpha_to_coverage()` override.  Defaults to `false` in the trait.
     alpha_to_coverage: Option<bool>,
-    /// `cull_mode()` override: `"back"`, `"front"`, or `"none"`.
-    cull_mode: Option<String>,
+    /// `cull_mode()` override: `"back"`, `"front"`, `"none"`, or a `fn(&Self) -> Option<Face>`.
+    cull_mode: Option<Expr>,
     /// `topology()` override: `"triangle_list"` or `"line_list"`.
     topology: Option<String>,
     /// `depth_stencil()` override: `"none"`, `"default"`, or `"read_only"`.
@@ -205,8 +203,8 @@ fn alpha_mode_field(fields: &syn::FieldsNamed) -> syn::Result<Option<&Ident>> {
 /// - `lighting = true|false` — override `needs_lighting()` (trait default: `false`)
 /// - `skeleton = true|false` — override `needs_skeleton()` (trait default: `false`)
 /// - `alpha_to_coverage = true|false` — override `alpha_to_coverage()` (trait default: `false`)
-/// - `double_sided = <path>` — a `fn(&Self) -> bool` behind `double_sided()`
-/// - `cull_mode = "back"|"front"|"none"` — override `cull_mode()`
+/// - `cull_mode = "back"|"front"|"none"|<path>` — override `cull_mode()`; the path names a
+///   `fn(&Self) -> Option<wgpu::Face>`
 /// - `topology = "triangle_list"|"line_list"` — override `topology()`
 /// - `depth_stencil = "none"|"default"|"read_only"` — override `depth_stencil()`
 /// - `vertex_layouts = <expr>` — override `vertex_layouts()`
@@ -218,7 +216,6 @@ fn parse_material_attr(attrs: &[syn::Attribute]) -> MaterialAttr {
         vertex_shader: None,
         fragment_shader: None,
         cutout_shader: None,
-        double_sided: None,
         camera: None,
         lighting: None,
         skeleton: None,
@@ -243,9 +240,6 @@ fn parse_material_attr(attrs: &[syn::Attribute]) -> MaterialAttr {
             } else if meta.path.is_ident("cutout_shader") {
                 let value = meta.value()?;
                 result.cutout_shader = Some(value.parse()?);
-            } else if meta.path.is_ident("double_sided") {
-                let value = meta.value()?;
-                result.double_sided = Some(value.parse()?);
             } else if meta.path.is_ident("camera") {
                 result.camera = Some(parse_bool_value(&meta)?);
             } else if meta.path.is_ident("lighting") {
@@ -255,7 +249,7 @@ fn parse_material_attr(attrs: &[syn::Attribute]) -> MaterialAttr {
             } else if meta.path.is_ident("alpha_to_coverage") {
                 result.alpha_to_coverage = Some(parse_bool_value(&meta)?);
             } else if meta.path.is_ident("cull_mode") {
-                result.cull_mode = Some(parse_str_value(&meta)?);
+                result.cull_mode = Some(meta.value()?.parse()?);
             } else if meta.path.is_ident("topology") {
                 result.topology = Some(parse_str_value(&meta)?);
             } else if meta.path.is_ident("clear_depth") {
@@ -552,14 +546,20 @@ fn gen_material_impl(name: &Ident, m: &MaterialAttr, alpha_mode: Option<&Ident>)
 
     let cull_mode_fn = m
         .cull_mode
-        .as_deref()
-        .map(|cm| {
-            let expr = match cm {
-                "front" => quote! { Some(#wgpu::Face::Front) },
-                "none" => quote! { None },
-                _ => quote! { Some(#wgpu::Face::Back) },
+        .as_ref()
+        .map(|cull_mode| {
+            let expr = match cull_mode {
+                Expr::Lit(ExprLit {
+                    lit: Lit::Str(name),
+                    ..
+                }) => match name.value().as_str() {
+                    "front" => quote! { Some(#wgpu::Face::Front) },
+                    "none" => quote! { None },
+                    _ => quote! { Some(#wgpu::Face::Back) },
+                },
+                read => quote! { #read(self) },
             };
-            quote! { fn cull_mode() -> Option<#wgpu::Face> { #expr } }
+            quote! { fn cull_mode(&self) -> Option<#wgpu::Face> { #expr } }
         })
         .unwrap_or_default();
 
@@ -649,19 +649,8 @@ fn gen_material_impl(name: &Ident, m: &MaterialAttr, alpha_mode: Option<&Ident>)
         })
         .unwrap_or_default();
 
-    let double_sided_fn = m
-        .double_sided
-        .as_ref()
-        .map(|read| {
-            quote! {
-                fn double_sided(&self) -> bool { #read(self) }
-            }
-        })
-        .unwrap_or_default();
-
     quote! {
         impl #render::assets::material::Material for #name {
-            #double_sided_fn
             #cutout_shader_fn
             #alpha_to_coverage_fn
             #camera_fn
@@ -702,8 +691,7 @@ fn gen_material_impl(name: &Ident, m: &MaterialAttr, alpha_mode: Option<&Ident>)
 /// | `lighting`       | `true \| false`                           | `needs_lighting()` (default `false`) |
 /// | `skeleton`       | `true \| false`                           | `needs_skeleton()` (default `false`) |
 /// | `alpha_to_coverage` | `true \| false`                        | `alpha_to_coverage()` (default `false`) |
-/// | `double_sided`   | path to a `fn(&Self) -> bool`             | Per-asset `double_sided()` (default `false`) |
-/// | `cull_mode`      | `"back" \| "front" \| "none"`            | `cull_mode()` (default `Back`) |
+/// | `cull_mode`      | `"back" \| "front" \| "none"`, or a path to a `fn(&Self) -> Option<wgpu::Face>` | `cull_mode()` (default `Back`) |
 /// | `topology`       | `"triangle_list" \| "line_list"`          | `topology()` |
 /// | `depth_stencil`  | `"none" \| "default" \| "read_only"`     | `depth_stencil()` |
 /// | `vertex_layouts` | `<expr>`                                  | `vertex_layouts()` |

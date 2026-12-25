@@ -8,10 +8,10 @@ but one are built in each plugin's `finish`. What a game pays for instead is
 every variant of every registered material type, used or not.
 
 This is based on #1249 (`6893e02`), which adds the double-sided variants. It
-replaces two points of that change's spec,
+replaces three points of that change's spec,
 `2026-12-24-double-sided-materials-design.md`: that its pipelines are built in
-`finish`, and the public `DoubleSidedPipelines` and
-`with_double_sided_pipelines`.
+`finish`, the public `DoubleSidedPipelines` and `with_double_sided_pipelines`,
+and the one `double_sided` flag that both stopped culling and lit the back.
 
 ## Goal
 
@@ -54,12 +54,14 @@ Counted on `6893e02` with `DefaultPlugins`, through wgpu's own counters.
 | A pipeline that isn't ready | Wait: build it on the spot and draw correctly. |
 | Building on the editor's main thread | Accepted. See [Accepted costs](#accepted-costs). |
 | A broken pipeline panicking later than startup | Accepted. See [Accepted costs](#accepted-costs). |
+| Storage of the variants (2026-12-25) | As Bevy: a `HashMap` from a key, filled by `specialize`. |
+| Material flags (2026-12-25) | As Bevy: `cull_mode` and `double_sided` are separate. |
 
 **What this trades.** Startup gets cheaper, and the cost moves to the frame
 that first prepares a material of a new variant. A game avoids that during play
 by loading the material earlier, behind its loading screen. Loading it is
 enough: no mesh has to use it. After that, no later material of the same type,
-alpha mode and sidedness builds anything, until a camera brings a new sample
+alpha mode and cull mode builds anything, until a camera brings a new sample
 count.
 
 ## Accepted costs
@@ -89,36 +91,52 @@ in `PipelineCache` when a visible mesh first needs it. It compiles on a
 background task, or blocks on macOS and the web, and `SetItemPipeline` skips the
 draw until it is ready. It does not use wgpu's pipeline cache.
 
-Two things differ here. We build when the asset is prepared instead of when a
+`StandardMaterial` has `cull_mode`, which goes into the key, and `double_sided`,
+which only lights the back. The prepass and the shadow pass use the same key.
+Both are followed here.
+
+Three things differ. We build when the asset is prepared instead of when a
 mesh is visible, so turning a corner builds nothing. And we wait instead of
 skipping, so a mesh is never late because of its pipeline and the web behaves
 like native. Bevy can't list its variants ahead of time, with about 25 key
-flags; we can, with at most 14 for a material type.
+flags; we can. And a blended asset that culls neither side is two draws, its
+back and then its front, where Bevy has one.
 
 ## Design
 
 ### Pipelines built once, on demand
 
-Each pipeline sits in a `OnceLock<wgpu::RenderPipeline>`. Reading it builds the
-pipeline if nothing has yet. That is the "wait" rule, and it makes
-drawing without a pipeline impossible.
+`MaterialPipeline<M>` holds a `HashMap` from `MaterialPipelineKey`, which is a
+pass, a cull mode and a sample count, to the pipeline. `specialize(key)` returns
+the pipeline and builds it if the key is new. That is the "wait" rule, and it
+makes drawing without a pipeline impossible.
 
-`MaterialPipeline<M>` holds one for each variant, with what building needs: the
-device, the pipeline layout, the shader modules and the target format. Reading
-takes `&self`, so `queue_material_meshes` and `queue_shadow_meshes` keep their
-twelve parameters.
+The map sits in the resource that also holds what building needs: the device,
+the pipeline layout, the shader modules and the target format. The systems that
+draw take it as `ResMut` in place of `Res`, so `queue_material_meshes` keeps its
+twelve parameters. Bevy keeps the map in a second resource, which would be a
+thirteenth.
 
-`CutoutPipelines<M>` and `DepthPassPipeline` work the same way. As in Bevy, a
-depth pass is one pipeline type specialized by cull mode, which a double-sided
-instance sets to none; the variants sit in fixed slots, not a map, because
-there are at most three. The shader modules
+`DepthPassPipeline` works the same way with the cull mode as its key, and
+`CutoutPipelines<M>` holds one for the shadow maps and one for the prepass. The
+shader modules
 that only masked assets use, the alpha-to-coverage fragment module and the two
 cutout modules, are composed with the first pipeline that needs them. The
 others are still composed in `finish`, once each: the vertex and fragment
 stages share a module when their source and defs are the same.
 
-A type whose `cull_mode()` is `None` has one form of each pipeline, used for
-both kinds of asset, and no blended back, as now.
+### Culling is per asset
+
+`Material::cull_mode` takes `&self`. `StandardMaterial` keeps its cull mode in
+two bits of the uniform's flags, neither of which is set for `Some(Face::Back)`,
+so a saved `.gasset` keeps its encoding and one from before this culls its back.
+`flag_material_instances` copies the prepared material's cull mode to the mesh
+instance, where the depth passes read it. The glTF importer sets both
+`cull_mode` and `double_sided` from `doubleSided`, as Bevy's does, and `sides`
+overrides both.
+
+A custom type that says `cull_mode = "none"` now also casts shadows from both
+sides, where its shadow pass used to cull the back.
 
 ### Building when a material loads
 
@@ -131,12 +149,12 @@ in use it builds:
 |---|---|---|
 | `Opaque` | opaque | shared depth pipelines |
 | `Mask` | masked with alpha to coverage where the type has it and the count is 4, else opaque | the type's cutout pipelines, or the shared ones when it has no cutout shader |
-| `Blend` | blended; double-sided adds the back faces | none |
+| `Blend` | blended; one that culls neither side is a pipeline for its back and one for its front | none |
 
-Each has a single-sided and a double-sided form, except the blended back.
+Each is built for the asset's own cull mode.
 
 `ShadowPipeline`, `AmbientOcclusionPipelines` and `CutoutPipelines<M>` are
-taken as `Option<Res<_>>`, and each is skipped when absent: the shadow plugin
+taken as `Option<ResMut<_>>`, and each is skipped when absent: the shadow plugin
 may not be registered, ambient occlusion has no pipelines on an adapter without
 float render targets, and a type may have no cutout shader. Without ambient
 occlusion's pipelines the cutout prepass ones aren't built either.
@@ -210,10 +228,17 @@ The test below turns the feature on as a dev-dependency.
   `with_masked_pipeline` and `with_double_sided_pipelines`. They take finished
   pipelines, and only `MaterialPlugin` uses them in this repository.
 - Added, crate-private: an iterator over `RenderAssets`.
-- Unchanged: `pipeline`, `pipeline_for`, `blended_pipeline`,
-  `blended_back_pipeline`, `bind_group_layout`, `MaterialPlugin`,
-  `ViewPipelines` and `Material`. The four getters now build on first read, and
-  their docs say so.
+- Removed: `pipeline`, `pipeline_for`, `blended_pipeline` and
+  `blended_back_pipeline`. `MaterialPipeline::specialize(key)` replaces them:
+  `pipeline(1)` is `specialize(MaterialPipelineKey::new(1))`, and takes the
+  resource as `ResMut`.
+- Added: `MaterialPipelineKey`, `MaterialPass`, `RenderMaterial::pipeline_keys`,
+  and `StandardMaterial::cull_mode`, `set_cull_mode` and `with_cull_mode`.
+- Changed: `Material::cull_mode` takes `&self`, and `#[material(cull_mode = ..)]`
+  also takes a path. `RenderMaterial::cull_mode` replaces its `double_sided`.
+- Removed: `Material::double_sided` and `#[material(double_sided = ..)]`.
+  `StandardMaterial::double_sided` stays and only lights the back.
+- Unchanged: `bind_group_layout`, `MaterialPlugin` and `ViewPipelines`.
 
 ## Numbers
 
@@ -272,7 +297,7 @@ GPU tests skip in CI, so they run on a machine with an adapter.
 - `crates/editor/README.md`: what the build thread and the warm-up each do.
   This file and `docs/profiling.md` call the thread `hosted-build`; the code
   names it `self-build`. The docs' name is restored in the code.
-- `.agents/reference/gotchas.md`: reading a variant builds it, so a new variant
+- `.agents/reference/gotchas.md`: asking for a variant builds it, so a new variant
   must be added to `build_material_pipelines` or it hitches at first draw; and
   a pipeline that fails to build can now panic in a shown `App`.
 

@@ -212,7 +212,7 @@ cmd.spawn((Camera::default(), Msaa::Off, Transform::IDENTITY));
 Building a GPU pipeline can take long enough to drop a frame. A material's
 pipelines are built in the frame its asset is prepared, whether or not a mesh
 draws with it, and only for what loaded materials use: their `alpha_mode`,
-their `double_sided` and the sample count of each camera. A second material of
+their `cull_mode` and the sample count of each camera. A second material of
 the same kind builds nothing.
 
 To keep that cost out of play, load one material of each kind behind the
@@ -224,8 +224,8 @@ loading screen and hold its handle until its pipelines are built.
 - Changing a camera's `Msaa` during play builds the pipelines of every loaded
   material for the new count in that frame, unless they exist already.
 - A mesh without a material draws with a grey `StandardMaterial`, prepared when
-  the first such mesh appears. Loading any opaque, single-sided
-  `StandardMaterial` first builds the pipeline it needs.
+  the first such mesh appears. Loading any opaque
+  `StandardMaterial` that culls its back first builds the pipeline it needs.
 - A custom material whose shaders don't match its bindings panics when the
   first asset of that kind is prepared, not at startup. So does one whose
   cutout shader, or fragment shader under `ALPHA_TO_COVERAGE`, doesn't compile,
@@ -484,20 +484,28 @@ The glTF importer maps a material's `alphaMode` to these: `OPAQUE`, `MASK`
 with its `alphaCutoff` (0.5 when absent), and `BLEND`.
 
 A surface is drawn from its front only, the side its triangles wind
-counter-clockwise on, and lets light through from behind.
-`with_double_sided(true)` draws both sides, lights the back with the normal
-turned to face it, and casts a shadow whichever side the light is on. It is for
-thin sheets: leaves, cloth, paper. A closed mesh does not need it and is cheaper
-without.
+counter-clockwise on, and lets light through from behind. Two settings change
+that:
+
+- `with_cull_mode(None)` draws both sides and casts a shadow whichever side the
+  light is on. `Some(Face::Front)` draws the back only. The default is
+  `Some(Face::Back)`.
+- `with_double_sided(true)` lights the back with the normal turned to face it.
+  It draws nothing more by itself.
+
+Thin sheets such as leaves, cloth and paper want both. A closed mesh does not
+need them and is cheaper without.
 
 ```rust
-let cloth = StandardMaterial::new(None, None).with_double_sided(true);
+let cloth = StandardMaterial::new(None, None)
+    .with_cull_mode(None)
+    .with_double_sided(true);
 ```
 
-A double-sided `Blend` surface is drawn twice, its back faces and then its
+A `Blend` surface that culls neither side is drawn twice, its back faces and then its
 front ones, so the far side of a glass bottle shows through the near one.
 
-The glTF importer reads the flag from a material's `doubleSided`, and a
+The glTF importer sets both from a material's `doubleSided`, and a
 source's `sides` setting [overrides it](../asset-importing.md#gltf-sides).
 
 `Mesh` builds the common shapes, with normals, tangents
@@ -770,20 +778,19 @@ fn fs_cutout(@location(0) tex_coords: vec2<f32>) {
 }
 ```
 
-A material of your own is double-sided asset by asset when `double_sided` in
-`#[material(...)]` names a function that reads it from the asset, a
-`fn(&Self) -> bool`:
+`cull_mode` in `#[material(...)]` says what a material of your own culls:
+`"back"`, the default, `"front"` or `"none"` for every asset, or the path of a
+function that reads it from the asset, a `fn(&Self) -> Option<wgpu::Face>`:
 
 ```rust
 #[material(
     fragment_shader = include_str!("tint.wgsl"),
-    double_sided = Tint::both_sides,
+    cull_mode = Tint::cull_mode,
 )]
 ```
 
-Such an asset is culled on neither side, whatever the type's `cull_mode`, and
-casts its shadow from both. The fragment shader has to turn the normal around on
-the back itself, as `shader.wgsl` does.
+The shadow maps and the depth prepass cull the same side. The fragment shader
+has to turn the normal around on the back itself, as `shader.wgsl` does.
 
 The edge of a masked asset of your own material is smoothed under MSAA when
 the material says `alpha_to_coverage = true` in `#[material(...)]`. Its `Mask`

@@ -83,11 +83,16 @@ impl MaterialSides {
         *self == Self::FromFile
     }
 
-    fn double_sided(self, in_file: bool) -> bool {
-        match self {
+    fn apply(self, material: StandardMaterial, in_file: bool) -> StandardMaterial {
+        let both = match self {
             Self::FromFile => in_file,
             Self::Double => true,
             Self::Single => false,
+        };
+        if both {
+            material.with_cull_mode(None).with_double_sided(true)
+        } else {
+            material
         }
     }
 }
@@ -293,7 +298,7 @@ impl GltfSource<'_> {
         if default_material_used {
             ctx.emit(
                 &format!("material/{default_material_index}"),
-                &StandardMaterial::default().with_double_sided(sides.double_sided(false)),
+                &sides.apply(StandardMaterial::default(), false),
             )?;
         }
         Ok(mesh_prims)
@@ -546,10 +551,10 @@ impl SourceMaterials {
                 };
 
             for gltf_material in document.materials() {
-                materials.push(
-                    standard_material(&gltf_material, &mut texture_ref)
-                        .with_double_sided(sides.double_sided(gltf_material.double_sided())),
-                );
+                materials.push(sides.apply(
+                    standard_material(&gltf_material, &mut texture_ref),
+                    gltf_material.double_sided(),
+                ));
             }
         }
         Self {

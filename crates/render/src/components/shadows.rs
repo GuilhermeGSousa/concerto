@@ -945,7 +945,7 @@ pub(crate) fn queue_shadow_meshes(
 }
 
 pub(crate) fn render_shadow_maps(
-    pipeline: Res<ShadowPipeline>,
+    mut pipeline: ResMut<ShadowPipeline>,
     mut device: ResMut<RenderDevice>,
     spot_directional_shadow_maps: Res<RenderSpotDirectionalShadowMaps>,
     point_shadow_maps: Res<RenderPointShadowMaps>,
@@ -1005,7 +1005,12 @@ pub(crate) fn render_shadow_maps(
         };
 
         render_pass.set_bind_group(0, &view_proj.bind_group, &[]);
-        batches.draw(&mut render_pass, &pipeline.pipeline, &render_meshes, &skins);
+        batches.draw(
+            &mut render_pass,
+            &mut pipeline.pipeline,
+            &render_meshes,
+            &skins,
+        );
     }
 }
 

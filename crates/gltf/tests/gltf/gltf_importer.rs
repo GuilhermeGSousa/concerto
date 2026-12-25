@@ -276,16 +276,28 @@ fn a_multi_primitive_mesh_becomes_a_parent_with_one_child_per_primitive() {
     ];
     for case in sides {
         let outputs = imported("triangle_two_prims.gltf", case.settings);
-        let read = ["material/0", "material/1"]
-            .map(|name| emitted::<StandardMaterial>(&outputs, name).double_sided());
-        assert_eq!(read, case.double_sided, "under {:?}", case.settings);
+        let read =
+            ["material/0", "material/1"].map(|name| emitted::<StandardMaterial>(&outputs, name));
+        assert_eq!(
+            read.each_ref().map(StandardMaterial::double_sided),
+            case.double_sided,
+            "lit from both sides under {:?}",
+            case.settings
+        );
+        assert_eq!(
+            read.each_ref()
+                .map(|material| material.cull_mode().is_none()),
+            case.double_sided,
+            "drawn from both sides under {:?}",
+            case.settings
+        );
     }
     let unnamed: StandardMaterial = emitted(
         &imported("skinned.gltf", "sides = \"Double\""),
         "material/0",
     );
     assert!(
-        unnamed.double_sided(),
+        unnamed.double_sided() && unnamed.cull_mode().is_none(),
         "the material of a primitive that names none follows the setting"
     );
 }

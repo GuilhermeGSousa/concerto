@@ -159,14 +159,15 @@ fix the entry in the same commit as the change that made it false.
   clones the wgpu handles it draws with, so nothing is looked up at draw time.
   Opaque items draw in the order queued, which is plugin registration order, so
   the world grid still blends over the standard material. Blended instances are
-  one item each, or two for a double-sided one, its back and then its front at
+  one item each, or two for one that culls neither side, its back and then its front at
   the same distance, and are sorted across material types by distance. The sort
   has to stay stable, or the two swap.
-- **Reading a pipeline variant builds it.** `MaterialPipeline`,
-  `CutoutPipelines` and `DepthPassPipeline` build a variant at its first read, so
-  nothing is ever drawn without one, and `build_material_pipelines<M>` reads
-  the variants of every prepared asset before `RenderSet::Queue`. A new
-  variant, or a pass that reads one for another reason, is added there too, or
+- **Asking for a pipeline variant builds it.** `MaterialPipeline`,
+  `CutoutPipelines` and `DepthPassPipeline` keep their variants in a map by key,
+  and `specialize` builds one the first time its key is asked for, so nothing is
+  ever drawn without one. `build_material_pipelines<M>` asks for the variants of
+  every prepared asset before `RenderSet::Queue`. A new variant, or a pass that
+  asks for one for another reason, is added there too, or
   it hitches at its first draw. It returns at once unless the prepared assets
   or the cameras' sample counts changed.
 - **A material's shader returns linear scene light.** The tonemapping pass
@@ -266,14 +267,14 @@ fix the entry in the same commit as the change that made it false.
   draw the masked instances of `M` into every one of them with `M`'s cutout
   shader, in `PrepassSet::Cutout`, loading the depth the uncut pass left. A
   new depth-only pass pushes a `DepthPassView` to get cutouts.
-- **The depth passes know a material only by its instance flags.**
-  `flag_material_instances<M>` sets `RenderMeshInstanceFlags::BLENDED`,
-  `DOUBLE_SIDED`, and `CUTOUT` for a `Mask` asset of a material with a cutout
-  shader, every frame from the prepared material, because `extract_mesh`
-  overwrites the flags whenever it extracts the mesh again. It runs before
+- **The depth passes know a material only by its instance.**
+  `flag_material_instances<M>` sets `RenderMeshInstance::cull_mode`,
+  `RenderMeshInstanceFlags::BLENDED`, and `CUTOUT` for a `Mask` asset of a
+  material with a cutout shader, every frame from the prepared material, because
+  `extract_mesh` overwrites them whenever it extracts the mesh again. It runs before
   `RenderSet::Queue`, where the shadow and prepass queues read them: `BLENDED`
-  is skipped, so blended instances cast no shadow, and `DOUBLE_SIDED` picks the
-  pipeline that culls nothing.
+  is skipped, so blended instances cast no shadow, and `cull_mode` picks the
+  pipeline.
 - **The standard shader finds the back of a surface without `front_facing`.**
   `pbr_fs` compares the triangle's plane, from the derivatives of the world
   position, with the vertex normal and the eye, so a mirroring transform or a

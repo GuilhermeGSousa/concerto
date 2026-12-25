@@ -1,4 +1,4 @@
-use std::{marker::PhantomData, sync::OnceLock};
+use std::{cmp::Ordering, collections::HashMap, marker::PhantomData};
 
 use concerto_ecs::{
     query::Query,
@@ -100,22 +100,20 @@ pub(crate) struct DepthPassPipeline {
     pub(crate) layout: wgpu::PipelineLayout,
     pub(crate) vertex: wgpu::ShaderModule,
     pub(crate) fragment: Option<wgpu::ShaderModule>,
-    pub(crate) cull_mode: Option<wgpu::Face>,
-    pub(crate) variants: [OnceLock<wgpu::RenderPipeline>; 3],
+    pub(crate) variants: HashMap<Option<wgpu::Face>, wgpu::RenderPipeline>,
 }
 
 impl DepthPassPipeline {
-    pub(crate) fn get(&self, double_sided: bool) -> &wgpu::RenderPipeline {
-        let cull_mode = self.cull_mode.filter(|_| !double_sided);
-        let slot = match cull_mode {
-            None => 0,
-            Some(wgpu::Face::Front) => 1,
-            Some(wgpu::Face::Back) => 2,
-        };
-        self.variants[slot].get_or_init(|| self.specialize(cull_mode))
+    pub(crate) fn specialize(&mut self, cull_mode: Option<wgpu::Face>) -> wgpu::RenderPipeline {
+        if let Some(pipeline) = self.variants.get(&cull_mode) {
+            return pipeline.clone();
+        }
+        let pipeline = self.build(cull_mode);
+        self.variants.insert(cull_mode, pipeline.clone());
+        pipeline
     }
 
-    fn specialize(&self, cull_mode: Option<wgpu::Face>) -> wgpu::RenderPipeline {
+    fn build(&self, cull_mode: Option<wgpu::Face>) -> wgpu::RenderPipeline {
         self.device
             .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(self.label),
@@ -147,18 +145,31 @@ impl DepthPassPipeline {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct DepthBinKey {
-    double_sided: bool,
+    cull_mode: Option<wgpu::Face>,
     mesh: AssetId,
+}
+
+impl Ord for DepthBinKey {
+    fn cmp(&self, other: &Self) -> Ordering {
+        let face = |key: &Self| key.cull_mode.map(|face| face as u32);
+        face(self)
+            .cmp(&face(other))
+            .then_with(|| self.mesh.cmp(&other.mesh))
+    }
+}
+
+impl PartialOrd for DepthBinKey {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
 }
 
 impl DepthBinKey {
     pub(crate) fn of(instance: &RenderMeshInstance) -> Self {
         Self {
-            double_sided: instance
-                .flags
-                .contains(RenderMeshInstanceFlags::DOUBLE_SIDED),
+            cull_mode: instance.cull_mode,
             mesh: instance.mesh_asset_id,
         }
     }
@@ -168,7 +179,7 @@ impl ViewBatches<DepthBinKey> {
     pub(crate) fn draw(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
-        pipeline: &DepthPassPipeline,
+        pipeline: &mut DepthPassPipeline,
         render_meshes: &RenderAssets<RenderMesh>,
         skins: &SkinUniforms,
     ) {
@@ -178,9 +189,9 @@ impl ViewBatches<DepthBinKey> {
             let Some(mesh) = render_meshes.get(&batch.key.mesh) else {
                 continue;
             };
-            if bound != Some(batch.key.double_sided) {
-                pass.set_pipeline(pipeline.get(batch.key.double_sided));
-                bound = Some(batch.key.double_sided);
+            if bound != Some(batch.key.cull_mode) {
+                pass.set_pipeline(&pipeline.specialize(batch.key.cull_mode));
+                bound = Some(batch.key.cull_mode);
             }
             pass.set_bind_group(1, skins.bind_group(), &[batch.skeleton_offset]);
             pass.set_vertex_buffer(0, mesh.vertices.slice(..));
@@ -235,7 +246,7 @@ pub(crate) struct CutoutPipelines<M> {
     capabilities: RenderCapabilities,
     source: &'static str,
     layout: wgpu::PipelineLayout,
-    passes: OnceLock<CutoutPasses>,
+    passes: Option<CutoutPasses>,
     _marker: PhantomData<fn() -> M>,
 }
 
@@ -265,13 +276,13 @@ impl<M: Material> CutoutPipelines<M> {
             capabilities: *capabilities,
             source,
             layout,
-            passes: OnceLock::new(),
+            passes: None,
             _marker: PhantomData,
         })
     }
 
-    fn passes(&self) -> &CutoutPasses {
-        self.passes.get_or_init(|| {
+    fn passes(&mut self) -> &mut CutoutPasses {
+        self.passes.get_or_insert_with(|| {
             let mut defs = self.capabilities.shader_defs();
             M::shader_defs(&mut defs);
             let fragment = create_shader_module(&self.device, "Cutout FS", self.source, &defs);
@@ -284,8 +295,7 @@ impl<M: Material> CutoutPipelines<M> {
                 layout: self.layout.clone(),
                 vertex: vertex.clone(),
                 fragment: Some(fragment.clone()),
-                cull_mode: M::cull_mode(),
-                variants: Default::default(),
+                variants: HashMap::new(),
             };
             CutoutPasses {
                 shadow: pass("Cutout Shadow Pipeline", DepthPassKind::Shadow),
@@ -294,11 +304,15 @@ impl<M: Material> CutoutPipelines<M> {
         })
     }
 
-    pub(crate) fn get(&self, kind: DepthPassKind, double_sided: bool) -> &wgpu::RenderPipeline {
+    pub(crate) fn specialize(
+        &mut self,
+        kind: DepthPassKind,
+        cull_mode: Option<wgpu::Face>,
+    ) -> wgpu::RenderPipeline {
         let passes = self.passes();
         match kind {
-            DepthPassKind::Shadow => passes.shadow.get(double_sided),
-            DepthPassKind::Prepass => passes.prepass.get(double_sided),
+            DepthPassKind::Shadow => passes.shadow.specialize(cull_mode),
+            DepthPassKind::Prepass => passes.prepass.specialize(cull_mode),
         }
     }
 }
@@ -393,7 +407,7 @@ pub(crate) fn queue_cutout_meshes<M: Material>(
 }
 
 pub(crate) fn render_cutout_meshes<M: Material>(
-    pipelines: Res<CutoutPipelines<M>>,
+    mut pipelines: ResMut<CutoutPipelines<M>>,
     views: Res<DepthPassViews>,
     batches: Res<CutoutBatches<M>>,
     render_meshes: Res<RenderAssets<RenderMesh>>,
@@ -433,7 +447,7 @@ pub(crate) fn render_cutout_meshes<M: Material>(
             ) else {
                 continue;
             };
-            pass.set_pipeline(pipelines.get(view.kind, material.double_sided));
+            pass.set_pipeline(&pipelines.specialize(view.kind, material.cull_mode));
             pass.set_bind_group(1, skins.bind_group(), &[batch.skeleton_offset]);
             pass.set_bind_group(2, &material.bind_group, &[]);
             pass.set_vertex_buffer(0, mesh.vertices.slice(..));

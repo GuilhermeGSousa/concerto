@@ -309,7 +309,7 @@ impl AmbientOcclusionPipelines {
             bind_group_layouts: &[Some(&view_proj_layout), Some(skeleton_layout)],
             immediate_size: 0,
         });
-        let prepass = DepthPassPipeline {
+        let mut prepass = DepthPassPipeline {
             device: device.clone(),
             capabilities: *capabilities,
             label: "Depth Prepass Pipeline",
@@ -317,10 +317,9 @@ impl AmbientOcclusionPipelines {
             layout: prepass_layout,
             vertex: prepass_module,
             fragment: None,
-            cull_mode: Some(wgpu::Face::Back),
             variants: Default::default(),
         };
-        prepass.get(false);
+        prepass.specialize(Some(wgpu::Face::Back));
 
         let occlusion_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Ambient Occlusion Layout"),
@@ -588,7 +587,7 @@ impl FullScreenPass<'_> {
 }
 
 pub(crate) fn render_ambient_occlusion_depth(
-    pipelines: Option<Res<AmbientOcclusionPipelines>>,
+    pipelines: Option<ResMut<AmbientOcclusionPipelines>>,
     views: Res<AmbientOcclusionViews>,
     render_cameras: Query<(Entity, &RenderCamera)>,
     render_meshes: Res<RenderAssets<RenderMesh>>,
@@ -597,7 +596,7 @@ pub(crate) fn render_ambient_occlusion_depth(
     mut device: ResMut<RenderDevice>,
     queue: Res<RenderQueue>,
 ) {
-    let Some(pipelines) = pipelines else {
+    let Some(mut pipelines) = pipelines else {
         return;
     };
     let encoder = device.command_encoder();
@@ -634,7 +633,7 @@ pub(crate) fn render_ambient_occlusion_depth(
         }
         pass.set_bind_group(0, view.view_proj.bind_group(), &[]);
         view.batches
-            .draw(&mut pass, &pipelines.prepass, &render_meshes, &skins);
+            .draw(&mut pass, &mut pipelines.prepass, &render_meshes, &skins);
     }
 }
 
