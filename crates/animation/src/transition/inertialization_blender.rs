@@ -6,7 +6,8 @@ use crate::{
     evaluation::{AnimationGraphContext, DriveContext, RaisedMessage},
     graph::{AnimationGraph, AnimationGraphStates, GraphId},
     inertialization::{Inertializer, PoseVelocity},
-    pose::{AnimationFrame, FramePool, Pose, RootMotion},
+    playback::PoseHistory,
+    pose::{AnimationFrame, FramePool, RootMotion},
     transition::{AnimationTransitionBlender, BlendInFlight, blend_stack::BlendStack},
 };
 
@@ -16,9 +17,7 @@ pub(crate) struct InertializationBlender {
     delta_time: f32,
     pending_halflife: Option<f32>,
     halflife: f32,
-    last_output: Option<Pose>,
-    previous_output: Option<Pose>,
-    last_delta_time: f32,
+    shown: PoseHistory,
     source: Option<GraphId>,
     elapsed: f32,
     last_attributes: PoseAttributes,
@@ -44,9 +43,7 @@ impl InertializationBlender {
             delta_time: 0.0,
             pending_halflife: None,
             halflife: 0.0,
-            last_output: None,
-            previous_output: None,
-            last_delta_time: 0.0,
+            shown: PoseHistory::new(),
             source: None,
             elapsed: 0.0,
             last_attributes: PoseAttributes::default(),
@@ -69,35 +66,7 @@ impl InertializationBlender {
     fn drop_other_skeleton(&mut self, bone_count: usize) {
         self.inertializer
             .take_if(|inertializer| inertializer.bone_count() != bone_count);
-        self.last_output.take_if(|pose| pose.len() != bone_count);
-        self.previous_output
-            .take_if(|pose| pose.len() != bone_count);
-    }
-
-    fn source_velocity(&self, bone_count: usize) -> PoseVelocity {
-        match (&self.previous_output, &self.last_output) {
-            (Some(previous), Some(last)) if self.last_delta_time > 0.0 => {
-                PoseVelocity::between(previous, last, self.last_delta_time)
-            }
-            _ => PoseVelocity::zero(bone_count),
-        }
-    }
-
-    fn store_output(&mut self, output: &Pose, delta_time: f32) {
-        if delta_time > 0.0 {
-            std::mem::swap(&mut self.previous_output, &mut self.last_output);
-            self.last_delta_time = delta_time;
-        }
-        let reusable = self
-            .last_output
-            .as_ref()
-            .is_some_and(|last| last.len() == output.len());
-        if !reusable {
-            self.last_output = Some(Pose::identity(output.len()));
-        }
-        if let Some(last) = self.last_output.as_mut() {
-            last.copy_from(output);
-        }
+        self.shown.retain_bone_count(bone_count);
     }
 }
 
@@ -142,16 +111,13 @@ impl AnimationTransitionBlender for InertializationBlender {
         let delta_time = std::mem::take(&mut self.delta_time);
         let zero_velocity = PoseVelocity::zero(bone_count);
 
-        let started = match self.pending_halflife.take() {
-            Some(halflife) if self.last_output.is_some() => {
-                let source_velocity = self.source_velocity(bone_count);
-                let source = self
-                    .last_output
-                    .as_ref()
-                    .expect("last output checked above");
+        let started = match (self.pending_halflife.take(), self.shown.last()) {
+            (Some(halflife), Some(source)) => {
+                let measured = self.shown.velocity();
+                let source_velocity = measured.as_ref().unwrap_or(&zero_velocity);
                 self.inertializer
                     .get_or_insert_with(|| Inertializer::new(bone_count))
-                    .transition(source, &source_velocity, output.pose(), &zero_velocity);
+                    .transition(source, source_velocity, output.pose(), &zero_velocity);
                 self.halflife = halflife;
                 let mut source_attributes = std::mem::take(&mut self.last_attributes);
                 source_attributes.freeze();
@@ -181,7 +147,7 @@ impl AnimationTransitionBlender for InertializationBlender {
         }
         self.decay_attributes(if started { 0.0 } else { delta_time }, output);
 
-        self.store_output(output.pose(), delta_time);
+        self.shown.record(output.pose(), delta_time);
         self.last_attributes.copy_from(output.attributes());
     }
 

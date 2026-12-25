@@ -32,6 +32,9 @@ jobs:
 
       - name: Build WASM target
         run: cargo build --locked --target wasm32-unknown-unknown
+
+      - name: Build WASM target with learned motion matching
+        run: cargo build --locked --target wasm32-unknown-unknown --features learned-motion-matching
   test:
     name: Test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -66,6 +69,11 @@ jobs:
         # default); the same suite runs against the Rapier backend in the
         # test_physics_rapier job.
         run: cargo test --locked --workspace
+        env:
+          CARGO_INCREMENTAL: 0
+
+      - name: Run the root crate's tests with learned motion matching
+        run: cargo test --locked -p concerto --features learned-motion-matching
         env:
           CARGO_INCREMENTAL: 0
 
@@ -114,6 +122,10 @@ jobs:
         run: cargo clippy --locked -p concerto-physics --no-default-features --features force-rapier -- -D warnings
         env:
           CARGO_BUILD_WARNINGS: deny
+      - name: Run clippy on the root crate with learned motion matching
+        run: cargo clippy --locked -p concerto --features learned-motion-matching -- -D warnings
+        env:
+          CARGO_BUILD_WARNINGS: deny
       - name: Check documentation
         run: cargo doc --locked --workspace --no-deps --features concerto-editor/testing,concerto-animation/test-support,concerto-ragdoll/test-support
         env:
@@ -121,6 +133,11 @@ jobs:
           CARGO_BUILD_WARNINGS: deny
       - name: Check documentation of the Rapier physics backend
         run: cargo doc --locked --no-deps -p concerto-physics --no-default-features --features force-rapier
+        env:
+          RUSTDOCFLAGS: -D warnings
+          CARGO_BUILD_WARNINGS: deny
+      - name: Check documentation of the root crate with learned motion matching
+        run: cargo doc --locked --no-deps -p concerto --features learned-motion-matching
         env:
           RUSTDOCFLAGS: -D warnings
           CARGO_BUILD_WARNINGS: deny

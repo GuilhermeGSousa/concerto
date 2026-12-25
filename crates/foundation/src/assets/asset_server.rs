@@ -360,6 +360,15 @@ impl AssetServer {
         Some(Arc::clone(&self.data.content.read().unwrap().registry))
     }
 
+    /// The root loads read content from.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a thread panicked while holding one of the server's locks.
+    pub fn content_root(&self) -> ContentAssetRoot {
+        self.data.content.read().unwrap().root.clone()
+    }
+
     /// Whether an asset requested with [`load`](Self::load) or [`add`](Self::add) has yet to reach the world.
     ///
     /// A failed load counts until its failure is handled.
