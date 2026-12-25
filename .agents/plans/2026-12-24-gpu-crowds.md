@@ -789,6 +789,33 @@ only `crates/benches` and `docs/testing.md`:
   edit `App`; the bind pose and its one warning in a browser; `set_property`,
   `list_push`, `list_remove`, `inspect` and the asset pickers on a
   `GpuSkeleton`.
+- **A second pass of the `branch-reviewer`**, on the fixes, the benchmark and
+  the demo at `7e14f4b`, again reading only: ready after fixes, nothing
+  blocking, every one of the twelve fixes closing its finding, and no rule
+  broken in the example or the benchmark. What it found was fixed in
+  `c4ab875`, `02d7b37`, `2d4dc34` and `b79f1fc`:
+  - a capture that ended within a second of wall time printed no characters,
+    since the readout had not refreshed; the capture now counts them itself
+    and the panel also refreshes every 60 frames;
+  - the benchmark's frame of 16,666,667 ns sat on the edge between one
+    Stepper round and two, and is now 16 ms; `docs/testing.md` says what a
+    frame holds and that it holds no `KinematicSimulation`;
+  - the example printed no warning, and now prints them by default;
+  - `model.toml` holds how the trajectory is sampled, and each character's
+    simulation uses it; the model's channels are still the engine's
+    `reference_channels()`, so a change to that function means training
+    again;
+  - the example README's draw counts, this spec's words on the demo, and two
+    sentences of `AGENTS.md`: the Python packages are also for the example's
+    `--train`, and that flow is named beside the rule against saving under
+    `examples/*`, which the owner should read.
+- **The full done gate ran on the final tree**, `b79f1fc`, clean. Every
+  command passed but the workspace tests on the software adapter, with the
+  same three editor tests of #1209 failing and 1,095 passing; with no
+  adapter all 1,098 passed.
+- **For the owner to decide:** the three `.onnx` files of the example, 5.35
+  MB, are plain blobs, since `.gitattributes` has no LFS rule for them; and
+  whether the `AGENTS.md` sentence on the example's `--train` stays.
 - **Still to do:** the issues for the spec's follow-ups, once the owner
   approves the spec. An issue
   that needs this work merged carries a `Blocked by #1235` line, or the
