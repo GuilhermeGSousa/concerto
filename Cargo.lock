@@ -2328,6 +2328,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "crowd"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "concerto",
+ "concerto-lmm",
+ "concerto-lmm-gpu",
+ "concerto-motion-matching",
+ "concerto-neural",
+ "env_logger",
+ "glam 0.33.12",
+ "serde",
+ "toml",
+ "uuid",
+]
+
+[[package]]
 name = "crunchy"
 version = "0.2.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
