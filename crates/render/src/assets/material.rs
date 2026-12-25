@@ -466,7 +466,7 @@ impl LoadableAsset for StandardMaterial {
 }
 
 /// The bits of [`StandardMaterial`]'s uniform that say which textures it has, how it treats
-/// alpha, and which sides it draws and lights. The shader reads all but the culling.
+/// alpha, and which sides it draws and lights. The culling goes into the pipeline, not the shader.
 #[repr(transparent)]
 #[derive(Copy, Clone, Debug, Pod, Zeroable, serde::Serialize, serde::Deserialize)]
 pub struct MaterialFlags(u32);

@@ -181,7 +181,8 @@ impl<M: Material> MaterialPipeline<M> {
     /// # Panics
     ///
     /// Panics if the pipeline is built now and `M`'s shaders don't compose or
-    /// don't match its layout.
+    /// don't match its layout, or the target's format doesn't support
+    /// `key.samples`; a view target has 1 or 4.
     pub fn specialize(&mut self, key: MaterialPipelineKey) -> wgpu::RenderPipeline {
         if let Some(pipeline) = self.variants.get(&key) {
             return pipeline.clone();

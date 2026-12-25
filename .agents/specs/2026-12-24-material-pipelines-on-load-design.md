@@ -17,8 +17,9 @@ and the one `double_sided` flag that both stopped culling and lit the back.
 
 A material's pipelines are built when an asset that needs them has loaded.
 Showing a material, a skinned mesh or an effect later builds nothing, and a
-variant that no loaded material uses is never built. What is drawn does not
-change.
+variant that no loaded material asks for is never built. What this repository
+draws does not change; [Culling is per asset](#culling-is-per-asset) lists what
+can change for a custom type.
 
 ## What happens today
 
@@ -135,8 +136,12 @@ instance, where the depth passes read it. The glTF importer sets both
 `cull_mode` and `double_sided` from `doubleSided`, as Bevy's does, and `sides`
 overrides both.
 
-A custom type that says `cull_mode = "none"` now also casts shadows from both
-sides, where its shadow pass used to cull the back.
+This changes what a custom type draws in three cases, none of which a material
+in this repository draws. With `cull_mode = "none"` it also casts shadows from
+both sides, where the shadow maps and the prepass used to cull the back. With
+`"front"` they cull its front, where they used to cull the back. And a `Blend`
+asset of a `"none"` type is drawn as its back and then its front, where it was
+one draw.
 
 ### Building when a material loads
 
@@ -175,9 +180,14 @@ also builds a set, which today it doesn't.
 
 **The shared depth pipelines.** The single-sided shadow and prepass pipelines
 stay in `finish`: a mesh whose material is still loading already draws with
-them. The double-sided ones are built with the first double-sided material that
-draws with them, by the table above, whether or not a light casts shadows or a
-camera has ambient occlusion, so turning either on later builds nothing.
+them. The ones for another cull mode are built with the first material that has
+it, by the table above, whether or not a light casts shadows or a camera has
+ambient occlusion, so turning either on later builds nothing.
+
+A material doesn't say whether the meshes that use it cast shadows. So the world
+grid, which culls neither side and casts none, also builds that shadow and that
+prepass pipeline, two that it doesn't draw with. Any material that culls neither
+side shares them.
 
 **The grey fallback material** is prepared today in the first frame of every
 `App`, mesh or not. That would build the opaque pipeline everywhere, even in
@@ -201,8 +211,8 @@ prepare it when the first mesh without a material appears.
 | At startup | 45 | 25 |
 | Loading the first opaque material, one 4x camera | 0 | 1 |
 | Loading the first masked material | 0 | 3 |
-| Loading the first double-sided opaque material | 0 | 3 |
-| Loading the first double-sided blended material | 0 | 2 |
+| Loading the first opaque material that culls neither side | 0 | 3 |
+| Loading the first blended material that culls neither side | 0 | 2 |
 | First text shown | 1 | 0 |
 
 The "after" column is worked out from the design, not measured.

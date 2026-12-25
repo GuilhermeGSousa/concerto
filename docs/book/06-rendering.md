@@ -459,8 +459,8 @@ fn spawn_triangle(mut cmd: CommandQueue, assets: Res<AssetServer>) {
 `StandardMaterial` is a physically based material. `new` takes an optional base
 color texture and normal map; the `with_*` methods add a color factor,
 metallic-roughness, emissive and occlusion textures, an alpha mode, a UV
-scale and whether it is double-sided. Share one mesh or material handle between many entities by cloning the
-handle.
+scale, which side it culls and whether its back is lit. Share one mesh or
+material handle between many entities by cloning the handle.
 
 The alpha mode, from `concerto::render::assets::material::AlphaMode`, says what
 the base color's alpha does:
@@ -489,7 +489,7 @@ that:
 
 - `with_cull_mode(None)` draws both sides and casts a shadow whichever side the
   light is on. `Some(Face::Front)` draws the back only. The default is
-  `Some(Face::Back)`.
+  `Some(Face::Back)`. `Face` is `concerto::render::wgpu::Face`.
 - `with_double_sided(true)` lights the back with the normal turned to face it.
   It draws nothing more by itself.
 
@@ -549,8 +549,8 @@ first, measured to the centre of each mesh's `Aabb`, or to its position while
 it has none; a skinned mesh with no `Aabb` is measured from the world origin.
 They are culled like any
 other mesh, but two of them merge into one draw call only when they share a
-mesh and a material and come one after the other in that order. A double-sided
-one takes two draw calls. They
+mesh and a material and come one after the other in that order. One that culls
+neither side takes two draw calls. They
 receive shadows but cast none.
 
 ## The world grid and the sky
