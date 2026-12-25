@@ -671,7 +671,11 @@ done and Tasks 8 and 10 not started:
   and `mcp::send_input_hands_input…`. Their messages are those of #1209, word
   for word, so they are that issue and not this branch. Run without stopping
   at the first failing binary, the workspace passed 1,095 tests and failed
-  those three.
+  those three. Run again with no adapter visible, as on a CI runner
+  (`VK_DRIVER_FILES` naming a file that does not exist), all 1,098 passed:
+  the three fail only where an adapter is, and the GPU scenarios of
+  `concerto-render` and `concerto-lmm-gpu` print their `SKIPPED` line and
+  pass.
 - **No real GPU has run anything.** The first thing to do on one is
   `CONCERTO_REQUIRE_GPU=1 cargo test -p concerto-render palette_skinning` and
   `CONCERTO_REQUIRE_GPU=1 cargo test -p concerto-lmm-gpu`.
@@ -681,8 +685,14 @@ done and Tasks 8 and 10 not started:
   pipeline takes it at once.
 - **The owner's games** need `palette: false` in any `PhaseBindings { .. }`
   literal and `gpu_skinning` in any `RenderCapabilities { .. }` literal.
-- **#1235** is this work's issue. It is labelled `agent:local` and blocked
-  only by #1232, so once #1238 merges the local pipeline would start it
-  afresh unless a pull request from this branch claims it first.
+- **`master` is merged in** (`1a9646b`). #1238 was squashed onto `master`
+  as the very tree this branch started from, so the merge changed no file,
+  and a pull request from this branch holds this work alone.
+- **#1235** is this work's issue. It is labelled `agent`, `agent:local` and
+  `agent:spec`, and its body says `Blocked by #1232`. #1232 is still open
+  after #1238 merged, so nothing takes #1235 yet; once #1232 closes, the
+  local pipeline would start #1235 afresh, with questions and a spec of its
+  own, unless the owner takes `agent` off it or a pull request from this
+  branch closes it.
 - Filed from this work: #1251, the test budget script counting a worktree
   nested in the checkout.
