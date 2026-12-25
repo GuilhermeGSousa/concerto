@@ -18,7 +18,8 @@ use crate::skeleton::GpuSkeleton;
 ///
 /// Every `GpuSkeleton` carries one, and [`GpuSkeletonPlugin`](crate::GpuSkeletonPlugin) keeps it
 /// up to date, while editing too. It is written only when it differs, so a change of it is a
-/// change of what the character does. It is not saved with a scene.
+/// change of what the character does, and a value anything else writes is put right on the next
+/// `Update`. It is not saved with a scene.
 #[derive(Component, Reflect, Clone, Debug, Default, PartialEq, Eq)]
 #[reflect(Component, Default)]
 pub enum GpuSkeletonStatus {
@@ -236,7 +237,7 @@ pub(crate) fn validate_gpu_skeletons(
         materials: &materials,
     });
     for (entity, character, mut status, name) in characters.iter_mut() {
-        if !(reloaded || character.is_changed()) {
+        if !(reloaded || character.is_changed() || status.is_changed()) {
             continue;
         }
         let verdict = validation.status(&character);

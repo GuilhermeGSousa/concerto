@@ -1,4 +1,4 @@
-use concerto_ecs::{Res, ResMut, Resource};
+use concerto_ecs::{query::change_detection::DetectChanges, Res, ResMut, Resource};
 use concerto_render::{
     device::RenderDevice,
     queue::RenderQueue,
@@ -218,6 +218,9 @@ pub(crate) fn animate_gpu_skeletons(
     let (Some(pipelines), Some(palettes)) = (pipelines, palettes) else {
         return;
     };
+    if palettes.is_changed() {
+        crowds.unbind();
+    }
     for crowd in crowds.active_mut() {
         let Some(model) = models.get(&crowd.model()) else {
             continue;

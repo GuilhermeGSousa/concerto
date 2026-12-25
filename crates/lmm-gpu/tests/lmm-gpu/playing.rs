@@ -27,9 +27,15 @@ use concerto_motion_matching::{
 };
 use concerto_neural::NeuralPlugin;
 use concerto_render::{
-    assets::material::{AlphaMode, StandardMaterial},
+    assets::{
+        material::{AlphaMode, StandardMaterial},
+        texture::Texture,
+    },
     capabilities::RenderCapabilities,
-    components::render_entity::RenderEntity,
+    components::{
+        camera::{Camera, RenderCamera, RenderTarget},
+        render_entity::RenderEntity,
+    },
     draw_target::DrawTarget,
     gpu::Gpu,
     material_plugin::MaterialPlugin,
@@ -38,7 +44,7 @@ use concerto_render::{
     skin_palette::{PaletteSkinnedInstances, SkinPalettes},
 };
 use concerto_window::plugin::{Window, WindowPlugin};
-use glam::{Mat4, Quat, Vec3};
+use glam::{Mat4, Quat, Vec2, Vec3};
 
 use crate::fixture::{Assets, OnnxFiles};
 
@@ -52,7 +58,11 @@ const BLEND_HALFLIFE: f32 = 0.15;
 const BYSTANDERS: usize = 600;
 const CROWDED_AT: usize = 20;
 const LEFT_AT: usize = 30;
+const RECAST_AT: usize = 42;
 const NEAR: f32 = 1e-3;
+const FILM: u32 = 64;
+const FILMED_FROM: Vec3 = Vec3::new(3.8, 1.2, 3.0);
+const EDGE: f32 = 1.5;
 const HAS_PALETTES: &str = "an adapter that skins on the GPU has skin palettes";
 
 struct Course {
@@ -87,6 +97,7 @@ struct Cast {
     play_rate: f32,
     course: Option<Course>,
     enters: usize,
+    takes_over_a_bystander: bool,
     stops_at_restart: bool,
 }
 
@@ -99,6 +110,7 @@ impl Cast {
             play_rate: 1.0,
             course: None,
             enters: 0,
+            takes_over_a_bystander: false,
             stops_at_restart: false,
         }
     }
@@ -252,6 +264,117 @@ impl Scene {
             world.insert(PredictedTrajectory::default(), entity);
         }
         entity
+    }
+
+    fn recast(&mut self, character: Entity, cast: &Cast) -> Entity {
+        self.world()
+            .get_component_for_entity_mut::<GpuSkeleton>(character)
+            .unwrap()
+            .model = cast.model.clone();
+        character
+    }
+
+    fn film(&mut self, from: Vec3) -> Entity {
+        let target = AssetId::new();
+        let world = self.world();
+        world
+            .get_resource_mut::<AssetStore<Texture>>()
+            .unwrap()
+            .insert(target, Texture::render_target(FILM, FILM));
+        world.spawn((
+            Camera {
+                render_target: RenderTarget::Texture(AssetHandle::weak(target)),
+                ..Camera::default()
+            },
+            Transform::from_translation(from),
+        ))
+    }
+
+    fn filming(&self, camera: Entity) -> &RenderCamera {
+        let mirror = **self
+            .app
+            .main()
+            .world()
+            .get_component_for_entity::<RenderEntity>(camera)
+            .unwrap();
+        self.app
+            .render()
+            .world()
+            .get_component_for_entity::<RenderCamera>(mirror)
+            .expect("the camera films")
+    }
+
+    fn covered(&self, camera: Entity) -> Vec<Vec2> {
+        let target = self.filming(camera).render_target.as_ref();
+        let picture = self
+            .gpu
+            .read_texture(target.expect("the camera films into a texture").texture());
+        let clear = *picture.get_pixel(0, 0);
+        picture
+            .enumerate_pixels()
+            .filter(|(_, _, pixel)| **pixel != clear)
+            .map(|(x, y, _)| Vec2::new(x as f32 + 0.5, y as f32 + 0.5))
+            .collect()
+    }
+
+    fn on_film(&self, camera: Entity, place: Vec3) -> Vec2 {
+        let clip = self.filming(camera).camera_uniform.view_proj() * place.extend(1.0);
+        Vec2::new(clip.x / clip.w * 0.5 + 0.5, 0.5 - clip.y / clip.w * 0.5) * FILM as f32
+    }
+
+    fn skinned(&self, mesh: &AssetHandle<Mesh>, palette: &[Mat4]) -> Vec<Vec3> {
+        let meshes = self.app.get_resource::<AssetStore<Mesh>>().unwrap();
+        meshes
+            .get(mesh)
+            .unwrap()
+            .vertices
+            .iter()
+            .map(|vertex| {
+                let pose = vertex
+                    .bone_indices
+                    .iter()
+                    .zip(vertex.bone_weights)
+                    .filter(|(_, weight)| *weight > 0.0)
+                    .fold(Mat4::ZERO, |pose, (bone, weight)| {
+                        pose + palette[*bone as usize] * weight
+                    });
+                pose.transform_point3(Vec3::from(vertex.pos_coords))
+            })
+            .collect()
+    }
+
+    fn assert_filmed(
+        &self,
+        camera: Entity,
+        pair: &Pair,
+        mesh: &AssetHandle<Mesh>,
+        skeleton: &AssetHandle<Skeleton>,
+    ) {
+        let name = pair.cast.name;
+        let character = pair.character.expect("a filmed character has entered");
+        let palette = self.expected_palette(character, &pair.player, skeleton);
+        let corners: Vec<Vec2> = self
+            .skinned(mesh, &palette)
+            .into_iter()
+            .map(|corner| self.on_film(camera, corner))
+            .collect();
+        let least = corners.iter().copied().reduce(Vec2::min).unwrap() - EDGE;
+        let most = corners.iter().copied().reduce(Vec2::max).unwrap() + EDGE;
+        let middle = corners.iter().copied().sum::<Vec2>() / corners.len() as f32;
+        let covered = self.covered(camera);
+        assert!(
+            covered.iter().any(|pixel| pixel.distance(middle) < 1.0),
+            "{name} is drawn where its node's pose puts it, around {middle}, in the frame it \
+             starts: {} pixels are covered",
+            covered.len()
+        );
+        for pixel in &covered {
+            assert!(
+                pixel.cmpge(least).all() && pixel.cmple(most).all(),
+                "nothing is drawn away from {name}: the pixel at {pixel} is covered, outside \
+                 {least} to {most}"
+            );
+        }
     }
 
     fn steer(&mut self, pair: &Pair, frame: usize) {
@@ -435,6 +558,7 @@ fn gpu_skeletons_are_drawn_in_the_pose_a_learned_motion_matching_node_gives_wher
         opaque: assets.material(AlphaMode::Opaque),
         blended: assets.material(AlphaMode::Blend),
     };
+    let camera = scene.film(FILMED_FROM);
     scene.settle(&model);
     let start = scene.model(&model).unwrap().start.clone();
 
@@ -487,6 +611,12 @@ fn gpu_skeletons_are_drawn_in_the_pose_a_learned_motion_matching_node_gives_wher
             ..Cast::new("the second newcomer", &model)
                 .placed(Transform::from_translation(Vec3::new(-6.0, 1.0, 2.0)))
         },
+        Cast {
+            enters: RECAST_AT,
+            takes_over_a_bystander: true,
+            stops_at_restart: true,
+            ..Cast::new("the bystander given another model", &unsearchable)
+        },
     ];
     let mut pairs: Vec<Pair> = casts
         .into_iter()
@@ -529,7 +659,11 @@ fn gpu_skeletons_are_drawn_in_the_pose_a_learned_motion_matching_node_gives_wher
         }
         for pair in &mut pairs {
             if pair.cast.enters == frame {
-                pair.character = Some(scene.enter(&pair.cast, &wardrobe));
+                pair.character = Some(if pair.cast.takes_over_a_bystander {
+                    scene.recast(bystanders[2], &pair.cast)
+                } else {
+                    scene.enter(&pair.cast, &wardrobe)
+                });
                 scene.release(&pair.player);
             }
             scene.steer(pair, frame);
@@ -567,6 +701,7 @@ fn gpu_skeletons_are_drawn_in_the_pose_a_learned_motion_matching_node_gives_wher
                     > 0.1,
                 "the start pose turns the child, so the order of a palette's matrices shows"
             );
+            scene.assert_filmed(camera, &pairs[0], &wardrobe.mesh, &skeleton);
         }
         if frame == CROWDED_AT {
             assert!(
@@ -611,7 +746,7 @@ fn gpu_skeletons_are_drawn_in_the_pose_a_learned_motion_matching_node_gives_wher
         pairs
             .iter()
             .all(|pair| pair.stopped == pair.cast.stops_at_restart),
-        "the node whose Projector gives no number restarts at its first search"
+        "a node whose Projector gives no number restarts at its first search"
     );
     let fallback = scene
         .drawn(refused)

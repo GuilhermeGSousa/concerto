@@ -4,9 +4,9 @@
 mod fixture;
 mod playing;
 
-use std::{any::TypeId, mem::discriminant};
+use std::mem::discriminant;
 
-use concerto_ecs::{reflect::ReflectComponent, Entity};
+use concerto_ecs::Entity;
 use concerto_foundation::assets::{handle::AssetHandle, AssetId};
 use concerto_lmm::LearnedMotionModel;
 use concerto_lmm_gpu::{GpuSkeleton, GpuSkeletonStatus};
@@ -118,6 +118,7 @@ fn a_gpu_skeleton_waits_for_what_it_names_plays_what_fits_and_is_refused_what_it
         stage.update();
     }
 
+    let overridden = rows[rows.len() - 1].character;
     for row in rows {
         let status = stage.status(row.character);
         assert_eq!(
@@ -127,11 +128,11 @@ fn a_gpu_skeleton_waits_for_what_it_names_plays_what_fits_and_is_refused_what_it
             row.name
         );
     }
+    stage.set_status(overridden, GpuSkeletonStatus::Playing);
+    stage.update();
+    let status = stage.status(overridden);
     assert!(
-        stage
-            .types()
-            .get_type_data::<ReflectComponent>(TypeId::of::<GpuSkeletonStatus>())
-            .is_some(),
-        "the status is not a reflected component, so no inspector shows it"
+        matches!(status, GpuSkeletonStatus::Refused { .. }),
+        "a status written by hand is put right: {status:?}"
     );
 }

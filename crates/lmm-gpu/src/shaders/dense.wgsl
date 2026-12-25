@@ -1,5 +1,7 @@
 const RELU: u32 = 1u;
 const NO_SCALING: u32 = 0xffffffffu;
+const NEGATIVE_ZERO: u32 = 0x80000000u;
+const NEGATIVE_INFINITY: u32 = 0xff800000u;
 
 struct Layer {
     rows_at: u32,
@@ -56,7 +58,8 @@ fn dense(@builtin(global_invocation_id) id: vec3<u32>) {
         }
     }
     sum += net[layer.bias_at + output / 4u][output % 4u];
-    if layer.activation == RELU && sum < 0.0 {
+    let bits = bitcast<u32>(sum);
+    if layer.activation == RELU && bits > NEGATIVE_ZERO && bits <= NEGATIVE_INFINITY {
         sum = 0.0;
     }
     sink[at] = sum;

@@ -3,7 +3,7 @@ use concerto_app::{
     plugins::{AssetManagerPlugin, TimePlugin, TransformPlugin},
     App,
 };
-use concerto_ecs::{reflect::AppTypeRegistry, Entity};
+use concerto_ecs::Entity;
 use concerto_foundation::assets::{asset_server::AssetServer, handle::AssetHandle};
 use concerto_lmm::{LearnedMotionModel, ModelNetworks, Normalisation, StartState};
 use concerto_lmm_gpu::{GpuSkeleton, GpuSkeletonPlugin, GpuSkeletonStatus};
@@ -193,16 +193,21 @@ impl Stage {
         Assets::of(&self.app)
     }
 
-    pub fn types(&self) -> AppTypeRegistry {
-        self.app.get_resource::<AppTypeRegistry>().unwrap().clone()
-    }
-
     pub fn spawn(&mut self, character: GpuSkeleton) -> Entity {
         self.app.main_mut().world_mut().spawn(character)
     }
 
     pub fn update(&mut self) {
         self.app.update();
+    }
+
+    pub fn set_status(&mut self, character: Entity, status: GpuSkeletonStatus) {
+        *self
+            .app
+            .main_mut()
+            .world_mut()
+            .get_component_for_entity_mut::<GpuSkeletonStatus>(character)
+            .unwrap() = status;
     }
 
     pub fn status(&self, character: Entity) -> GpuSkeletonStatus {

@@ -190,11 +190,16 @@ That is how a character is drawn when:
   build. One warning names the adapter;
 - its model changed under the running `App`; see
   [What it does not do](#what-it-does-not-do). One warning names the model;
+- its model's networks take more bytes than the device binds in one buffer,
+  128 MiB with wgpu's default limits. One warning names the model and the
+  limit;
 - the GPU has no room for it; see [How many](#how-many). One warning says so.
 
 A character that comes back from the fallback starts again from its model's
-start. So does one whose `model` is changed. Changing its parts does not
-restart it.
+start. So does one whose `model` is changed, and its searches are timed again
+from that frame. Changing its parts does not restart it when the new mesh and
+material are already loaded; while one of them is not, the character waits,
+and it starts again once they are.
 
 The CPU node is never used as a fallback.
 
@@ -203,7 +208,9 @@ The CPU node is never used as a fallback.
 `GpuSkeleton` is placed, edited in the inspector and saved like any scene
 component. `model`, and each part's `mesh` and `material`, are picked with the
 asset pickers. Over MCP, `set_property`, `list_push` and `list_remove` reach
-every field, and `inspect` shows the status.
+every field, and `inspect` shows the status. The status shows in the
+inspector as any component does; a value written there, or over MCP, is put
+right on the next frame, since the plugin decides it.
 
 While editing, a character shows its model's start pose where it is placed
 and does not move: the status is kept and the compute passes run, but nothing

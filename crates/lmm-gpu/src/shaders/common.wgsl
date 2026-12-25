@@ -33,11 +33,11 @@ struct CharacterInput {
     blend_halflife: f32,
     same_state_tolerance: f32,
     flags: u32,
-    search: i32,
     palette: u32,
     padding0: u32,
     padding1: u32,
     padding2: u32,
+    padding3: u32,
 }
 
 struct Character {

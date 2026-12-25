@@ -36,6 +36,7 @@ pub(crate) struct GpuSkeletonInput {
     pub(crate) search: GpuSearch,
     pub(crate) query: Vec<f32>,
     schedule: Option<SearchSchedule>,
+    scheduled_for: Option<AssetId>,
 }
 
 impl GpuSkeletonInput {
@@ -53,6 +54,11 @@ impl GpuSkeletonInput {
         play_rate: f32,
         first: Option<&TrajectorySample>,
     ) -> bool {
+        let model = Some(character.model.id());
+        if self.scheduled_for != model {
+            self.scheduled_for = model;
+            self.schedule = None;
+        }
         let Some(schedule) = &mut self.schedule else {
             let mut schedule = SearchSchedule::new(character.search_period);
             schedule.restart();

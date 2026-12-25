@@ -19,7 +19,6 @@ use crate::{
 
 pub(crate) const ACTIVE: u32 = 1;
 pub(crate) const FRESH: u32 = 2;
-pub(crate) const NO_SEARCH: i32 = -1;
 
 const INITIAL_CAPACITY: u32 = 64;
 const VEC4_BYTES: u64 = 16;
@@ -35,9 +34,8 @@ pub(crate) struct CharacterInput {
     pub(crate) blend_halflife: f32,
     pub(crate) same_state_tolerance: f32,
     pub(crate) flags: u32,
-    pub(crate) search: i32,
     pub(crate) palette: u32,
-    pub(crate) padding: [u32; 3],
+    pub(crate) padding: [u32; 4],
 }
 
 const _: () = assert!(size_of::<CharacterInput>() == 112);
@@ -228,7 +226,6 @@ impl Buffers {
 }
 
 struct BindGroups {
-    palette_buffer: wgpu::Buffer,
     stepped: wgpu::BindGroup,
     projected: wgpu::BindGroup,
     dense: Vec<wgpu::BindGroup>,
@@ -346,8 +343,7 @@ impl Crowd {
         }
     }
 
-    fn search(&mut self, slot: u32, trajectory: Option<&[f32]>) -> i32 {
-        let index = self.searches.len() as i32;
+    fn search(&mut self, slot: u32, trajectory: Option<&[f32]>) {
         self.searches.push(Search {
             slot,
             has_trajectory: u32::from(trajectory.is_some()),
@@ -359,7 +355,6 @@ impl Crowd {
         for (lane, value) in self.queries[row..].iter_mut().zip(uploaded) {
             *lane = *value;
         }
-        index
     }
 
     fn upload(&self, queue: &wgpu::Queue) {
@@ -390,11 +385,7 @@ impl Crowd {
         model: &GpuModel,
         palette: &wgpu::Buffer,
     ) {
-        if self
-            .bind_groups
-            .as_ref()
-            .is_some_and(|bound| bound.palette_buffer == *palette)
-        {
+        if self.bind_groups.is_some() {
             return;
         }
         let buffers = &self.buffers;
@@ -416,7 +407,6 @@ impl Crowd {
             )
         };
         self.bind_groups = Some(BindGroups {
-            palette_buffer: palette.clone(),
             stepped: character(model.result(Role::Stepper)),
             projected: character(model.result(Role::Projector)),
             dense: model
@@ -526,6 +516,7 @@ pub(crate) struct GpuCrowds {
     crowds: Vec<Crowd>,
     by_model: HashMap<AssetId, usize>,
     changed: HashSet<AssetId>,
+    too_large: HashSet<AssetId>,
     unsupported: Option<String>,
     warned_full: bool,
 }
@@ -550,6 +541,14 @@ impl GpuCrowds {
         if self.changed.insert(model) {
             warn!(
                 "the learned motion model {model:?} changed after its GPU skeletons started, so they are drawn in their bind pose: restart the App to play it"
+            );
+        }
+    }
+
+    pub(crate) fn warn_too_large(&mut self, model: AssetId, bytes: u64, limit: u64) {
+        if self.too_large.insert(model) {
+            warn!(
+                "the networks of the learned motion model {model:?} take {bytes} bytes on the GPU, and this device binds at most {limit} in one buffer, so its GPU skeletons are drawn in their bind pose"
             );
         }
     }
@@ -611,10 +610,16 @@ impl GpuCrowds {
         }
     }
 
-    pub(crate) fn search(&mut self, crowd: usize, slot: u32, trajectory: Option<&[f32]>) -> i32 {
-        self.crowds
-            .get_mut(crowd)
-            .map_or(NO_SEARCH, |crowd| crowd.search(slot, trajectory))
+    pub(crate) fn search(&mut self, crowd: usize, slot: u32, trajectory: Option<&[f32]>) {
+        if let Some(crowd) = self.crowds.get_mut(crowd) {
+            crowd.search(slot, trajectory);
+        }
+    }
+
+    pub(crate) fn unbind(&mut self) {
+        for crowd in &mut self.crowds {
+            crowd.bind_groups = None;
+        }
     }
 
     pub(crate) fn upload(&self, queue: &wgpu::Queue) {

@@ -21,7 +21,7 @@ use concerto_render::{
 };
 
 use crate::{
-    crowd::{CharacterInput, GpuCharacter, GpuCrowds, Room, ACTIVE, FRESH, NO_SEARCH},
+    crowd::{CharacterInput, GpuCharacter, GpuCrowds, Room, ACTIVE, FRESH},
     input::{GpuSearch, GpuSkeletonInput},
     model::GpuModel,
     skeleton::GpuSkeleton,
@@ -29,6 +29,7 @@ use crate::{
 };
 
 const MAX_SUBSTEPS: u32 = 8;
+const MIN_HALFLIFE: f32 = 1.0e-5;
 
 struct Played<'a> {
     id: AssetId,
@@ -86,7 +87,7 @@ impl Shown<'_> {
         }));
     }
 
-    fn uploaded(&self, rate: f32, seated: &Seated, search: i32) -> CharacterInput {
+    fn uploaded(&self, rate: f32, seated: &Seated) -> CharacterInput {
         let played = self.input.dt * self.input.play_rate;
         let substeps = if played > 0.0 {
             ((played * rate).ceil() as u32).clamp(1, MAX_SUBSTEPS)
@@ -103,10 +104,9 @@ impl Shown<'_> {
                 0.0
             },
             play_rate: self.input.play_rate,
-            blend_halflife: self.character.blend_halflife,
+            blend_halflife: self.character.blend_halflife.max(MIN_HALFLIFE),
             same_state_tolerance: self.character.same_state_tolerance,
             flags: seated.flags,
-            search,
             palette: seated.palette,
             ..CharacterInput::zeroed()
         }
@@ -177,16 +177,15 @@ impl Seating<'_, '_, '_, '_, '_> {
         Some(seated)
     }
 
-    fn search(&mut self, shown: &Shown, seated: &Seated) -> i32 {
+    fn search(&mut self, shown: &Shown, seated: &Seated) {
         let trajectory = match shown.input.search {
             GpuSearch::Trajectory => Some(shown.input.query.as_slice()),
             GpuSearch::Current => None,
-            GpuSearch::None => return NO_SEARCH,
+            GpuSearch::None => return,
         };
-        if seated.flags & FRESH != 0 {
-            return NO_SEARCH;
+        if seated.flags & FRESH == 0 {
+            self.crowds.search(seated.crowd, seated.slot, trajectory);
         }
-        self.crowds.search(seated.crowd, seated.slot, trajectory)
     }
 
     fn show(
@@ -228,11 +227,11 @@ impl Seating<'_, '_, '_, '_, '_> {
             }
         };
         if let (Some(seated), Some(model)) = (seated, model) {
-            let search = self.search(shown, &seated);
+            self.search(shown, &seated);
             self.crowds.write(
                 seated.crowd,
                 seated.slot,
-                shown.uploaded(model.rate, &seated, search),
+                shown.uploaded(model.rate, &seated),
             );
         }
     }
