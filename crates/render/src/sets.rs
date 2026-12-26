@@ -1,6 +1,6 @@
 use concerto_ecs::SystemSet;
 
-/// The ordered phases of the render world: `Lights`, `Queue`, `Shadows`, `Prepass`, `Background`, `Draw`, `Transparent`, `PostProcess`, `Tonemap` and `Overlay` in
+/// The ordered phases of the render world: `Lights`, `Queue`, `Animate`, `Shadows`, `Prepass`, `Background`, `Draw`, `Transparent`, `PostProcess`, `Tonemap` and `Overlay` in
 /// [`Render`](concerto_app::schedule_groups::Render), `Present` in
 /// [`LateRender`](concerto_app::schedule_groups::LateRender).
 #[derive(SystemSet, Clone, PartialEq, Eq, Hash, Debug)]
@@ -9,6 +9,8 @@ pub enum RenderSet {
     Lights,
     /// Culling and binning mesh instances into each view's draws.
     Queue,
+    /// Recording compute passes whose results later passes read, such as bone palettes animated on the GPU.
+    Animate,
     /// Computing and rendering shadow maps.
     Shadows,
     /// Drawing what a scene pass reads before the scene is drawn, as ambient occlusion does from a depth prepass.
@@ -43,7 +45,7 @@ pub enum BackgroundSet {
 pub enum PrepassSet {
     /// Drawing the depth of opaque meshes for a pass that reads it.
     Depth,
-    /// Drawing masked materials into that depth and into the shadow maps, cut to their shape.
+    /// Drawing into that depth and into the shadow maps what the opaque pass left out: masked materials, cut to their shape, and palette-skinned instances.
     Cutout,
     /// Reading the finished depth, as ambient occlusion does.
     Read,

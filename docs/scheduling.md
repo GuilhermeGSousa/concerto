@@ -115,11 +115,14 @@ registration order:
 app.add_system(LateUpdate, app_widget.after(UiSet::Input).before(UiSet::Layout));
 ```
 
-The render crate exports `RenderSet { Lights, Queue, Shadows, Prepass, Background, Draw, Transparent, PostProcess, Tonemap, Overlay, Present }`
-the same way: `Lights`, `Queue`, `Shadows`, `Prepass`, `Background`, `Draw`, `Transparent`, `PostProcess`, `Tonemap` and `Overlay` are
+The render crate exports `RenderSet { Lights, Queue, Animate, Shadows, Prepass, Background, Draw, Transparent, PostProcess, Tonemap, Overlay, Present }`
+the same way: `Lights`, `Queue`, `Animate`, `Shadows`, `Prepass`, `Background`, `Draw`, `Transparent`, `PostProcess`, `Tonemap` and `Overlay` are
 ordered that way in `Render`, `Queue` culls and bins mesh instances into each
-view's draws, `Prepass` draws what a scene pass reads before the scene is drawn, as
-ambient occlusion does from a depth prepass, in the order of `PrepassSet { Depth, Cutout, Read }`: opaque depth, then masked materials cut to their shape in that depth and in the shadow maps, then the passes that read it, `Background` clears each camera's view target and draws what lies behind
+view's draws, `Animate` records compute passes whose results the later passes read, such as bone
+palettes animated on the GPU, and sits outside the chain, ordered after `Queue` and before `Shadows`,
+`Prepass` and `Background` by edges of its own, because it is empty unless a plugin adds a system to it,
+`Prepass` draws what a scene pass reads before the scene is drawn, as
+ambient occlusion does from a depth prepass, in the order of `PrepassSet { Depth, Cutout, Read }`: opaque depth, then masked materials cut to their shape and palette-skinned instances in that depth and in the shadow maps, then the passes that read it, `Background` clears each camera's view target and draws what lies behind
 the scene, such as the sky, `Transparent` draws blended surfaces over the scene back to front,
 `PostProcess` changes the finished HDR scene in the view target, as bloom does,
 with `PostProcessSet { DepthOfField, Bloom }` ordering the passes inside it that need an order,

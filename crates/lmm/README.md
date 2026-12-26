@@ -32,9 +32,10 @@ compile `tract`:
 concerto = { path = "../concerto", features = ["learned-motion-matching"] }
 ```
 
-With the feature, `concerto::lmm` is this crate,
-`DefaultPlugins` registers `NeuralPlugin` and `LearnedMotionMatchingPlugin`
-right after `MotionMatchingPlugin`, natively and on the web, and a native
+With the feature, `concerto::lmm` is this crate and `concerto::lmm_gpu` is
+`concerto-lmm-gpu`, `DefaultPlugins` registers `NeuralPlugin`,
+`LearnedMotionMatchingPlugin` and `GpuSkeletonPlugin` right after
+`MotionMatchingPlugin`, natively and on the web, and a native
 `concerto::run` binary takes two more flags beside `--cook`. Each builds the
 recipe's `App` with no window, as the cook does, with the project's
 `content/` and `derived-cache/`, does its work and exits:
@@ -122,6 +123,10 @@ graph by hand where a `MotionMatchingNode` would: it reads the same
 `MotionMatchingTrajectory` from the blackboard and gives a pose and root
 motion. It loads the model, its networks and its skeleton, and never the
 database or its clips.
+
+Each node runs its networks on the CPU, which suits a few characters. For a
+crowd, a `GpuSkeleton` of [`concerto-lmm-gpu`](../lmm-gpu/README.md) plays the
+same model in compute shaders, with no graph and no bone entities.
 
 In the editor, add it to an `AnimationGraph` in the graph tab and set its
 `model`, or over MCP with `graph_add_node` and `set_property`. The model names

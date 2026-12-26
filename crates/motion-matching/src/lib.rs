@@ -25,14 +25,15 @@ pub mod query;
 pub mod schedule;
 /// Searching a database for the frame nearest a query.
 pub mod search;
-/// The character simulation and the motion it is asked for.
+/// The character simulations, the motion they are asked for and the trajectory they predict.
 pub mod simulation;
 /// The hash of what a bake reads, which says whether a bake is stale, and the channel weights it
 /// leaves out.
 pub mod staleness;
 /// The per-player state of the motion matching node.
 pub mod state;
-/// The systems that drive the capsule, publish its trajectory and place the character.
+/// The systems that drive the capsule, publish its trajectory, place the character and move a
+/// character that has no capsule.
 pub mod systems;
 #[cfg(test)]
 mod test_support;
@@ -58,5 +59,7 @@ pub use node::{MatchMode, MotionMatchingNode, MotionMatchingTrajectory};
 pub use plugin::MotionMatchingPlugin;
 pub use query::{FeatureQuery, PoseQuery, PoseSample};
 pub use schedule::{SearchSchedule, SearchSettings};
-pub use simulation::{CharacterSimulation, DesiredMotion, TrajectorySample};
+pub use simulation::{
+    CharacterSimulation, DesiredMotion, KinematicSimulation, PredictedTrajectory, TrajectorySample,
+};
 pub use state::{DrawnMatch, LastQuery, MotionMatchingState};

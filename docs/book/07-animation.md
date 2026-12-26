@@ -861,6 +861,115 @@ The
 [learned motion matching README](../../crates/lmm/README.md)
 covers the model, the node's update, training and the report it prints.
 
+## GPU skeletons
+
+A `GpuSkeleton`, in `concerto::lmm_gpu`, plays a `LearnedMotionModel` for a
+crowd. It is a component and not a graph node: the character is one entity,
+with no `AnimationPlayer`, no graph and no bone entities, and its networks run
+in compute shaders, for every character of the model at once. It plays the
+model as a `LearnedMotionMatchingNode` does, with the same searches, jumps and
+blend. Reach for it when there are many characters and nothing on the CPU
+needs to know where their bones are.
+
+```rust
+use concerto::lmm_gpu::GpuSkeleton;
+use concerto::motion_matching::{DesiredMotion, KinematicSimulation};
+
+let mut simulation = KinematicSimulation::new();
+simulation.restart(Vec3::ZERO, facing);
+
+cmd.spawn((
+    GpuSkeleton::new(model).with_part(body, skin),
+    simulation,
+    DesiredMotion {
+        velocity: facing * Vec3::new(0.0, 0.0, 1.4),
+        rotation: facing,
+    },
+    Transform::from_translation(position),
+));
+```
+
+- **Parts:** `with_part(mesh, material)` adds a skinned mesh and the
+  `StandardMaterial` it is drawn with. The mesh is skinned to the model's
+  skeleton, bone for bone, and the material is opaque. The entity carries no
+  `MeshComponent` and no `MaterialComponent`. Parts that share a mesh and a
+  material are one draw call for each camera, however many characters wear
+  them, and none is culled.
+- **Fields:** those after `parts` are the node's and mean the same, each with
+  a `with_<field>`. There is no `play_rate_param`, since there is no
+  blackboard: the game sets `play_rate` on the component.
+- **Nothing is read back:** the pose is written on the GPU and stays there. No
+  system can read a bone, nothing can be parented to one, and the character
+  gives no root motion and no clip event. It does not blend with other
+  animation. A character whose bones the game needs plays its model on the
+  node.
+- **The feature:** the crate comes with the same `learned-motion-matching`
+  feature as the node, and `DefaultPlugins` then registers its
+  `GpuSkeletonPlugin`.
+- **In the editor:** `GpuSkeleton` is a scene component, so it is placed and
+  saved with a scene like any other.
+
+### What moves it
+
+A GPU skeleton is drawn where its entity stands, and its model's root motion
+is not used: the game moves the entity.
+
+- A `KinematicSimulation`, in `concerto::motion_matching`, moves it with
+  springs and no physics body. Each `Update` the springs follow the entity's
+  `DesiredMotion`, a world velocity and a facing, and the simulation moves and
+  turns the `Transform` and writes the path it predicts to the entity's
+  `PredictedTrajectory`.
+- A search reads `PredictedTrajectory` where the node reads the trajectory on
+  the blackboard. A game that moves its characters itself leaves the
+  simulation out, puts a `PredictedTrajectory` on the entity and writes it in
+  `Update`. With none on the entity, a search uses the character's own
+  features as its query, and nothing steers the motion.
+- A system that writes `DesiredMotion` is ordered
+  `.before(move_kinematic_characters)`, from
+  `concerto::motion_matching::systems`, so the character follows it in the
+  same frame.
+- A new simulation faces `Quat::IDENTITY` whatever its `Transform` holds, which
+  is why the example calls `restart`. Its `sample_dt` and `sample_count` must
+  be the model's `trajectory` settings, and the defaults of both are the same.
+
+[Kinematic characters](../../crates/motion-matching/README.md#kinematic-characters)
+has the simulation's fields and what it does each frame.
+
+### The status
+
+Every `GpuSkeleton` comes with a `GpuSkeletonStatus`. The plugin keeps it up
+to date, while editing too, and writes it only when it differs:
+
+| Status | When |
+|---|---|
+| `Waiting` | `model` is unset, or the model, one of its networks, its skeleton, or the mesh or the material of a part is not loaded |
+| `Playing` | everything the character names is loaded and fits together |
+| `Refused { reason }` | everything is loaded and the character cannot be played |
+
+A character is refused when a network of its model is not the chain of dense
+layers the training writes, when the networks do not fit the model or its
+skeleton, when a part's mesh weights a vertex to a bone the skeleton does not
+have, or when a part's material is blended or alpha-masked. Each refusal logs
+one warning that names the character and the reason.
+
+### The fallback
+
+A character that waits or is refused is still drawn: each part at the entity's
+`Transform`, in its mesh's bind pose. So is every GPU skeleton on an adapter
+without compute shaders or without storage buffers in vertex shaders, where
+`RenderCapabilities::gpu_skinning` is `false`. WebGL2 has neither, so a web
+build loads a scene that holds GPU skeletons and draws them standing in their
+bind pose, and one warning names the adapter. The node is never played in a
+GPU skeleton's place.
+[Characters skinned on the GPU](06-rendering.md#characters-skinned-on-the-gpu)
+describes both ways of drawing, and how to see the fallback on a machine that
+has GPU skinning.
+
+The [GPU skeleton README](../../crates/lmm-gpu/README.md) covers every field,
+what one frame does, the searches, how many characters fit, editing, what a
+GPU skeleton does not do, and a crowd spawned over the frames of one search
+period.
+
 ## Parameters
 
 Parameters are how the game steers a graph. They are set on the

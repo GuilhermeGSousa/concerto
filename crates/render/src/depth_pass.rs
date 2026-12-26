@@ -97,6 +97,7 @@ pub(crate) struct DepthPassPipeline<'a> {
     pub(crate) kind: DepthPassKind,
     pub(crate) layout: &'a wgpu::PipelineLayout,
     pub(crate) vertex: &'a wgpu::ShaderModule,
+    pub(crate) instances: wgpu::VertexBufferLayout<'static>,
     pub(crate) fragment: Option<&'a wgpu::ShaderModule>,
     pub(crate) cull_mode: Option<wgpu::Face>,
 }
@@ -113,10 +114,7 @@ impl DepthPassPipeline<'_> {
             vertex: wgpu::VertexState {
                 module: self.vertex,
                 entry_point: Some("vs_main"),
-                buffers: &[
-                    Some(Vertex::describe()),
-                    Some(GlobalTransformRaw::describe()),
-                ],
+                buffers: &[Some(Vertex::describe()), Some(self.instances.clone())],
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
             },
             fragment: self.fragment.map(|module| wgpu::FragmentState {
@@ -140,11 +138,11 @@ impl DepthPassPipeline<'_> {
 pub(crate) fn depth_pass_vertex_module(
     device: &wgpu::Device,
     capabilities: &RenderCapabilities,
-    cutout: bool,
+    def: Option<&str>,
 ) -> wgpu::ShaderModule {
     let mut defs = capabilities.shader_defs();
-    if cutout {
-        defs.define(CUTOUT_DEF);
+    if let Some(def) = def {
+        defs.define(def);
     }
     create_shader_module(device, "Depth Pass VS", DEPTH_PASS_SHADER, &defs)
 }
@@ -193,7 +191,7 @@ impl<M: Material> CutoutPipelines<M> {
         let mut defs = capabilities.shader_defs();
         M::shader_defs(&mut defs);
         let fragment = create_shader_module(device, "Cutout FS", source, &defs);
-        let vertex = depth_pass_vertex_module(device, capabilities, true);
+        let vertex = depth_pass_vertex_module(device, capabilities, Some(CUTOUT_DEF));
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("Cutout Pipeline Layout"),
             bind_group_layouts: &[
@@ -209,6 +207,7 @@ impl<M: Material> CutoutPipelines<M> {
                 kind,
                 layout: &layout,
                 vertex: &vertex,
+                instances: GlobalTransformRaw::describe(),
                 fragment: Some(&fragment),
                 cull_mode: M::cull_mode(),
             }

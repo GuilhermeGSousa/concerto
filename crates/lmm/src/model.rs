@@ -61,7 +61,11 @@ pub struct Normalisation {
 }
 
 impl Normalisation {
-    pub(crate) fn normalised(&self, index: usize, raw: f32) -> f32 {
+    /// The normalised value of `raw`, the raw value of the feature dimension `index`.
+    ///
+    /// It is 0 for a dimension whose divisor is not finite, and for one the normalisation does
+    /// not hold.
+    pub fn normalised(&self, index: usize, raw: f32) -> f32 {
         match (self.offset.get(index), self.divisors.get(index)) {
             (Some(offset), Some(divisor)) if divisor.is_finite() => (raw - offset) / divisor,
             _ => 0.0,
@@ -139,7 +143,26 @@ impl LearnedMotionModel {
         })
     }
 
-    pub(crate) fn live_channels(&self) -> Result<Vec<&dyn FeatureChannel>, BakeError> {
+    /// The number of bones the Decompressor writes, once the model's three networks are loaded.
+    ///
+    /// It is `None` while one of the three is not in `networks`. The count is `B` where the
+    /// Decompressor gives `15 B + 6` values; a skeleton the model plays on has as many bones.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error naming the network when one does not take or give the widths that
+    /// [`ModelNetworks`] lists for the model's features and latent, or when the Decompressor's
+    /// output is not `15 B + 6` values for a whole number of bones.
+    pub fn bone_count(&self, networks: &AssetStore<Network>) -> Option<anyhow::Result<usize>> {
+        Some(self.networks(networks)?.check(self))
+    }
+
+    /// The live channels, in the order their values are stored.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BakeError::UnloadedChannel`] for the first channel not yet loaded.
+    pub fn live_channels(&self) -> Result<Vec<&dyn FeatureChannel>, BakeError> {
         self.channels
             .iter()
             .map(FeatureChannelData::channel)

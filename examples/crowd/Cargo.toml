@@ -1,0 +1,24 @@
+[package]
+name = "crowd"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description.workspace = true
+repository.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow = "1.0.97"
+concerto = { path = "../.." }
+concerto-lmm.workspace = true
+concerto-lmm-gpu.workspace = true
+concerto-motion-matching.workspace = true
+concerto-neural.workspace = true
+env_logger = "0.11.8"
+glam.workspace = true
+serde = { version = "1", features = ["derive"] }
+toml = "1"
+uuid = "1.18.1"
+
+[lints]
+workspace = true

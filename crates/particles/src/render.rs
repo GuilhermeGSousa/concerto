@@ -316,6 +316,7 @@ pub(crate) fn queue_particles(
                     camera: true,
                     lighting: true,
                     skeleton: None,
+                    palette: false,
                 },
                 mesh: PhaseMesh {
                     vertices: draw.corners.clone(),

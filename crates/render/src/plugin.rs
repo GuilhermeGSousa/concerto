@@ -38,6 +38,10 @@ use crate::{
     },
     resources::RenderContext,
     sets::{BackgroundSet, PostProcessSet, PrepassSet, RenderSet},
+    skin_palette::{
+        bin_palette_skinned_instances, render_palette_skinned_depth, PaletteSkinnedBins,
+        PaletteSkinnedDepthPipelines, SkinPaletteLayout, SkinPalettes,
+    },
     sky_light::SkyRadianceMap,
     systems::{
         render::{finish_render, present_window},
@@ -88,6 +92,10 @@ fn render_main(world: &mut World) {
 /// Sets up the render world's schedules, extraction and presentation.
 ///
 /// Builds on the [`Gpu`] and the [`DrawTarget`] its host inserted before the recipe ran.
+///
+/// The renderer is built for the [`RenderCapabilities`] of the `Gpu`'s adapter, unless the render
+/// world already holds a `RenderCapabilities` when the plugin finishes: that one is kept, and
+/// everything is built for it. A host or a test inserts one to turn a capability off.
 ///
 /// # Panics
 ///
@@ -174,6 +182,14 @@ impl Plugin for RenderPlugin {
                 .before(RenderSet::Background),
         )
         .configure_render_sets(Render, RenderSet::Background.after(RenderSet::Queue))
+        .configure_render_sets(
+            Render,
+            RenderSet::Animate
+                .after(RenderSet::Queue)
+                .before(RenderSet::Shadows)
+                .before(RenderSet::Prepass)
+                .before(RenderSet::Background),
+        )
         .configure_render_sets(Render, PrepassSet::Depth.before(PrepassSet::Cutout))
         .configure_render_sets(Render, PrepassSet::Cutout.before(PrepassSet::Read))
         .configure_render_sets(
@@ -218,6 +234,19 @@ impl Plugin for RenderPlugin {
         .add_render_system(
             Render,
             render_transparent_phase.in_set(RenderSet::Transparent),
+        )
+        .add_render_system(
+            Render,
+            bin_palette_skinned_instances
+                .in_set(RenderSet::Queue)
+                .after(clear_draw_stats),
+        )
+        .add_render_system(
+            Render,
+            render_palette_skinned_depth
+                .in_set(RenderSet::Prepass)
+                .in_set(PrepassSet::Cutout)
+                .after(bin_palette_skinned_instances),
         )
         .add_render_system(Render, assign_fallback_material.before(clear_draw_stats))
         .add_render_system(
@@ -300,7 +329,11 @@ impl Plugin for RenderPlugin {
 
         let skeleton_layout = SkeletonLayout::new(&device);
 
-        let capabilities = RenderCapabilities::from_adapter(&adapter);
+        let capabilities = app
+            .render()
+            .get_resource::<RenderCapabilities>()
+            .copied()
+            .unwrap_or_else(|| RenderCapabilities::from_adapter(&adapter));
         let tonemapping =
             TonemappingPipeline::new(&device, &capabilities, &camera_layouts, config.format);
 
@@ -325,6 +358,23 @@ impl Plugin for RenderPlugin {
         let batched_instance_buffers = BatchedInstanceBuffers {
             current_input_buffer: InstanceInputUniformBuffer::new(),
         };
+        let palette_skinned_bins = PaletteSkinnedBins::new(&device);
+        let skin_palette_layout = capabilities
+            .gpu_skinning
+            .then(|| SkinPaletteLayout::new(&device));
+        let palette_skinned_depth_pipelines = PaletteSkinnedDepthPipelines::new(
+            &device,
+            &capabilities,
+            &depth_pass_layout,
+            &skeleton_layout,
+            skin_palette_layout.as_ref(),
+        );
+        if let Some(skin_palette_layout) = skin_palette_layout {
+            let skin_palettes = SkinPalettes::new(&device, &skin_palette_layout);
+            app.render_mut()
+                .insert_resource(skin_palette_layout)
+                .insert_resource(skin_palettes);
+        }
 
         app.render_mut()
             .insert_resource(DummyRenderTexture::new(&device))
@@ -358,6 +408,8 @@ impl Plugin for RenderPlugin {
             .insert_resource(render_lighting)
             .insert_resource(skin_uniforms)
             .insert_resource(batched_instance_buffers)
+            .insert_resource(palette_skinned_bins)
+            .insert_resource(palette_skinned_depth_pipelines)
             .insert_resource(RenderDrawStats::default())
             .insert_resource(ViewPhases::default())
             .insert_resource(RenderMeshInstances::default());

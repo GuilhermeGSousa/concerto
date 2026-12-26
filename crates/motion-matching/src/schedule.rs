@@ -67,11 +67,21 @@ impl SearchSchedule {
         self.forced_search_timer -= dt;
     }
 
-    /// Whether the search timer has run out, restarting it at `search_period` when it has.
+    /// Whether the search timer has run out, restarting it when it has.
+    ///
+    /// The timer restarts one `search_period` after the moment it ran out, not after this call,
+    /// so a search that runs late does not delay the ones after it, and two schedules that run
+    /// out during one long frame are due apart again afterwards. A frame that spans several
+    /// periods is one search: the timer restarts within the period that frame ends in.
     pub fn timer_due(&mut self, settings: &SearchSettings) -> bool {
         let due = self.search_timer <= 0.0;
         if due {
-            self.search_timer = settings.search_period;
+            let late = -self.search_timer;
+            self.search_timer = if settings.search_period > 0.0 {
+                settings.search_period - late % settings.search_period
+            } else {
+                settings.search_period
+            };
         }
         due
     }
@@ -106,5 +116,55 @@ impl SearchSchedule {
         self.desired_velocity = first.velocity;
         self.desired_rotation = first.rotation;
         fired
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SearchSchedule, SearchSettings};
+
+    fn frames_until_due(schedule: &mut SearchSchedule, settings: &SearchSettings, dt: f32) -> u32 {
+        let mut frames = 1;
+        schedule.tick(dt);
+        while !schedule.timer_due(settings) {
+            schedule.tick(dt);
+            frames += 1;
+        }
+        frames
+    }
+
+    #[test]
+    fn a_search_that_runs_late_does_not_delay_the_ones_after_it() {
+        let settings = SearchSettings {
+            search_period: 0.1,
+            velocity_change_threshold: f32::INFINITY,
+            rotation_change_threshold: f32::INFINITY,
+        };
+        let mut ahead = SearchSchedule::new(settings.search_period);
+        let mut behind = SearchSchedule::new(settings.search_period);
+        ahead.tick(0.03);
+
+        ahead.tick(0.11);
+        behind.tick(0.11);
+        assert!(ahead.timer_due(&settings) && behind.timer_due(&settings));
+        assert_eq!(
+            frames_until_due(&mut ahead, &settings, 0.008),
+            8,
+            "a search 40 ms late is due again 60 ms later"
+        );
+        assert_eq!(
+            frames_until_due(&mut behind, &settings, 0.008),
+            12,
+            "so two that fell due on one long frame search apart again"
+        );
+
+        let mut stalled = SearchSchedule::new(settings.search_period);
+        stalled.tick(0.37);
+        assert!(stalled.timer_due(&settings));
+        stalled.tick(0.008);
+        assert!(
+            !stalled.timer_due(&settings),
+            "a frame of several periods is one search, not one for each period it spans"
+        );
     }
 }

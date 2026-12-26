@@ -11,6 +11,7 @@ publish = false
 run = [
     "dep:criterion",
     "dep:concerto",
+    "concerto/learned-motion-matching",
     "dep:concerto-animation",
     "dep:concerto-app",
     "dep:concerto-color",
@@ -101,6 +102,11 @@ required-features = ["run"]
 
 [[bench]]
 name = "schedule_run"
+harness = false
+required-features = ["run"]
+
+[[bench]]
+name = "gpu_crowd"
 harness = false
 required-features = ["run"]
 

@@ -6,7 +6,7 @@ work in progress; `concerto` 0.1.0 is on crates.io and predates the hosting
 work.
 
 The workspace is `crates/*` (the engine crates, all named `concerto-<dir>`)
-plus `examples/ui-showcase`. The root crate re-exports the engine and defines
+plus `examples/*`. The root crate re-exports the engine and defines
 `DefaultPlugins`.
 
 ## Workspace
@@ -44,6 +44,7 @@ running that game from its directory.
 | [docs/shipping-the-editor.md](docs/shipping-the-editor.md) | Giving a game's editor to an artist, or changing the release workflows or the launcher |
 | [crates/editor/README.md](crates/editor/README.md) | Anything in the editor |
 | [crates/lmm/README.md](crates/lmm/README.md) | Anything in learned motion matching: the model, the node, training |
+| [crates/lmm-gpu/README.md](crates/lmm-gpu/README.md) | Anything in GPU skeletons: the component and its status, the compute passes, the fallback |
 | [docs/agent-pipeline.md](docs/agent-pipeline.md) | Working on an issue labelled `agent`, or a PR from a `claude/issue-<n>` branch |
 
 Skills in [.agents/skills/](.agents/skills/) cover visual verification, driving
@@ -66,13 +67,17 @@ reviewer. Both are linked into `.claude/`.
 - `cargo-deny` for the done gate: `cargo install cargo-deny --locked`.
 - Python 3 with the packages of
   `crates/lmm/training/requirements.txt`, for
-  `cargo concerto train` only: `pip install -r` that file.
+  `cargo concerto train` and the `crowd` example's `--train` only:
+  `pip install -r` that file.
 
 ## Commands
 
 ```sh
 cargo build --workspace
 cargo run -p ui-showcase
+cargo run -p crowd --release [-- --characters <n>]
+cargo run -p crowd --release -- --capture <dir> [--characters <n>] [--frames <k>] [--every <e>] [--size <w>x<h>]
+cargo run -p crowd --release -- --train <work dir> [--iterations <n>] [--python <exe>]
 cargo run -p concerto-editor --example custom_property
 cargo install --path crates/project
 cargo concerto new|editor <dir> [--engine <path>]
@@ -83,10 +88,15 @@ cargo concerto train <settings.toml> [--release] [--python <exe>]
 cargo concerto build ../tech-demo --cook --release --target wasm32-unknown-unknown --public-url ./ --dist <dir>
 ```
 
-The engine's only example is `ui-showcase`. A game may have an `editor/`
-crate, named `<game>-editor`, that runs the editor over the game's library; an
-editor exists only for a game that has one. The `custom_property` example in
-the commands above runs the editor without a game.
+The engine has four examples, each with a `README.md`: `ui-showcase`, every UI
+element on one screen; `crowd`, a crowd of GPU skeletons whose character,
+motion and learned model are all made in code, with a mode that draws it to
+pictures without a window and one that trains its model again; and
+`ragdoll-test` and `ragdoll-behaviours`, for looking at physics ragdolls. A
+game may have an `editor/` crate, named `<game>-editor`, that runs the editor
+over the game's library; an editor exists only for a game that has one. The
+`custom_property` example in the commands above runs the editor without a
+game.
 
 ## Done gate
 
@@ -201,7 +211,7 @@ top of each target root (`lib.rs`, `main.rs`, `build.rs`, `src/bin/*`,
 `benches/*`, `examples/*`, `tests/*`) and of a public module. The workspace
 lints enforce it: `missing_docs` for the items and roots, and clippy's
 `missing_errors_doc`, `missing_panics_doc` and `missing_safety_doc` for the
-sections below. `concerto-jolt-ffi`, `concerto-benches` and the three
+sections below. `concerto-jolt-ffi`, `concerto-benches` and the four
 examples are exempt from `missing_docs` and opt out with
 `#![allow(missing_docs, reason = "...")]` at each of their target roots; the
 other lints still apply to them. Write the docs to the Rust API guidelines and
@@ -399,7 +409,9 @@ editor's MCP tools.
   `content/` somewhere disposable first. The one exception is a session
   following the `level-authoring` skill, whose output is meant to be
   committed: it works in the game's repository on a branch and writes only the
-  paths that skill lists.
+  paths that skill lists. The `crowd` example's `--train` is not such a flow:
+  it builds its project in the work directory it is given, and the one thing
+  it writes in the repository is `examples/crowd/model/`, which is committed.
 
 ## Git
 

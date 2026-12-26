@@ -76,10 +76,14 @@ and animation, an engine-native UI, and an editor built on that same UI.
 
 ```sh
 cargo run -p ui-showcase
+cargo run -p crowd --release -- --characters 5000
 ```
 
-`ui-showcase` shows every UI element on one screen. The first build compiles
-Jolt and takes a while.
+`ui-showcase` shows every UI element on one screen. `crowd` shows a crowd of
+characters animated and skinned on the GPU, with the count and the frame time
+on screen; [its README](examples/crowd/README.md) says what is on screen and
+how its character, motion and model are made. The first build compiles Jolt
+and takes a while.
 
 ### The games
 
@@ -140,7 +144,7 @@ it is added to the engine's workspace.
 
 ```
 crates/      the engine, one crate per directory, each named concerto-<dir>
-examples/    ui-showcase
+examples/    ui-showcase, crowd, ragdoll-test, ragdoll-behaviours
 src/         the `concerto` crate: re-exports, DefaultPlugins and concerto::run
 docs/        user documentation and the book
 ```

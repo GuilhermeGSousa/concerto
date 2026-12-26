@@ -170,10 +170,19 @@ fix the entry in the same commit as the change that made it false.
   that texture must not bind the camera group. Anything else that builds a
   camera bind group goes through `rebind`, or the occlusion is lost.
 - **`Prepass` and `PostProcess` are ordered by their own edges, not in the
-  `RenderSet` chain.** Each is empty without its plugin, and a chained set with
-  no systems breaks the chain around it (#867). `Shadows` is empty without
+  `RenderSet` chain.** `PostProcess` is empty without its plugins, and a chained
+  set with no systems breaks the chain around it (#867). `Prepass` holds only
+  the palette-skinned depth pass without the ambient occlusion plugin or a
+  material with a cutout shader. `Shadows` is empty without
   `ShadowPipelinePlugin` or a material with a cutout shader, so `Background`
   is also ordered after `Queue` by an edge of its own.
+- **`RenderSet::Animate` sits outside the `RenderSet` chain, and is empty unless
+  a plugin adds to it.** Its own edges put it after `Queue` and before
+  `Shadows`, `Prepass` and `Background`, so a game with nothing in it keeps the
+  chain's order (#867). A pass recorded in it writes what the same frame draws,
+  because every system records into the frame's one encoder. A
+  `queue.write_buffer` lands before every pass of the frame, whichever set it
+  is called from.
 - **A light no camera sees is not sent to the GPU.** A point or spot light is
   culled by the sphere of its `range` against every camera's frustum. A
   `range` of 0 is unbounded, so that light is never culled and always takes one of the 128 light slots and, when
@@ -208,6 +217,16 @@ fix the entry in the same commit as the change that made it false.
   nor culled.** The bone palette carries the world transform, and the shader
   applies it to the position. Giving a skinned mesh entity a real world
   transform as well transforms it twice.
+- **A palette-skinned part draws at its palette, not at a transform.**
+  `PaletteSkinnedInstances::transform` places a part only while the character
+  has no palette, or on an adapter without `gpu_skinning`; a palette's matrices
+  carry the world transform, as a skeleton's do. Until its owner writes it, a
+  range holds what was last written there: zeros when it is new, which draw
+  nothing. A part has no `RenderLayers` and no `Aabb`: it is on layer 0 and is
+  never culled, so every camera that draws layer 0 draws it and every shadow
+  map takes its casters. Those are drawn into each `DepthPassView` in
+  `PrepassSet::Cutout`, as cutouts are, not by `render_shadow_maps`. Only a
+  material type whose `supports_palette_skinning()` is true draws parts.
 - **A mesh whose shader ignores its vertices or its model matrix needs
   `NoFrustumCulling`.** Culling judges a mesh by its `Aabb` under its
   `GlobalTransform`, so such a mesh disappears whenever that box is out of

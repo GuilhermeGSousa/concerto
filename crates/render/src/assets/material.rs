@@ -130,6 +130,7 @@ impl From<&AlphaMode> for AlphaMode {
     alpha_to_coverage = true,
     lighting = true,
     skeleton = true,
+    palette_skinning = true,
 )]
 pub struct StandardMaterial {
     #[texture(0)]
@@ -526,6 +527,9 @@ impl Default for MaterialUniform {
 /// | `@group(2)` | lighting uniform *and* both shadow-map arrays (present when `needs_lighting()` is `true`) |
 /// | `@group(3)` | skeleton/bone uniform (present when `needs_skeleton()` is `true`)|
 ///
+/// A material whose [`supports_palette_skinning`](Material::supports_palette_skinning) is `true`
+/// gets a second opaque pipeline, in which `@group(3)` is the storage buffer of bone palettes.
+///
 /// Lighting and shadow sampling share one bind group rather than being split
 /// across several — wgpu only guarantees 4 bind groups (`max_bind_groups`),
 /// and splitting them would push a material needing lighting+skeleton+shadows
@@ -571,6 +575,31 @@ pub trait Material: AsBindGroup + LoadableAsset + Send + Sync + 'static {
     ///
     /// Defaults to `false`.  Enable only for skinned-mesh materials.
     fn needs_skeleton() -> bool
+    where
+        Self: Sized,
+    {
+        false
+    }
+
+    /// Whether [`MaterialPlugin`](crate::material_plugin::MaterialPlugin) also draws the parts of
+    /// [`PaletteSkinnedInstances`](crate::skin_palette::PaletteSkinnedInstances) that name an
+    /// asset of this material.
+    ///
+    /// A material that returns `true` uses the standard vertex inputs and takes the camera and
+    /// lighting groups, so that the bones sit at `@group(3)`. A part without a palette is drawn
+    /// by the material's ordinary opaque pipeline, as any other instance.
+    ///
+    /// Where the adapter has
+    /// [`gpu_skinning`](crate::capabilities::RenderCapabilities::gpu_skinning), the material's
+    /// shaders are also compiled with [`PALETTE_SKINNED`](crate::shader::PALETTE_SKINNED)
+    /// defined, into the pipeline that draws the parts that have a palette. Under that def the
+    /// vertex shader takes one `u32` per instance at location 7, the first matrix of the
+    /// instance's palette, in place of the model matrix, and reads the bones from
+    /// `var<storage, read> palette: array<mat4x4<f32>>` at `@group(3) @binding(0)` in place of
+    /// the skeleton uniform.
+    ///
+    /// Defaults to `false`.
+    fn supports_palette_skinning() -> bool
     where
         Self: Sized,
     {

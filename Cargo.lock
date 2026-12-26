@@ -942,6 +942,7 @@ dependencies = [
  "concerto-foundation",
  "concerto-gameplay",
  "concerto-lmm",
+ "concerto-lmm-gpu",
  "concerto-mesh",
  "concerto-motion-matching",
  "concerto-name",
@@ -1409,6 +1410,29 @@ dependencies = [
  "tempfile",
  "toml",
  "uuid",
+]
+
+[[package]]
+name = "concerto-lmm-gpu"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bytemuck",
+ "concerto-animation",
+ "concerto-app",
+ "concerto-ecs",
+ "concerto-foundation",
+ "concerto-lmm",
+ "concerto-mesh",
+ "concerto-motion-matching",
+ "concerto-neural",
+ "concerto-reflect",
+ "concerto-render",
+ "concerto-window",
+ "glam 0.33.12",
+ "log",
+ "uuid",
+ "wgpu",
 ]
 
 [[package]]
@@ -2301,6 +2325,23 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "acdd7c62a3665c7f6830a51635d9ac9b23ed385797f70a83bb8bafe9c572ab2b"
 dependencies = [
  "winapi",
+]
+
+[[package]]
+name = "crowd"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "concerto",
+ "concerto-lmm",
+ "concerto-lmm-gpu",
+ "concerto-motion-matching",
+ "concerto-neural",
+ "env_logger",
+ "glam 0.33.12",
+ "serde",
+ "toml",
+ "uuid",
 ]
 
 [[package]]

@@ -3,7 +3,7 @@ use concerto_animation::{
 };
 use concerto_app::{
     plugins::Plugin,
-    schedule_groups::{FixedUpdate, LateFixedUpdate, LateUpdate},
+    schedule_groups::{FixedUpdate, LateFixedUpdate, LateUpdate, Update},
 };
 use concerto_ecs::IntoSystemConfig;
 use concerto_foundation::{
@@ -22,15 +22,19 @@ use crate::{
         BoneDirections, BonePositions, BoneVelocities, TrajectoryDirections, TrajectoryPositions,
     },
     node::{MatchMode, MotionMatchingNode, MotionMatchingTrajectory},
-    simulation::{CharacterSimulation, DesiredMotion, TrajectorySample},
+    simulation::{
+        CharacterSimulation, DesiredMotion, KinematicSimulation, PredictedTrajectory,
+        TrajectorySample,
+    },
     systems::{
-        apply_character_displacement, drive_body, publish_trajectory, restart_released_simulation,
+        apply_character_displacement, drive_body, move_kinematic_characters, publish_trajectory,
+        restart_released_simulation,
     },
 };
 
-/// Registers motion databases, feature channels, the character simulation and the motion
-/// matching node, with the systems that drive the capsule, publish its trajectory and reconcile the
-/// visible character with it.
+/// Registers motion databases, feature channels, the character simulations and the motion
+/// matching node, with the systems that drive the capsule, publish its trajectory, reconcile the
+/// visible character with it, and move a character that has no capsule.
 pub struct MotionMatchingPlugin;
 
 impl Plugin for MotionMatchingPlugin {
@@ -49,6 +53,8 @@ impl Plugin for MotionMatchingPlugin {
             .register_type::<DesiredMotion>()
             .register_type::<TrajectorySample>()
             .register_type::<CharacterSimulation>()
+            .register_type::<KinematicSimulation>()
+            .register_type::<PredictedTrajectory>()
             .register_type::<CharacterDisplacement>()
             .register_type::<CharacterLink>()
             .register_type::<AssetHandle<MotionDatabase>>()
@@ -58,6 +64,7 @@ impl Plugin for MotionMatchingPlugin {
             .register_animation_node::<MotionMatchingNode>()
             .register_animation_node::<DataFactorNode>()
             .add_listener(restart_released_simulation)
+            .add_system(Update, move_kinematic_characters)
             .add_system(FixedUpdate, drive_body)
             .add_system(LateFixedUpdate, publish_trajectory.after(step_simulation))
             .add_system(
