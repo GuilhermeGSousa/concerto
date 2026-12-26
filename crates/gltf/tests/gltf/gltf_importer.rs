@@ -151,6 +151,7 @@ fn a_source_and_its_settings_import_their_sub_assets_or_are_refused() {
             &[],
         ),
         refuses("scale = 0.01\n".to_string()),
+        refuses("sides = \"Both\"\n".to_string()),
         refuses("[events.Wobble]\nhit = [0.5]\n".to_string()),
         refuses("[events.Wiggle]\nhit = [1.5]\n".to_string()),
         refuses("[additive.Wiggle]\nbase = \"not-an-id\"\n".to_string()),
@@ -258,6 +259,52 @@ fn a_multi_primitive_mesh_becomes_a_parent_with_one_child_per_primitive() {
     assert_eq!(blended.alpha_mode(), AlphaMode::Blend);
     let masked: StandardMaterial = emitted(&outputs, "material/1");
     assert_eq!(masked.alpha_mode(), AlphaMode::Mask { cutoff: 0.3 });
+
+    let sides = [
+        Sides {
+            settings: "",
+            double_sided: [false, true],
+        },
+        Sides {
+            settings: "sides = \"Double\"",
+            double_sided: [true, true],
+        },
+        Sides {
+            settings: "sides = \"Single\"",
+            double_sided: [false, false],
+        },
+    ];
+    for case in sides {
+        let outputs = imported("triangle_two_prims.gltf", case.settings);
+        let read =
+            ["material/0", "material/1"].map(|name| emitted::<StandardMaterial>(&outputs, name));
+        assert_eq!(
+            read.each_ref().map(StandardMaterial::double_sided),
+            case.double_sided,
+            "lit from both sides under {:?}",
+            case.settings
+        );
+        assert_eq!(
+            read.each_ref()
+                .map(|material| material.cull_mode().is_none()),
+            case.double_sided,
+            "drawn from both sides under {:?}",
+            case.settings
+        );
+    }
+    let unnamed: StandardMaterial = emitted(
+        &imported("skinned.gltf", "sides = \"Double\""),
+        "material/0",
+    );
+    assert!(
+        unnamed.double_sided() && unnamed.cull_mode().is_none(),
+        "the material of a primitive that names none follows the setting"
+    );
+}
+
+struct Sides {
+    settings: &'static str,
+    double_sided: [bool; 2],
 }
 
 struct Skin {

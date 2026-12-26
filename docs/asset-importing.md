@@ -265,7 +265,8 @@ An optional `[settings]` table holds the importer's settings, its typed
 it on every import; a sidecar without one uses the importer's defaults, and a
 first import writes none. The `obj`, `image` and `audio` importers have no
 settings (`NoSettings`), so any key fails their import. The `gltf` importer's
-are `events` and `additive`, described under [Clip events](#clip-events) and
+are `sides`, described under [glTF sides](#gltf-sides), and `events` and
+`additive`, described under [Clip events](#clip-events) and
 [Additive clips](#additive-clips), and an unknown key fails its import. The
 `bvh` importer's are described under [BVH motion capture](#bvh-motion-capture).
 
@@ -307,8 +308,10 @@ A `gltf` source whose `animation/Run` clip gets two footsteps:
 footstep = [0.2, 0.55]
 ```
 
-Settings are edited by hand. To change them: import the source once, edit the
-`[settings]` table in its sidecar, then import the source again from the editor.
+Some settings can be given when importing, in the editor's import dialog or its
+`import_source` tool: a glTF's `sides`, a BVH's `scale`. The rest are edited by
+hand: import the source once, edit the `[settings]` table in its sidecar, then
+import the source again from the editor.
 The re-import keeps every asset ID and replaces the content with the new
 result. An unknown key or an invalid value fails that import with an error
 naming the source; nothing is written.
@@ -327,6 +330,30 @@ The importer validates content headers, metadata, and planned destinations
 before writing outputs. An unreadable existing header is an error; it never
 silently causes a replacement UUID. Individual files are replaced using
 temporary files. The entire import is not a crash-safe multi-file transaction.
+
+## glTF sides
+
+A glTF material says with `doubleSided` whether its surface is drawn from both
+sides or from the front only. `sides` overrides it for every material the
+source emits, the default one of primitives that name none included:
+
+```toml
+[settings]
+sides = "Double"
+```
+
+| Value      | Meaning |
+|------------|---------|
+| `FromFile` | What each material's `doubleSided` says. The default. |
+| `Double`   | Both sides, for every material. For a mesh that shows gaps because its exporter left the flag off, or because some of its faces point the wrong way. |
+| `Single`   | The front only, for every material. For closed meshes that arrive double-sided and don't need it: Blender sets the flag unless a material's Backface Culling is ticked. |
+
+Gaps that stay under `Double` are holes in the mesh. To judge that, open another
+scene and then this one again after importing: a scene that was open goes on
+drawing the material as it was.
+
+A source imported before the importer read `doubleSided` stays single-sided
+until it is imported again. Nothing marks it as outdated.
 
 ## BVH motion capture
 

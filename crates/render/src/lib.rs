@@ -90,7 +90,9 @@ pub use bloom::{Bloom, BloomPlugin};
 pub use components::camera::ExclusiveCamera;
 pub use components::material::MaterialComponent;
 pub use depth_of_field::{DepthOfField, DepthOfFieldPlugin};
-pub use material_plugin::{MaterialPipeline, MaterialPlugin, RenderMaterial};
+pub use material_plugin::{
+    MaterialPass, MaterialPipeline, MaterialPipelineKey, MaterialPlugin, RenderMaterial,
+};
 pub use shapes::{Shapes, ShapesPlugin};
 pub use sky_light::{
     CameraSkyLight, LightTint, RadianceSample, SkyRadianceMap, SphericalHarmonics,

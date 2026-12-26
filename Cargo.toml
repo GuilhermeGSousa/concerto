@@ -147,8 +147,10 @@ console_log = "1.0.0"
 console_error_panic_hook = "0.1.7"
 
 [dev-dependencies]
+glam.workspace = true
 serde = { version = "1", features = ["derive"] }
 tempfile = "3"
+wgpu = { version = "30.0.2", default-features = false, features = ["counters"] }
 
 [profile.dev]
 opt-level = 1
