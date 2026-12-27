@@ -12,6 +12,7 @@ use concerto_window::input::{
     actions::{ActionMap, Shortcut},
 };
 use glyphon::{Cache, SwashCache, Viewport};
+use wgpu::MultisampleState;
 
 use crate::{
     anchor::{UIDismissPanel, UIPanelStack, dismiss_panels, track_panel_stack},
@@ -251,12 +252,18 @@ impl Plugin for UIPlugin {
         let cache = Cache::new(device);
         let viewport = Viewport::new(device, &cache);
 
-        let atlas = glyphon::TextAtlas::new(device, queue, &cache, context.surface_config.format);
+        let mut atlas =
+            glyphon::TextAtlas::new(device, queue, &cache, context.surface_config.format);
+        let text_renderer =
+            glyphon::TextRenderer::new(&mut atlas, device, MultisampleState::default(), None);
         let quad_indices = UIQuadIndices::new(device);
 
         app.insert_resource(UITextMeasure::new(measure));
         app.render_mut()
-            .insert_resource(TextRenderers::default())
+            .insert_resource(TextRenderers {
+                spare: vec![text_renderer],
+                ..Default::default()
+            })
             .insert_resource(TextCache(cache))
             .insert_resource(TextSwashCache(swash_cache))
             .insert_resource(TextViewport(viewport))

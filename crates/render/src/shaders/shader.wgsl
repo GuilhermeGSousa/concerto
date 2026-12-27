@@ -8,6 +8,7 @@ const HAS_METALLIC_ROUGHNESS_TEXTURE = 1u << 2u;
 const HAS_EMISSIVE_TEXTURE = 1u << 3u;
 const HAS_OCCLUSION_TEXTURE = 1u << 4u;
 const ALPHA_CUTOUT = 1u << 5u;
+const DOUBLE_SIDED = 1u << 7u;
 
 const POINT_LIGHT = 0u;
 const SPOT_LIGHT = 1u;
@@ -272,14 +273,19 @@ fn pbr_fs(in: VertexOutput) -> vec4<f32> {
         return vec4<f32>(base_color.rgb + emissive, coverage);
     }
 
+    let face = cross(dpdx(in.world_position), dpdy(in.world_position));
+    let to_eye = camera.view_pos - in.world_position;
+    let behind = dot(face, to_eye) * dot(face, in.world_normal) < 0.0;
+    let side = select(1.0, -1.0, behind && (material.flags & DOUBLE_SIDED) != 0u);
+
     // Normal mapping calculations
     let object_normal = sample_normal(in.tex_coords);
     let normal_xy = object_normal.xy * 2.0 - 1.0;
     let normal_z = sqrt(max(0.0, 1.0 - dot(normal_xy, normal_xy)));
     let TBN = mat3x3<f32>(in.world_tangent, in.world_bitangent, in.world_normal);
-    let mapped_normal = normalize(TBN * vec3<f32>(normal_xy, normal_z));
+    let mapped_normal = side * normalize(TBN * vec3<f32>(normal_xy, normal_z));
 
-    let view_dir = normalize(camera.view_pos - in.world_position);
+    let view_dir = normalize(to_eye);
     let NdotV = max(dot(mapped_normal, view_dir), 1e-4);
 
     // Dielectrics reflect ~4% at normal incidence; metals reflect base color.
@@ -320,7 +326,7 @@ fn pbr_fs(in: VertexOutput) -> vec4<f32> {
             attenuation *= smoothstep(light.cos_cone_angle, cone_edge_softness, angle_cos);
         }
 
-        let geometric_normal = normalize(in.world_normal);
+        let geometric_normal = side * normalize(in.world_normal);
         var reach = 10.0;
         if light_type != DIRECTIONAL_LIGHT {
             reach = length(light_delta);

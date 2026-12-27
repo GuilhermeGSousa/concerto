@@ -11,6 +11,7 @@ mod camera_viewport;
 mod compressed_textures;
 mod cutout_shadows;
 mod depth_of_field;
+mod double_sided;
 mod exclusive_camera;
 mod hdr;
 mod hosted_target;

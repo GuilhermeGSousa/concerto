@@ -449,13 +449,13 @@ impl HostedApp {
         cancelled: Arc<AtomicBool>,
     ) -> JoinHandle<Finished> {
         std::thread::Builder::new()
-            .name("self-build".into())
+            .name("hosted-build".into())
             .spawn(move || {
-                profiling::register_thread!("self-build");
+                profiling::register_thread!("hosted-build");
                 self.finish_build(on_ready, &cancelled)
                     .map(|ready| ready.then_some(self))
             })
-            .expect("the thread that finishes a self App's build could not be started")
+            .expect("the thread that finishes a hosted App's build could not be started")
     }
 
     fn finish_build(
