@@ -2,8 +2,9 @@
 //! and scene sub-assets, reusing the same Scene shape as glTF.
 use std::path::{Path, PathBuf};
 
-use concerto_asset_import::{ImportContext, ImportError, Importer, NoSettings};
-use concerto_obj::obj_importer::ObjImporter;
+use concerto_asset_import::{ImportContext, ImportError, ImportOutputs, Importer};
+use concerto_mesh::Mesh;
+use concerto_obj::obj_importer::{ObjImporter, ObjSettings};
 use concerto_scene::scene::Scene;
 
 fn fixture(name: &str) -> PathBuf {
@@ -42,7 +43,7 @@ fn a_source_tracks_the_files_it_names_or_reports_the_one_it_cannot_read() {
         let expected = path.with_file_name(case.dependency);
         let mut ctx = ImportContext::new(PathBuf::from(case.source));
         match (
-            ObjImporter.import(&path, &NoSettings::default(), None, &mut ctx),
+            ObjImporter.import(&path, &ObjSettings::default(), None, &mut ctx),
             case.unreadable,
         ) {
             (Ok(()), false) => {
@@ -68,7 +69,7 @@ fn import_emits_mesh_material_and_flat_scene() {
     let mut ctx = ImportContext::new(PathBuf::from("square.obj"));
 
     ObjImporter
-        .import(&fixture, &NoSettings::default(), None, &mut ctx)
+        .import(&fixture, &ObjSettings::default(), None, &mut ctx)
         .expect("importing the square fixture should succeed");
     let outputs = ctx.into_parts();
 
@@ -121,4 +122,33 @@ fn import_emits_mesh_material_and_flat_scene() {
         !cooked_scene.referenced_assets.is_empty(),
         "the mesh/material ids the node references must be recorded in referenced_assets"
     );
+}
+
+fn mesh(outputs: &ImportOutputs) -> Mesh {
+    let entry = outputs
+        .sub_assets
+        .iter()
+        .find(|s| s.name == "mesh/0")
+        .expect("expected a mesh sub-asset");
+    bincode::deserialize(&entry.bytes).expect("the mesh must decode")
+}
+
+#[test]
+fn normals_the_source_lacks_come_from_its_faces_and_a_bad_crease_angle_is_refused() {
+    let import = |crease_angle| {
+        let mut ctx = ImportContext::new(PathBuf::from("back.obj"));
+        ObjImporter
+            .import(
+                &fixture("back.obj"),
+                &ObjSettings { crease_angle },
+                None,
+                &mut ctx,
+            )
+            .map(|()| ctx.into_parts())
+    };
+    let outputs = import(60.0).expect("importing the fixture should succeed");
+    for vertex in &mesh(&outputs).vertices {
+        assert_eq!(vertex.normal, [0.0, 0.0, -1.0]);
+    }
+    assert!(import(-1.0).is_err());
 }
