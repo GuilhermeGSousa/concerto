@@ -1,0 +1,20 @@
+[package]
+name = "concerto-mesh-processing"
+version.workspace = true
+edition = "2024"
+description.workspace = true
+repository.workspace = true
+license.workspace = true
+
+[dependencies]
+concerto-mesh.workspace = true
+bevy_mikktspace = "1"
+glam.workspace = true
+meshopt = "0.7"
+parry3d = "0.29"
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

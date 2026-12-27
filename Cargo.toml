@@ -66,6 +66,7 @@ concerto-jolt-ffi = { path = "crates/jolt-ffi", version = "0.1.0" }
 concerto-lmm = { path = "crates/lmm", version = "0.1.0" }
 concerto-mcp = { path = "crates/mcp", version = "0.1.0" }
 concerto-mesh = { path = "crates/mesh", version = "0.1.0" }
+concerto-mesh-processing = { path = "crates/mesh-processing", version = "0.1.0" }
 concerto-motion-matching = { path = "crates/motion-matching", version = "0.1.0" }
 concerto-motion-matching-gizmos = { path = "crates/motion-matching-gizmos", version = "0.1.0" }
 concerto-name = { path = "crates/name", version = "0.1.0" }
