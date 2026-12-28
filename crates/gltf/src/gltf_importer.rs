@@ -22,6 +22,7 @@ use concerto_foundation::transform::Transform;
 use concerto_mesh::mesh::{Mesh, MeshComponent};
 use concerto_mesh::skeleton::{JointPose, Skeleton, SkeletonComponent};
 use concerto_mesh::vertex::Vertex;
+use concerto_mesh_processing::{DEFAULT_CREASE_ANGLE, MeshCleanup};
 use concerto_name::Name;
 use concerto_reflect::{Reflect, ReflectDefault};
 use concerto_render::assets::material::{AlphaMode, StandardMaterial};
@@ -32,8 +33,9 @@ use concerto_render::importers::image_importer::ImportedTexture;
 use concerto_scene::node_id::NodeId;
 use concerto_scene::scene::{Scene, SceneNode};
 use glam::{Mat4, Quat, Vec3};
+use gltf::mesh::{Mode, Semantic};
 use gltf::{Node, Primitive, buffer::Data};
-use log::warn;
+use log::{info, warn};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -49,14 +51,22 @@ const LUMINOUS_EFFICACY: f32 = 683.0;
 #[derive(Default)]
 pub struct GltfImporter;
 
+fn default_crease_angle() -> f32 {
+    DEFAULT_CREASE_ANGLE
+}
+
 /// Importer settings read from the `[settings]` table of a glTF source's sidecar.
-#[derive(Reflect, Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Reflect, Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[reflect(Default)]
 pub struct GltfSettings {
     /// Which sides of the source's materials are drawn.
     #[serde(default, skip_serializing_if = "MaterialSides::is_from_file")]
     pub sides: MaterialSides,
+    /// The angle in degrees between two faces above which their shared edge is hard, for
+    /// primitives without normals.
+    #[serde(default = "default_crease_angle")]
+    pub crease_angle: f32,
     /// Per emitted clip name, the clip times in seconds of each named event.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[reflect(skip)]
@@ -65,6 +75,17 @@ pub struct GltfSettings {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[reflect(skip)]
     pub additive: BTreeMap<String, AdditiveSetting>,
+}
+
+impl Default for GltfSettings {
+    fn default() -> Self {
+        Self {
+            sides: MaterialSides::default(),
+            crease_angle: DEFAULT_CREASE_ANGLE,
+            events: BTreeMap::new(),
+            additive: BTreeMap::new(),
+        }
+    }
 }
 
 /// Which sides of a glTF source's materials are drawn.
@@ -151,6 +172,8 @@ impl Importer for GltfImporter {
             source_path: source_path.to_path_buf(),
             message,
         };
+        let cleanup =
+            MeshCleanup::new(settings.crease_angle).map_err(|e| malformed(e.to_string()))?;
         let gltf::Gltf { document, blob } =
             gltf::Gltf::open(source_path).map_err(|e| malformed(e.to_string()))?;
         let source_dir = source_path.parent().unwrap_or_else(|| Path::new(""));
@@ -175,7 +198,7 @@ impl Importer for GltfImporter {
             ctx.emit(&format!("material/{index}"), material)?;
         }
 
-        let mesh_prims = source.emit_meshes(materials.len(), settings.sides, ctx)?;
+        let mesh_prims = source.emit_meshes(materials.len(), settings.sides, cleanup, ctx)?;
 
         let hierarchy = NodeHierarchy::of(&document);
         let EmittedSkins { skins, roots } = source.emit_skeletons(&hierarchy, ctx)?;
@@ -266,6 +289,7 @@ impl GltfSource<'_> {
         &self,
         default_material_index: usize,
         sides: MaterialSides,
+        cleanup: MeshCleanup,
         ctx: &mut ImportContext,
     ) -> Result<Vec<Vec<PrimRef>>, ImportError> {
         // Primitives with no material index share one default `StandardMaterial`
@@ -277,8 +301,12 @@ impl GltfSource<'_> {
         for mesh in self.document.meshes() {
             let mut prims = Vec::new();
             for gltf_primitive in mesh.primitives() {
-                let m = load_primitive(self.path, mesh.name(), self.buffers, &gltf_primitive)?;
-                ctx.emit(&format!("mesh/{mesh_counter}"), &m)?;
+                let mesh_sub_asset = mesh_counter;
+                mesh_counter += 1;
+                let Some(cleaned) = self.clean_primitive(&mesh, &gltf_primitive, cleanup)? else {
+                    continue;
+                };
+                ctx.emit(&format!("mesh/{mesh_sub_asset}"), &cleaned)?;
 
                 let material_sub_asset = match gltf_primitive.material().index() {
                     Some(material_index) => material_index,
@@ -288,10 +316,9 @@ impl GltfSource<'_> {
                     }
                 };
                 prims.push(PrimRef {
-                    mesh_sub_asset: mesh_counter,
+                    mesh_sub_asset,
                     material_sub_asset,
                 });
-                mesh_counter += 1;
             }
             mesh_prims.push(prims);
         }
@@ -303,6 +330,41 @@ impl GltfSource<'_> {
             )?;
         }
         Ok(mesh_prims)
+    }
+
+    fn clean_primitive(
+        &self,
+        mesh: &gltf::Mesh<'_>,
+        gltf_primitive: &Primitive,
+        cleanup: MeshCleanup,
+    ) -> Result<Option<Mesh>, ImportError> {
+        let name = format!(
+            "{}: primitive {} of mesh '{}'",
+            self.path.display(),
+            gltf_primitive.index(),
+            mesh.name().unwrap_or("<unnamed>")
+        );
+        if matches!(
+            gltf_primitive.mode(),
+            Mode::Points | Mode::Lines | Mode::LineLoop | Mode::LineStrip
+        ) {
+            warn!("skipped {name}, which draws points or lines");
+            return Ok(None);
+        }
+        let mut primitive = load_primitive(self.path, mesh.name(), self.buffers, gltf_primitive)?;
+        let report = cleanup
+            .with_normals(gltf_primitive.get(&Semantic::Normals).is_some())
+            .with_tangents(gltf_primitive.get(&Semantic::Tangents).is_some())
+            .with_triangle_order_kept(
+                gltf_primitive.material().alpha_mode() == gltf::material::AlphaMode::Blend,
+            )
+            .run(&mut primitive);
+        if primitive.indices.is_empty() {
+            warn!("skipped {name}, which has no usable triangle");
+            return Ok(None);
+        }
+        info!("{name}: {report}");
+        Ok(Some(primitive))
     }
 
     fn emit_skeletons(
@@ -1089,14 +1151,6 @@ fn load_primitive(
 
     let reader = gltf_primitive.reader(|buffer| Some(&buffers[buffer.index()]));
 
-    primitive.indices = match reader
-        .read_indices()
-        .ok_or_else(|| missing("GLTF primitive has no indices"))?
-    {
-        gltf::mesh::util::ReadIndices::U8(iter) => iter.map(|i| i as u32).collect(),
-        gltf::mesh::util::ReadIndices::U16(iter) => iter.map(|i| i as u32).collect(),
-        gltf::mesh::util::ReadIndices::U32(iter) => iter.collect(),
-    };
     primitive.vertices = reader
         .read_positions()
         .ok_or_else(|| missing("GLTF primitive has no vertex positions"))?
@@ -1110,6 +1164,12 @@ fn load_primitive(
             bone_weights: [0.0; Vertex::MAX_AFFECTED_BONES],
         })
         .collect();
+
+    let indices = match reader.read_indices() {
+        Some(indices) => indices.into_u32().collect(),
+        None => (0..primitive.vertices.len() as u32).collect(),
+    };
+    primitive.indices = triangle_list(gltf_primitive.mode(), indices);
 
     if let Some(uv_0) = reader.read_tex_coords(0) {
         match uv_0 {
@@ -1186,6 +1246,26 @@ fn load_primitive(
     }
 
     Ok(primitive)
+}
+
+fn triangle_list(mode: Mode, indices: Vec<u32>) -> Vec<u32> {
+    match mode {
+        Mode::TriangleStrip => indices
+            .windows(3)
+            .enumerate()
+            .flat_map(|(triangle, corners)| match triangle % 2 {
+                0 => [corners[0], corners[1], corners[2]],
+                _ => [corners[1], corners[0], corners[2]],
+            })
+            .collect(),
+        Mode::TriangleFan => indices
+            .get(1..)
+            .unwrap_or_default()
+            .windows(2)
+            .flat_map(|edge| [indices[0], edge[0], edge[1]])
+            .collect(),
+        _ => indices,
+    }
 }
 
 /// Walks the node hierarchy from a scene root, recording each node's full name

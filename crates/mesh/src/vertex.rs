@@ -10,7 +10,7 @@ pub struct Vertex {
     pub normal: [f32; 3],
     /// The direction of increasing U in mesh-local space, for normal mapping.
     pub tangent: [f32; 3],
-    /// The direction of increasing V in mesh-local space, for normal mapping.
+    /// The direction of decreasing V in mesh-local space, for normal mapping.
     pub bitangent: [f32; 3],
     /// The indices into the [`Skeleton`](crate::Skeleton)'s bones of the bones that move this
     /// vertex.

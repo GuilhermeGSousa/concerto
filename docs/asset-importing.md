@@ -69,7 +69,7 @@ The import picks the importer by file extension. Every editor has these, from
 | Extensions           | Importer (name)           | Settings / asset settings       | Emits                                              |
 |----------------------|---------------------------|---------------------------------|---------------------------------------------------|
 | `.gltf` `.glb`       | `GltfImporter` (`gltf`)   | `GltfSettings` / none           | `mesh/*`, `material/*`, `texture/*`, `skeleton/*`, `animation/<clip name>`, `scene` |
-| `.obj` (+ its `.mtl`)| `ObjImporter` (`obj`)     | none / none                     | `mesh/*`, one `material/<mtl stem>`, `scene`       |
+| `.obj` (+ its `.mtl`)| `ObjImporter` (`obj`)     | `ObjSettings` / none            | `mesh/*`, one `material/<mtl stem>`, `scene`       |
 | `.bvh`               | `BvhImporter` (`bvh`)     | `BvhSettings` / none            | `skeleton/0`, `animation/<file stem>`, `scene`     |
 | `.png` `.jpg` `.jpeg`| `ImageImporter` (`image`) | none / `TextureSettings`        | one `main` texture                                |
 | `.ogg` `.wav`        | `AudioImporter` (`audio`) | none / none                     | one `main` audio clip                             |
@@ -266,10 +266,12 @@ file the editor can save on its own.
 An optional `[settings]` table holds the importer's settings, its typed
 `Importer::Settings` encoded as TOML. The importer that owns the source reads
 it on every import; a sidecar without one uses the importer's defaults, and a
-first import writes none. The `obj`, `image`, `audio` and `lorewright`
-importers have no settings (`NoSettings`), so any key fails their import. The
-`gltf` importer's are `sides`, described under [glTF sides](#gltf-sides), and
-`events` and `additive`, described under [Clip events](#clip-events) and
+first import writes none. The `image`, `audio` and `lorewright` importers have
+no settings (`NoSettings`), so any key fails their import. The `obj` importer's
+is `crease_angle`, described under [Mesh cleanup](#mesh-cleanup). The `gltf`
+importer's are `crease_angle` too, `sides`, described under
+[glTF sides](#gltf-sides), and `events` and
+`additive`, described under [Clip events](#clip-events) and
 [Additive clips](#additive-clips), and an unknown key fails its import. The
 `bvh` importer's are described under [BVH motion capture](#bvh-motion-capture).
 
@@ -312,7 +314,8 @@ footstep = [0.2, 0.55]
 ```
 
 Some settings can be given when importing, in the editor's import dialog or its
-`import_source` tool: a glTF's `sides`, a BVH's `scale`. The rest are edited by
+`import_source` tool: a glTF's `sides`, a glTF's or an OBJ's `crease_angle`, a
+BVH's `scale`. The rest are edited by
 hand: import the source once, edit the `[settings]` table in its sidecar, then
 import the source again from the editor.
 The re-import keeps every asset ID and replaces the content with the new
@@ -333,6 +336,55 @@ The importer validates content headers, metadata, and planned destinations
 before writing outputs. An unreadable existing header is an error; it never
 silently causes a replacement UUID. Individual files are replaced using
 temporary files. The entire import is not a crash-safe multi-file transaction.
+
+## Mesh cleanup
+
+The `gltf` and `obj` importers clean every mesh they emit, so a raw export needs
+no preparation. `MeshCleanup`, in `concerto-mesh-processing`, does it, and an
+importer of your own can run it too. In order, it:
+
+1. Drops each triangle that has no area, a position, texture coordinate or bone
+   weight that is not finite, or an index out of range.
+2. Computes the normals the source lacks, each corner's from the faces around
+   its position, weighted by their angle there. Faces up to `crease_angle` apart
+   are smoothed together and a sharper edge stays hard.
+3. Computes the tangents the source lacks with MikkTSpace, which Blender and most
+   bakers use, so a normal map baked there fits. A mesh without texture
+   coordinates gets any tangent perpendicular to its normal.
+4. Merges vertices that are equal in every attribute. A texture seam and a hard
+   edge stay split.
+5. Orders triangles and vertices for the GPU's caches and to draw less over what
+   is already drawn. The triangles of a glTF primitive with an alpha-blended
+   material keep their order, since it shows.
+
+Normals and tangents the source gives are kept, except one that is zero or not
+finite, which is computed. Tangents given without normals are computed again.
+
+```toml
+[settings]
+crease_angle = 40.0
+```
+
+`crease_angle`, 60 by default, is in degrees from 0, which shades every face
+flat, to 180, which smooths every edge. It has no effect on normals the source
+gives. The glTF specification asks for flat normals where a file has none; the
+default smooths them instead, since a dense sculpt without normals is meant to
+look smooth and flat shading keeps its triangles from sharing vertices. Set 0
+for what the specification says.
+
+A glTF primitive needs no indices, and triangle strips and fans become triangle
+lists. A primitive of points or lines, or one with no usable triangle, is
+skipped with a warning, and the numbers of the source's other meshes don't
+change.
+
+Cleanup never repairs the surface. It logs one line for each mesh at the `info`
+level, shown with `RUST_LOG=info`, with its vertex and triangle counts before
+and after and what an artist may want to fix: open edges (holes, and the rim of
+any open surface), edges shared by more than two triangles, edges whose
+triangles face opposite ways, and triangles that cross another.
+
+Content imported before the importers cleaned meshes stays as it was until its
+source is imported again.
 
 ## glTF sides
 

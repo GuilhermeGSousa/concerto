@@ -11,7 +11,7 @@ use concerto_director::{Lens, VirtualCamera};
 use concerto_ecs::component::Component;
 use concerto_foundation::assets::{AssetId, handle::AssetHandle};
 use concerto_gltf::gltf_importer::{GltfImporter, GltfSettings};
-use concerto_mesh::{JointPose, Skeleton, SkeletonComponent, mesh::MeshComponent};
+use concerto_mesh::{JointPose, Mesh, Skeleton, SkeletonComponent, mesh::MeshComponent};
 use concerto_reflect::Reflect;
 use concerto_render::assets::material::{AlphaMode, StandardMaterial};
 use concerto_scene::node_id::NodeId;
@@ -150,7 +150,14 @@ fn a_source_and_its_settings_import_their_sub_assets_or_are_refused() {
             &["animation/0", "animation/2"],
             &[],
         ),
+        emits(
+            "raw.gltf",
+            &["mesh/0", "mesh/1", "mesh/2", "scene"],
+            &["mesh/3"],
+            &[],
+        ),
         refuses("scale = 0.01\n".to_string()),
+        refuses("crease_angle = 200.0\n".to_string()),
         refuses("sides = \"Both\"\n".to_string()),
         refuses("[events.Wobble]\nhit = [0.5]\n".to_string()),
         refuses("[events.Wiggle]\nhit = [1.5]\n".to_string()),
@@ -305,6 +312,20 @@ fn a_multi_primitive_mesh_becomes_a_parent_with_one_child_per_primitive() {
 struct Sides {
     settings: &'static str,
     double_sided: [bool; 2],
+}
+
+#[test]
+fn a_raw_primitive_is_indexed_and_shaded_from_its_positions_alone() {
+    let outputs = imported("raw.gltf", "");
+    for name in ["mesh/0", "mesh/1", "mesh/2"] {
+        let mesh: Mesh = emitted(&outputs, name);
+        assert_eq!(mesh.indices.len(), 6, "{name}");
+        assert_eq!(mesh.vertices.len(), 4, "{name}");
+        for vertex in &mesh.vertices {
+            assert_eq!(vertex.normal, [0.0, 0.0, -1.0], "{name}");
+            assert_ne!(vertex.tangent, [0.0; 3], "{name}");
+        }
+    }
 }
 
 struct Skin {

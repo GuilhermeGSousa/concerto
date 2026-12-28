@@ -3030,7 +3030,7 @@ const TRIANGLE: &str = r#"{
   ],
   "buffers": [{
     "byteLength": 42,
-    "uri": "data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAIA/AAAAAAAAAAABAAIA"
+    "uri": "data:application/octet-stream;base64,AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAAABAAIA"
   }]
 }"#;
 

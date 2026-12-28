@@ -77,7 +77,8 @@ impl Mesh {
 
     /// Adds each triangle's face normal to its vertices' normals and normalizes the average.
     ///
-    /// The normals should start at zero. Returns `self` for chaining.
+    /// The normals should start at zero. A triangle without area adds nothing. Returns `self` for
+    /// chaining.
     ///
     /// # Panics
     ///
@@ -94,7 +95,7 @@ impl Mesh {
             let pos1 = Vec3::from(self.vertices[i1].pos_coords);
             let pos2 = Vec3::from(self.vertices[i2].pos_coords);
 
-            let normal = (pos1 - pos0).cross(pos2 - pos0).normalize();
+            let normal = (pos1 - pos0).cross(pos2 - pos0).normalize_or_zero();
 
             for i in [i0, i1, i2] {
                 self.vertices[i].normal = (normal + Vec3::from(self.vertices[i].normal)).into();
@@ -106,7 +107,7 @@ impl Mesh {
             if n > 0 {
                 let denom = 1.0 / n as f32;
                 self.vertices[i].normal = (Vec3::from(self.vertices[i].normal) * denom)
-                    .normalize()
+                    .normalize_or_zero()
                     .into();
             }
         }
@@ -117,7 +118,8 @@ impl Mesh {
     /// Sets each vertex's tangent and bitangent from the triangles' texture coordinates.
     ///
     /// When every UV is zero, it picks any tangent perpendicular to the normal instead. Otherwise
-    /// the tangents should start at zero; each vertex gets the average over its triangles.
+    /// the tangents should start at zero; each vertex gets the average over its triangles, and a
+    /// triangle without area in the texture adds nothing.
     /// Returns `self` for chaining.
     ///
     /// # Panics
@@ -161,6 +163,9 @@ impl Mesh {
             let delta_uv2 = uv2 - uv0;
 
             let r = 1.0 / (delta_uv1.x * delta_uv2.y - delta_uv1.y * delta_uv2.x);
+            if !r.is_finite() {
+                return;
+            }
             let tangent = (delta_pos1 * delta_uv2.y - delta_pos2 * delta_uv1.y) * r;
             let bitangent = (delta_pos2 * delta_uv1.x - delta_pos1 * delta_uv2.x) * -r;
 

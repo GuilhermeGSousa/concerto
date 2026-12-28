@@ -13,18 +13,44 @@ use concerto_foundation::assets::handle::AssetHandle;
 use concerto_foundation::transform::Transform;
 use concerto_mesh::mesh::{Mesh, MeshComponent};
 use concerto_mesh::vertex::Vertex;
-use concerto_reflect::Reflect;
+use concerto_mesh_processing::{DEFAULT_CREASE_ANGLE, MeshCleanup};
+use concerto_reflect::{Reflect, ReflectDefault};
 use concerto_render::assets::material::StandardMaterial;
 use concerto_render::components::material::MaterialComponent;
 use concerto_scene::node_id::NodeId;
 use concerto_scene::scene::{Scene, SceneNode};
+use log::{info, warn};
+use serde::{Deserialize, Serialize};
 
 /// The [`Importer`] of `.obj` sources, registered under the name `obj`.
 #[derive(Default)]
 pub struct ObjImporter;
 
+fn default_crease_angle() -> f32 {
+    DEFAULT_CREASE_ANGLE
+}
+
+/// Importer settings read from the `[settings]` table of an OBJ source's sidecar.
+#[derive(Reflect, Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[reflect(Default)]
+pub struct ObjSettings {
+    /// The angle in degrees between two faces above which their shared edge is hard, for meshes
+    /// without normals.
+    #[serde(default = "default_crease_angle")]
+    pub crease_angle: f32,
+}
+
+impl Default for ObjSettings {
+    fn default() -> Self {
+        Self {
+            crease_angle: DEFAULT_CREASE_ANGLE,
+        }
+    }
+}
+
 impl Importer for ObjImporter {
-    type Settings = NoSettings;
+    type Settings = ObjSettings;
     type AssetSettings = NoSettings;
 
     fn name(&self) -> &'static str {
@@ -38,10 +64,16 @@ impl Importer for ObjImporter {
     fn import(
         &self,
         source_path: &Path,
-        _settings: &NoSettings,
+        settings: &ObjSettings,
         _asset_settings: Option<&NoSettings>,
         ctx: &mut ImportContext,
     ) -> Result<(), ImportError> {
+        let cleanup = MeshCleanup::new(settings.crease_angle).map_err(|err| {
+            ImportError::MalformedSource {
+                source_path: source_path.to_path_buf(),
+                message: err.to_string(),
+            }
+        })?;
         let (models, _materials) = tobj::load_obj(
             source_path,
             &tobj::LoadOptions {
@@ -57,17 +89,38 @@ impl Importer for ObjImporter {
 
         let mtl_stem = import_material(source_path, ctx)?;
 
-        for (index, model) in models.iter().enumerate() {
-            let mesh = build_mesh(&model.mesh);
+        let mut drawn: Vec<DrawnModel> = Vec::with_capacity(models.len());
+        for (index, model) in models.into_iter().enumerate() {
+            let mut mesh = build_mesh(&model.mesh);
+            let report = cleanup
+                .with_normals(!model.mesh.normals.is_empty())
+                .run(&mut mesh);
+            if mesh.indices.is_empty() {
+                warn!(
+                    "{}: skipped model '{}', which has no usable triangle",
+                    source_path.display(),
+                    model.name
+                );
+                continue;
+            }
+            info!(
+                "{}: model '{}': {report}",
+                source_path.display(),
+                model.name
+            );
             ctx.emit(&format!("mesh/{index}"), &mesh)?;
+            drawn.push(DrawnModel {
+                index,
+                name: model.name,
+            });
         }
 
-        let mut nodes: Vec<SceneNode> = Vec::with_capacity(models.len());
+        let mut nodes: Vec<SceneNode> = Vec::with_capacity(drawn.len());
         let mut referenced_assets: Vec<AssetId> = Vec::new();
-        for (index, model) in models.iter().enumerate() {
+        for DrawnModel { index, name } in drawn {
             let mut node = SceneNode {
                 id: NodeId::default(),
-                name: model.name.clone(),
+                name,
                 children: vec![],
                 components: Vec::new(),
                 link: None,
@@ -108,6 +161,11 @@ impl Importer for ObjImporter {
 
         Ok(())
     }
+}
+
+struct DrawnModel {
+    index: usize,
+    name: String,
 }
 
 /// Stores `component` onto `node`, mapping a failure into an `ImportError`
@@ -210,60 +268,27 @@ fn track_texture_dependency(ctx: &mut ImportContext, mtl_dir: &Path, texture_nam
     ctx.track_dependency(mtl_dir.join(texture_name));
 }
 
-/// Per-vertex assembly plus the normal/tangent fallback — a verbatim port of
-/// the runtime `OBJLoader::load` mesh path. `single_index` + `triangulate`
-/// guarantee `positions`/`texcoords`/`normals` are parallel per-vertex arrays
-/// and `indices` are triangle lists.
+/// Per-vertex assembly. `single_index` + `triangulate` guarantee
+/// `positions`/`texcoords`/`normals` are parallel per-vertex arrays and
+/// `indices` are triangle lists.
 fn build_mesh(mesh_data: &tobj::Mesh) -> Mesh {
-    let mut requires_normal_computation = false;
-
     let vertices = (0..mesh_data.positions.len() / 3)
-        .map(|vertex_index| {
-            let uv_coords = match mesh_data.texcoords.len() {
-                0 => [0.0, 0.0],
-                _ => [
-                    mesh_data.texcoords[vertex_index * 2],
-                    mesh_data.texcoords[vertex_index * 2 + 1],
-                ],
-            };
-
-            let normal = match mesh_data.normals.len() {
-                0 => {
-                    requires_normal_computation = true;
-                    [0.0, 0.0, 1.0]
-                }
-                _ => [
-                    mesh_data.normals[vertex_index * 3],
-                    mesh_data.normals[vertex_index * 3 + 1],
-                    mesh_data.normals[vertex_index * 3 + 2],
-                ],
-            };
-
-            Vertex {
-                pos_coords: [
-                    mesh_data.positions[vertex_index * 3],
-                    mesh_data.positions[vertex_index * 3 + 1],
-                    mesh_data.positions[vertex_index * 3 + 2],
-                ],
-                uv_coords,
-                normal,
-                tangent: [0.0; 3],
-                bitangent: [0.0; 3],
-                bone_indices: [0; Vertex::MAX_AFFECTED_BONES],
-                bone_weights: [0.0; Vertex::MAX_AFFECTED_BONES],
-            }
+        .map(|vertex_index| Vertex {
+            pos_coords: vector_at(&mesh_data.positions, vertex_index),
+            uv_coords: vector_at(&mesh_data.texcoords, vertex_index),
+            normal: vector_at(&mesh_data.normals, vertex_index),
+            ..Default::default()
         })
-        .collect::<Vec<_>>();
-
-    let mut mesh = Mesh {
+        .collect();
+    Mesh {
         vertices,
         indices: mesh_data.indices.clone(),
-    };
-
-    if requires_normal_computation {
-        mesh.compute_normals();
     }
-    mesh.compute_tangents();
+}
 
-    mesh
+fn vector_at<const N: usize>(values: &[f32], index: usize) -> [f32; N] {
+    values
+        .get(index * N..(index + 1) * N)
+        .and_then(|vector| vector.try_into().ok())
+        .unwrap_or([0.0; N])
 }
