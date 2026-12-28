@@ -17,6 +17,8 @@
 "crates/gltf" = 8
 "crates/import" = 24
 "crates/lmm" = 4
+"crates/lorewright" = 2
+"crates/lorewright-editor" = 1
 "crates/mcp" = 10
 "crates/mesh" = 11
 "crates/mesh-processing" = 4

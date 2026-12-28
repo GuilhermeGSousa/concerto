@@ -74,6 +74,9 @@ The import picks the importer by file extension. Every editor has these, from
 | `.png` `.jpg` `.jpeg`| `ImageImporter` (`image`) | none / `TextureSettings`        | one `main` texture                                |
 | `.ogg` `.wav`        | `AudioImporter` (`audio`) | none / none                     | one `main` audio clip                             |
 
+`concerto-lorewright-editor` adds `.lore` worlds; see
+[lorewright.md](lorewright.md).
+
 A texture's `.gasset` holds its **source**, the image file's own PNG or JPEG
 bytes as imported, as the file's [uncooked section](#uncooked-data)
 (`TextureSource`). Its payload holds a summary of that source (width, height
@@ -263,9 +266,9 @@ file the editor can save on its own.
 An optional `[settings]` table holds the importer's settings, its typed
 `Importer::Settings` encoded as TOML. The importer that owns the source reads
 it on every import; a sidecar without one uses the importer's defaults, and a
-first import writes none. The `image` and `audio` importers have no
-settings (`NoSettings`), so any key fails their import. The `obj` importer's is
-`crease_angle`, described under [Mesh cleanup](#mesh-cleanup). The `gltf`
+first import writes none. The `image`, `audio` and `lorewright` importers have
+no settings (`NoSettings`), so any key fails their import. The `obj` importer's
+is `crease_angle`, described under [Mesh cleanup](#mesh-cleanup). The `gltf`
 importer's are `crease_angle` too, `sides`, described under
 [glTF sides](#gltf-sides), and `events` and
 `additive`, described under [Clip events](#clip-events) and
