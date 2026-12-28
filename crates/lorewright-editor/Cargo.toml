@@ -1,0 +1,21 @@
+[package]
+name = "concerto-lorewright-editor"
+version.workspace = true
+edition = "2024"
+description.workspace = true
+repository.workspace = true
+license.workspace = true
+
+[dependencies]
+concerto-app.workspace = true
+concerto-editor.workspace = true
+concerto-lorewright.workspace = true
+
+[dev-dependencies]
+concerto = { path = "../.." }
+concerto-foundation.workspace = true
+concerto-import.workspace = true
+tempfile = "3"
+
+[lints]
+workspace = true

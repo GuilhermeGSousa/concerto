@@ -20,6 +20,7 @@ game adds itself when it needs them.
 | | `asset-build` | `track_assets` for build scripts, which also writes the registry a game embeds | |
 | | `import` | the import library behind the editor's Import… | |
 | | `gltf`, `obj` | the glTF and OBJ importers | |
+| | `lorewright` | `LoreDatabase`, a world written in Lorewright, its importer, and the `LoreQuery` that finds notes in it | `lorewright` |
 | Rendering | `render` | the wgpu renderer, cameras, lights, materials, the render world | `render` |
 | | `mesh` | mesh data, mesh primitives, bounds, ray tests, `MeshComponent`, skeleton assets and `JointPose` | `mesh` |
 | | `skybox` | `Sun` and `Sky`: a physically based sky that follows the sun, lights the scene and colors its fog | `skybox` |
@@ -48,6 +49,7 @@ game adds itself when it needs them.
 | | `ui` | the UI: layout, text, theme, widgets | `ui` |
 | Tooling | `editor` | the editor, as a library | add `concerto-editor` in the `editor/` crate |
 | | `animation-editor` | the editor's tab for an animation clip | list it in the game's `Cargo.toml` |
+| | `lorewright-editor` | the editor's importer for `.lore` worlds | list it in the game's `Cargo.toml` |
 | | `navigation-editor` | the editor's navmesh gizmo, drawn while a navmesh's entity is selected | list it in the game's `Cargo.toml` |
 | | `physics-editor` | the editor's gizmo kinds for colliders, sensors, contacts and ragdolls | list it in the game's `Cargo.toml` |
 | | `ragdoll-editor` | the `Ragdoll` tab (a part tree, the selected part's form, and a preview that drops, pokes and plays the body), its tools `ragdoll_parts`, `set_ragdoll_part`, `test_ragdoll` and `preview_ragdoll`, and the `create_ragdoll` tool and Create ragdoll button that generate a humanoid `Ragdoll` from a retarget rig | list it in the game's `Cargo.toml` |

@@ -14,6 +14,7 @@ pub use concerto_gameplay as gameplay;
 use concerto_gameplay::GameplayPlugin;
 #[cfg(feature = "learned-motion-matching")]
 pub use concerto_lmm as lmm;
+pub use concerto_lorewright as lorewright;
 pub use concerto_mesh as mesh;
 pub use concerto_motion_matching as motion_matching;
 pub use concerto_name as name;
@@ -46,6 +47,7 @@ use concerto_director::CameraDirectorPlugin;
 use concerto_foundation::assets::derived::CookReport;
 #[cfg(feature = "learned-motion-matching")]
 use concerto_lmm::LearnedMotionMatchingPlugin;
+use concerto_lorewright::LorewrightPlugin;
 use concerto_motion_matching::MotionMatchingPlugin;
 use concerto_particles::ParticlesPlugin;
 use concerto_physics::plugin::PhysicsPlugin;
@@ -420,6 +422,7 @@ impl Plugin for DefaultPlugins {
             .register_plugin(AnimationPlugin)
             .register_plugin(RagdollPlugin)
             .register_plugin(ScenePlugin)
+            .register_plugin(LorewrightPlugin)
             .register_plugin(WorldGridPlugin)
             .register_plugin(NavigationPlugin)
             .register_plugin(GameplayPlugin)
