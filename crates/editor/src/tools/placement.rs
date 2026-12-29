@@ -983,10 +983,7 @@ mod tests {
         )
         .unwrap();
         let mesh = save_content_asset_into(
-            &Mesh {
-                vertices: vec![],
-                indices: vec![],
-            },
+            &Mesh::new(vec![], vec![]),
             &dir,
             "content/props/crate.gasset",
             &mut registry,
@@ -1240,16 +1237,16 @@ mod tests {
             .unwrap()
             .insert(
                 wall,
-                Mesh {
-                    vertices: [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]]
+                Mesh::new(
+                    [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]]
                         .into_iter()
                         .map(|[x, y]| Vertex {
                             pos_coords: [x, y, 1.0],
                             ..Default::default()
                         })
                         .collect(),
-                    indices: vec![0, 1, 2, 0, 2, 3],
-                },
+                    vec![0, 1, 2, 0, 2, 3],
+                ),
             );
         f.app.insert_resource(ViewportPointer {
             size: VIEW,

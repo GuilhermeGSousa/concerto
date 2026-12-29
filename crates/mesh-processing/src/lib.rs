@@ -4,9 +4,11 @@
 //! build does not carry.
 
 mod cleanup;
+mod lods;
 mod normals;
 mod tangents;
 mod topology;
 
 pub use cleanup::{CleanupReport, DEFAULT_CREASE_ANGLE, InvalidCreaseAngle, MeshCleanup, MeshSize};
+pub use lods::MeshLodsBuilder;
 pub use topology::Topology;

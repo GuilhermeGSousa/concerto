@@ -13,7 +13,7 @@ use concerto_foundation::assets::handle::AssetHandle;
 use concerto_foundation::transform::Transform;
 use concerto_mesh::mesh::{Mesh, MeshComponent};
 use concerto_mesh::vertex::Vertex;
-use concerto_mesh_processing::{DEFAULT_CREASE_ANGLE, MeshCleanup};
+use concerto_mesh_processing::{DEFAULT_CREASE_ANGLE, MeshCleanup, MeshLodsBuilder};
 use concerto_reflect::{Reflect, ReflectDefault};
 use concerto_render::assets::material::StandardMaterial;
 use concerto_render::components::material::MaterialComponent;
@@ -30,6 +30,10 @@ fn default_crease_angle() -> f32 {
     DEFAULT_CREASE_ANGLE
 }
 
+fn default_lods() -> bool {
+    true
+}
+
 /// Importer settings read from the `[settings]` table of an OBJ source's sidecar.
 #[derive(Reflect, Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -39,12 +43,16 @@ pub struct ObjSettings {
     /// without normals.
     #[serde(default = "default_crease_angle")]
     pub crease_angle: f32,
+    /// Whether each model's mesh gets levels of detail; on by default.
+    #[serde(default = "default_lods")]
+    pub lods: bool,
 }
 
 impl Default for ObjSettings {
     fn default() -> Self {
         Self {
             crease_angle: DEFAULT_CREASE_ANGLE,
+            lods: true,
         }
     }
 }
@@ -89,6 +97,7 @@ impl Importer for ObjImporter {
 
         let mtl_stem = import_material(source_path, ctx)?;
 
+        let lod_builder = settings.lods.then_some(MeshLodsBuilder::default());
         let mut drawn: Vec<DrawnModel> = Vec::with_capacity(models.len());
         for (index, model) in models.into_iter().enumerate() {
             let mut mesh = build_mesh(&model.mesh);
@@ -103,11 +112,21 @@ impl Importer for ObjImporter {
                 );
                 continue;
             }
+
             info!(
                 "{}: model '{}': {report}",
                 source_path.display(),
                 model.name
             );
+
+            if let Some(lod_builder) = &lod_builder {
+                lod_builder
+                    .run(&mut mesh)
+                    .map_err(|_| ImportError::FailedToGenerateLODs {
+                        source_path: source_path.to_path_buf(),
+                    })?
+            }
+
             ctx.emit(&format!("mesh/{index}"), &mesh)?;
             drawn.push(DrawnModel {
                 index,

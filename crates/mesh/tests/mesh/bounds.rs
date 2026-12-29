@@ -8,10 +8,7 @@ fn mesh(extent: f32) -> Mesh {
         pos_coords: [x, x, x],
         ..Default::default()
     };
-    Mesh {
-        vertices: vec![vertex(-extent), vertex(extent)],
-        indices: vec![],
-    }
+    Mesh::new(vec![vertex(-extent), vertex(extent)], vec![])
 }
 
 fn world() -> World {

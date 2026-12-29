@@ -22,7 +22,7 @@ use concerto_foundation::transform::Transform;
 use concerto_mesh::mesh::{Mesh, MeshComponent};
 use concerto_mesh::skeleton::{JointPose, Skeleton, SkeletonComponent};
 use concerto_mesh::vertex::Vertex;
-use concerto_mesh_processing::{DEFAULT_CREASE_ANGLE, MeshCleanup};
+use concerto_mesh_processing::{DEFAULT_CREASE_ANGLE, MeshCleanup, MeshLodsBuilder};
 use concerto_name::Name;
 use concerto_reflect::{Reflect, ReflectDefault};
 use concerto_render::assets::material::{AlphaMode, StandardMaterial};
@@ -55,6 +55,10 @@ fn default_crease_angle() -> f32 {
     DEFAULT_CREASE_ANGLE
 }
 
+fn default_lods() -> bool {
+    true
+}
+
 /// Importer settings read from the `[settings]` table of a glTF source's sidecar.
 #[derive(Reflect, Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -67,6 +71,9 @@ pub struct GltfSettings {
     /// primitives without normals.
     #[serde(default = "default_crease_angle")]
     pub crease_angle: f32,
+    /// Whether each primitive's mesh gets levels of detail; on by default.
+    #[serde(default = "default_lods")]
+    pub lods: bool,
     /// Per emitted clip name, the clip times in seconds of each named event.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[reflect(skip)]
@@ -84,6 +91,7 @@ impl Default for GltfSettings {
             crease_angle: DEFAULT_CREASE_ANGLE,
             events: BTreeMap::new(),
             additive: BTreeMap::new(),
+            lods: true,
         }
     }
 }
@@ -198,7 +206,13 @@ impl Importer for GltfImporter {
             ctx.emit(&format!("material/{index}"), material)?;
         }
 
-        let mesh_prims = source.emit_meshes(materials.len(), settings.sides, cleanup, ctx)?;
+        let mesh_prims = source.emit_meshes(
+            materials.len(),
+            settings.lods.then(|| MeshLodsBuilder::default()),
+            settings.sides,
+            cleanup,
+            ctx,
+        )?;
 
         let hierarchy = NodeHierarchy::of(&document);
         let EmittedSkins { skins, roots } = source.emit_skeletons(&hierarchy, ctx)?;
@@ -288,6 +302,7 @@ impl GltfSource<'_> {
     fn emit_meshes(
         &self,
         default_material_index: usize,
+        lods_builder: Option<MeshLodsBuilder>,
         sides: MaterialSides,
         cleanup: MeshCleanup,
         ctx: &mut ImportContext,
@@ -303,9 +318,19 @@ impl GltfSource<'_> {
             for gltf_primitive in mesh.primitives() {
                 let mesh_sub_asset = mesh_counter;
                 mesh_counter += 1;
-                let Some(cleaned) = self.clean_primitive(&mesh, &gltf_primitive, cleanup)? else {
+                let Some(mut cleaned) = self.clean_primitive(&mesh, &gltf_primitive, cleanup)?
+                else {
                     continue;
                 };
+
+                if let Some(builder) = &lods_builder {
+                    builder
+                        .run(&mut cleaned)
+                        .map_err(|_| ImportError::FailedToGenerateLODs {
+                            source_path: self.path.to_path_buf(),
+                        })?;
+                }
+
                 ctx.emit(&format!("mesh/{mesh_sub_asset}"), &cleaned)?;
 
                 let material_sub_asset = match gltf_primitive.material().index() {

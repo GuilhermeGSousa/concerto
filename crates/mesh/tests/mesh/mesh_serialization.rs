@@ -16,16 +16,13 @@ fn sample_vertex(x: f32) -> Vertex {
 
 #[test]
 fn an_aabb_spans_the_vertices_and_its_transform_spans_the_moved_corners() {
-    let mesh = Mesh {
-        vertices: vec![sample_vertex(-2.0), sample_vertex(4.0)],
-        indices: vec![],
-    };
+    let mesh = Mesh::new(vec![sample_vertex(-2.0), sample_vertex(4.0)], vec![]);
     let bounds = mesh.local_aabb().unwrap();
     assert_eq!(bounds.min, Vec3::new(-2.0, 0.0, 0.0));
     assert_eq!(bounds.max, Vec3::new(4.0, 0.0, 0.0));
 
-    let corners = Mesh {
-        vertices: vec![
+    let corners = Mesh::new(
+        vec![
             Vertex {
                 pos_coords: [-1.0, -2.0, -3.0],
                 ..Default::default()
@@ -35,8 +32,8 @@ fn an_aabb_spans_the_vertices_and_its_transform_spans_the_moved_corners() {
                 ..Default::default()
             },
         ],
-        indices: vec![],
-    };
+        vec![],
+    );
     let transform = Mat4::from_scale_rotation_translation(
         Vec3::new(2.0, 1.0, 0.5),
         Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),

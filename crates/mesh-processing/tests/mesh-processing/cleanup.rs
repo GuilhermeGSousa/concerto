@@ -4,16 +4,16 @@ use glam::Vec3;
 use proptest::prelude::*;
 
 fn soup(points: &[[f32; 3]]) -> Mesh {
-    Mesh {
-        vertices: points
+    Mesh::new(
+        points
             .iter()
             .map(|&pos_coords| Vertex {
                 pos_coords,
                 ..Default::default()
             })
             .collect(),
-        indices: (0..points.len() as u32).collect(),
-    }
+        (0..points.len() as u32).collect(),
+    )
 }
 
 fn quad([a, b, c, d]: [[f32; 3]; 4]) -> Vec<[f32; 3]> {
@@ -305,10 +305,7 @@ proptest! {
         source in source(),
         crease_angle in 0.0f32..=180.0,
     ) {
-        let mut mesh = Mesh {
-            vertices: source.vertices,
-            indices: source.indices,
-        };
+        let mut mesh = Mesh::new(source.vertices, source.indices);
         let before = triangles(&mesh);
         let cleanup = MeshCleanup::new(crease_angle).expect("the angle is valid");
         cleanup.run(&mut mesh);

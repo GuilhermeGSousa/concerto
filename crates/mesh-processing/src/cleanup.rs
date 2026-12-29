@@ -29,8 +29,8 @@ const OVERDRAW_THRESHOLD: f32 = 1.05;
 ///     pos_coords: [x, y, 0.0],
 ///     ..Default::default()
 /// };
-/// let mut mesh = Mesh {
-///     vertices: vec![
+/// let mut mesh = Mesh::new(
+///     vec![
 ///         corner(0.0, 0.0),
 ///         corner(1.0, 0.0),
 ///         corner(1.0, 1.0),
@@ -38,8 +38,8 @@ const OVERDRAW_THRESHOLD: f32 = 1.05;
 ///         corner(1.0, 1.0),
 ///         corner(0.0, 1.0),
 ///     ],
-///     indices: (0..6).collect(),
-/// };
+///     (0..6).collect(),
+/// );
 ///
 /// let report = MeshCleanup::new(60.0)?.run(&mut mesh);
 ///

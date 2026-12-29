@@ -1,4 +1,4 @@
-use concerto_mesh::{Mesh, Vertex};
+use concerto_mesh::Mesh;
 use glam::{Vec2, Vec3};
 
 const EPSILON: f32 = 1e-5;

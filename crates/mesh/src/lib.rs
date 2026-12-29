@@ -3,7 +3,7 @@
 
 /// Local-space bounding boxes kept on entities that draw a mesh.
 pub mod bounds;
-/// Mesh levels of detail
+/// The coarser versions of a mesh, its levels of detail.
 pub mod lod;
 /// The mesh asset, its component and its bounding box.
 pub mod mesh;

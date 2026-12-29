@@ -15,7 +15,10 @@ pub struct Mesh {
     pub vertices: Vec<Vertex>,
     /// Three indices into `vertices` per triangle.
     pub indices: Vec<u32>,
-    /// Mesh levels of detail
+    /// The coarser versions of the mesh, from the finest to the coarsest.
+    ///
+    /// The full-detail triangles are in `indices`, not here. Empty when the mesh has no levels of
+    /// detail.
     #[tagged(default)]
     pub lods: Vec<MeshLod>,
 }
@@ -62,7 +65,7 @@ impl Aabb {
 impl LoadableAsset for Mesh {}
 
 impl Mesh {
-    /// TODO
+    /// Creates a mesh without levels of detail from its vertices and three indices per triangle.
     pub fn new(vertices: Vec<Vertex>, indices: Vec<u32>) -> Self {
         Self {
             vertices,

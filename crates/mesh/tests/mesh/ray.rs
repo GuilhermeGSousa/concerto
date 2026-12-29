@@ -23,8 +23,8 @@ fn vertex(position: [f32; 3]) -> Vertex {
 }
 
 fn two_walls() -> Mesh {
-    Mesh {
-        vertices: vec![
+    Mesh::new(
+        vec![
             vertex([-1.0, -1.0, 2.0]),
             vertex([1.0, -1.0, 2.0]),
             vertex([0.0, 1.0, 2.0]),
@@ -32,8 +32,8 @@ fn two_walls() -> Mesh {
             vertex([1.0, -1.0, 5.0]),
             vertex([0.0, 1.0, 5.0]),
         ],
-        indices: vec![3, 4, 5, 0, 1, 2],
-    }
+        vec![3, 4, 5, 0, 1, 2],
+    )
 }
 
 struct Case {

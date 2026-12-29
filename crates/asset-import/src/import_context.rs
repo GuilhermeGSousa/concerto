@@ -70,6 +70,11 @@ pub enum ImportError {
         /// The serializer's message.
         message: String,
     },
+    /// The levels of detail of one of the source's meshes could not be generated.
+    FailedToGenerateLODs {
+        /// The source file the mesh came from.
+        source_path: PathBuf,
+    },
 }
 
 /// Everything an import emitted, taken from its [`ImportContext`].

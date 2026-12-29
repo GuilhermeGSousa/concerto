@@ -20,8 +20,8 @@
 "crates/lorewright" = 2
 "crates/lorewright-editor" = 1
 "crates/mcp" = 10
-"crates/mesh" = 11
-"crates/mesh-processing" = 4
+"crates/mesh" = 10
+"crates/mesh-processing" = 6
 "crates/motion-matching" = 69
 "crates/motion-matching-editor" = 12
 "crates/motion-matching-gizmos" = 1

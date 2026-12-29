@@ -733,10 +733,7 @@ mod tests {
         });
         registry.insert(face);
         let mesh = save_content_asset_into(
-            &Mesh {
-                vertices: vec![],
-                indices: vec![],
-            },
+            &Mesh::new(vec![], vec![]),
             dir,
             "content/props/crate.gasset",
             &mut registry,

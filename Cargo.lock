@@ -1490,7 +1490,9 @@ dependencies = [
 name = "concerto-mesh-processing"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "bevy_mikktspace",
+ "bytemuck",
  "concerto-mesh",
  "glam 0.33.12",
  "meshopt",
