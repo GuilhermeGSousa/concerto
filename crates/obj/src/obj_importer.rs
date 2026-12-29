@@ -280,10 +280,7 @@ fn build_mesh(mesh_data: &tobj::Mesh) -> Mesh {
             ..Default::default()
         })
         .collect();
-    Mesh {
-        vertices,
-        indices: mesh_data.indices.clone(),
-    }
+    Mesh::new(vertices, mesh_data.indices.clone())
 }
 
 fn vector_at<const N: usize>(values: &[f32], index: usize) -> [f32; N] {

@@ -84,10 +84,7 @@ impl Mesh {
     }
 
     fn empty() -> Self {
-        Self {
-            vertices: Vec::new(),
-            indices: Vec::new(),
-        }
+        Self::default()
     }
 
     fn push_quad(

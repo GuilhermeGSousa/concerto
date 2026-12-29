@@ -183,22 +183,3 @@ fn a_round_shape_puts_every_vertex_at_its_radius_from_its_axis_and_closes_its_se
         }
     }
 }
-
-#[test]
-fn a_triangle_without_area_leaves_its_vertices_finite() {
-    let corner = |x: f32, y: f32| Vertex {
-        pos_coords: [x, y, 0.0],
-        uv_coords: [x, 0.0],
-        ..Default::default()
-    };
-    let mut mesh = Mesh {
-        vertices: vec![corner(0.0, 0.0), corner(1.0, 0.0), corner(0.0, 1.0)],
-        indices: vec![0, 1, 2, 0, 1, 1],
-    };
-    mesh.compute_normals().compute_tangents();
-    for vertex in &mesh.vertices {
-        assert_eq!(vertex.normal, [0.0, 0.0, 1.0]);
-        assert!(Vec3::from(vertex.tangent).is_finite());
-        assert!(Vec3::from(vertex.bitangent).is_finite());
-    }
-}

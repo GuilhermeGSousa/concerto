@@ -1144,10 +1144,7 @@ fn load_primitive(
         message: format!("{}: {message}", context()),
     };
 
-    let mut primitive = Mesh {
-        vertices: Vec::new(),
-        indices: Vec::new(),
-    };
+    let mut primitive = Mesh::default();
 
     let reader = gltf_primitive.reader(|buffer| Some(&buffers[buffer.index()]));
 
